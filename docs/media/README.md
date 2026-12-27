@@ -1,5 +1,7 @@
 
-# Images and recording · 界面与实拍资料
+# Images and recording · 界面、样图与实拍资料
+
+[**Winter Light · 冬光**](winter.md)　A colour grade on a real portrait by [Rondell Melling](https://pixabay.com/photos/woman-portrait-model-hairstyle-837156/), with a preset exported by Silverlay. 首页使用实拍人像。查看光色参数、预设及照片许可。
 
 [32.5 s workflow · 32.5 秒操作实录](workflow.mp4) · [Bilingual captions · 双语字幕](workflow.srt) · [Validation · 验证](../validation/README.md)
 
@@ -30,7 +32,7 @@ The recording's first three outputs are [Willow](delivery/Summer_001.jpg), [Popp
 
 ## Portrait field notes · 人像实修笔记
 
-[Opening comparison · 首页实拍对照](portrait-details.jpg) uses forehead detail by Pro5 vn and curl detail by Jeremy Royan, both via Pexels. The two rows are separate photos. Headline crops use the same two renders as the detailed hair plate. 额前碎发与发色两组局部来自下方头发讲义的同批输出。
+[Hair detail comparison · 发丝实拍对照](portrait-details.jpg) uses forehead detail by Pro5 vn and curl detail by Jeremy Royan, both via Pexels. The two rows are separate photos. Headline crops use the same two renders as the detailed hair plate. 额前碎发与发色两组局部来自下方头发讲义的同批输出。
 
 | English | 中文 | Inspection · 核查点 |
 | --- | --- | --- |

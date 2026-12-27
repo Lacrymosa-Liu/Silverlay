@@ -1,37 +1,51 @@
 <h1><img src="app/qingying/assets/silverlay.svg" width="34" alt=""> Silverlay</h1>
 
-**从选片到交片，把人像精修留在本机。**
+**开源的 AI 摄影后期软件**
 
-[**下载 Windows x64 测试版**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [看 32 秒实录](docs/media/workflow.mp4) · [English](README.md)
+在本机用 AI 精修人像、处理 RAW、给整组照片调色。你也可以让 Codex 先调一版，再回到 Silverlay 里亲手改曝光、曲线和色彩分级。
 
-[![两组实拍同位置对照。上图淡化额前碎发，下图将卷发从铜棕调成鸢尾蓝紫，发束的高光仍然可见。](docs/media/portrait-details.jpg)](docs/media/hair-zh.png)
+[**下载 Windows 测试版**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip)　[安装说明](docs/INSTALL.md)　[连接 AI 助手](docs/MCP.md)　[English](README.md)
 
-*两张实拍的匿名局部，每组左右取自同一位置。摄影来自 Pexels 的 Pro5 vn 和 Jeremy Royan。[参数和署名](docs/media/README.md)*
+[![同一张实拍人像的两种光色。左边是摄影师发布的暖调照片，右边是 Silverlay 降低色温、提亮中间调后的效果，下方标出实际参数。](docs/media/winter-zh.jpg)](docs/media/winter.md)
 
-Silverlay 是为独立人像摄影师和小型工作室做的开源修图软件。挑片、精修、同步和核对客户备注都在同一份项目里完成。个人试用也无需订阅修图服务。
+摄影 [Rondell Melling](https://pixabay.com/photos/woman-portrait-model-hairstyle-837156/) · Canon EOS 5D Mark III，85 mm。右图由 Silverlay 通过 MCP 调色，未磨皮或塑形。[取用「冬光」预设](docs/media/winter.md)
 
-## 整组统一光色，每个人分开修
+## 从一张人像开始
 
-**先看额前的两根碎发。** 人物和背景可以分开处理。上图人物区域开到 100，靠近发根仍有一点淡痕。下图把卷发改为鸢尾蓝紫，沿着发卷看，高光和深色发束依然分得开。[放大看肤质](docs/media/skin-zh.png) · [看发型边缘](docs/media/edge-zh.png)
+拖入照片，按 `E` 进入精修。选中人物，按 `D` 放大看脸。想保留原来的脸型，可以把塑形力度设为零，单独处理肤质、眼下阴影或发丝。按 `Y` 拖动分割线，看看皮肤的细纹还在不在。
 
-**一张调好，挑着同步。** 只把光线和色彩带到整组，肤质、脸型和妆容留给每位人物单独调整。导出前可以[并排检查三张照片](docs/media/survey.png)。原片和编辑参数分开保存。
+[实拍肤质对照](docs/media/skin-zh.png) · [碎发与发色](docs/media/hair-zh.png) · [人像精修指南](docs/RETOUCH.md) · [更多预设](examples/README.md)
 
-## 客户选了两张，备注跟着第二张回来
+## 一组照片，一种色调
 
-客户打开一个离线网页，挑中两张，在第二张写下「保留红色花朵，做一张横版」。下载选片单发回后，摄影师导入文件，就能看到备注对应的原片，核对后再确认。
+从 RAW 白平衡开始，用曲线、HSL 和色彩分级调好第一张。也可以选用胶片模拟，或导入自己的 LUT。选中同一场景的其他照片，按 `Ctrl+Shift+S`，只勾选光线与色彩。整组沿用相同的调色参数，每个人的肤质和五官仍能分开修。
 
-[![真实回传核对窗口。两张照片匹配到原片，第二张保留客户的横版要求。](docs/media/reply.png)](docs/media/client.png)
+[![Silverlay 桌面编辑器，右侧为色彩曲线，底部为同组照片](docs/media/editor.png)](docs/media/survey.png)
 
-[看客户看到的页面](docs/media/client.png) · [跟着走完一组交付](docs/WORKFLOW.md)
+[三张并排对照](docs/media/survey.png) · [32 秒风景组图实录](docs/media/workflow.mp4) · [RAW 样片与实测记录](docs/validation/README.md)
 
-## 用一张副本试修
+## 让 AI 先调一版，自己做最后的决定
 
-**首个测试版 · 简体中文界面 · Windows x64，未签名。** Windows 程序已在 Wine 11 下运行，实体 Windows 和 RTX 4060 Laptop 仍待实测。
+接入支持 MCP 的助手后，可以这样交代一张照片的处理方式。
 
-1. 登录有私库权限的 GitHub 账号，[下载 Windows ZIP](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip)。[核验并解压](docs/INSTALL.md)后，首次联网运行 `Install.cmd`，完成后双击 `Silverlay.exe`。
-2. 拖入一张有权使用的人像副本。按 `E` 进入精修，打开「头发 → 去碎发」，拖动「人物区域」，按 `Y` 查看前后对比。随包两张风景样片可用于试同步和交付。
-3. 多选同组照片，点「同步到选中」，只勾光线与色彩。导出前用 `Ctrl+S` 保存项目。
+> 打开我刚保存的项目。第一张人像里，白披肩有点偏黄。让它偏冷一点，提亮阴影，保留针织纹理和人物原来的脸型。先给我看前后对比，等我确认再另存一份项目。
 
-[安装和硬件](docs/INSTALL.md) · [人像精修](docs/RETOUCH.md) · [效果实测与局限](docs/validation/README.md) · [隐私说明](SECURITY.md)
+在桌面按 `Ctrl+S` 保存，把 `.qystudio` 文件的完整路径交给助手。它通过独立会话读取已保存的项目。打开它另存的副本，就能继续调滑杆，原项目和原片都保留。
 
-[源码构建](docs/BUILD.md) · [批处理与 MCP](docs/MCP.md) · [更新记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [其他许可](THIRD_PARTY_NOTICES.md)
+Silverlay 的修图引擎和人像模型在本机运行，日常修图无需订阅或连接 AI 助手。接入云端助手后，预览图和工具返回的信息可能会发给相应服务。
+
+[配置 MCP 与批处理](docs/MCP.md) · [照片隐私](SECURITY.md)
+
+## 选片与交付
+
+按 `P` 留用、`X` 排除。用星级和色标筛选，核对 RAW 与 JPEG 同拍关系，批量导出 JPEG、PNG 或 TIFF。需要客户挑片时，可以生成离线选片册，再导入对方发回的选片单，逐张核对备注。
+
+[图库到交片的完整流程](docs/WORKFLOW.md) · [客户选片页面](docs/media/client.png)
+
+## 安装与项目资料
+
+**0.7.1 Beta 1** · Windows x64 · 简体中文界面 · 未签名
+
+登录有仓库权限的 GitHub 账号下载测试包。[核验并完整解压](docs/INSTALL.md)后，首次联网运行 `Install.cmd`，完成后打开 `Silverlay.exe`。Windows 版本已有 Wine 11 运行记录，实体 Windows 设备仍待验证。
+
+[从源码构建](docs/BUILD.md) · [更新记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [第三方许可](THIRD_PARTY_NOTICES.md)

@@ -1,37 +1,51 @@
 <h1><img src="app/qingying/assets/silverlay.svg" width="34" alt=""> Silverlay</h1>
 
-**Retouch portraits. Deliver the whole shoot. All on your computer.**
+**An open-source AI photo editor**
 
-[**Download for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [简体中文](README.zh-CN.md) · [Watch the 32-second workflow](docs/media/workflow.mp4)
+Retouch portraits, develop RAW files and colour grade a whole shoot on your computer. Ask an assistant like Codex for a first pass, then open the result in Silverlay and fine-tune the same sliders yourself.
 
-[![Two real portrait details, before and after. Fine hairs fade across the forehead. The curl shifts from copper to violet while the highlights follow the strands.](docs/media/portrait-details.jpg)](docs/media/hair.png)
+[**Download for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip)　[Install](docs/INSTALL.md)　[Connect an AI assistant](docs/MCP.md)　[简体中文](README.zh-CN.md)
 
-*Two real photographs, matching crops in each pair. Pro5 vn and Jeremy Royan via Pexels. [Settings and credits](docs/media/README.md).*
+[![A portrait in a white shawl, before and after the Winter Light grade. The cooler edit lifts the midtones. The strip below shows the settings used.](docs/media/winter-en.jpg)](docs/media/winter.md)
 
-Silverlay is an open-source desktop editor for independent portrait photographers and small studios. Pick frames, finish a set and bring back client notes in one project. No editing subscription required.
+Photo by [Rondell Melling](https://pixabay.com/photos/woman-portrait-model-hairstyle-837156/) · Canon EOS 5D Mark III, 85 mm. Silverlay graded the right frame via MCP with skin and shape controls off. [Get the Winter Light preset](docs/media/winter.md)
 
-## Keep control of the details
+## Start with one face
 
-**Clean up a strand without flattening the hairline.** Adjust flyaways on skin and in the background separately. In the first pair, a faint trace remains near the roots at maximum strength. In the second, follow the bright sweep across the curl after the colour change. [Inspect skin texture](docs/media/skin.png) · [Check the hair edge](docs/media/edge.png).
+Drop in a portrait, press `E` to edit, select a face and press `D` for a closer look. Keep shaping at zero if you want to preserve facial proportions. Adjust skin texture, soften shadows under the eyes or clean up a stray hair. Press `Y` and drag the divider across the cheek to check how much fine texture remains.
 
-**Share the light, keep each face individual.** Finish one frame and sync only light and colour. Keep skin, shape and makeup editable for each person. Compare the set [side by side](docs/media/survey.png) before exporting. Originals stay separate from your edits.
+[Skin texture](docs/media/skin.png) · [Flyaways and hair colour](docs/media/hair.png) · [Portrait guide](docs/RETOUCH.md) · [More presets](examples/README.md)
 
-## Two picks. One note. The right original.
+## Carry the grade across a shoot
 
-The client opens a single offline HTML gallery, chooses two frames and adds a note to the second. They download the selection file and send it back. Import it to see the matched filenames and note before confirming.
+Start with RAW white balance, curves, HSL and colour grading. Add a film response or a LUT of your own. Select the other frames from the same scene, press `Ctrl+Shift+S` and sync only light and colour. Each person keeps their own skin and facial adjustments.
 
-[![Silverlay matches two returned picks to their original filenames and attaches the note to frame 002.](docs/media/reply.png)](docs/media/client.png)
+[![Silverlay desktop editor with colour curves and a filmstrip of the shoot](docs/media/editor.png)](docs/media/survey.png)
 
-[See the client’s view](docs/media/client.png) · [Follow the handoff](docs/WORKFLOW.md)
+[Compare three frames](docs/media/survey.png) · [32-second landscape workflow](docs/media/workflow.mp4) · [RAW performance notes](docs/validation/README.md)
 
-## Try it on a copy
+## Give an AI assistant the first pass
 
-**Beta 1 · Simplified Chinese interface · Unsigned Windows x64 build.** The Windows app was exercised under Wine 11. Physical Windows and RTX 4060 Laptop testing are still pending.
+Connect an MCP client and try a brief like this one.
 
-1. [Download the Windows ZIP](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) while signed into an account with repository access. [Verify and extract it](docs/INSTALL.md). Run `Install.cmd` once with an internet connection, then `Silverlay.exe`.
-2. Drop in a portrait you have permission to edit. Press `E`, choose **头发 → 去碎发** (Hair → Flyaways) and move **人物区域** (skin area). Press `Y` to compare. The bundled landscapes are for testing sync and delivery.
-3. Select more frames, choose **同步到选中** and tick only light and colour. Save with `Ctrl+S` before export.
+> Open the project I just saved. The white shawl in the first portrait looks a little yellow. Cool it down and lift the shadows. Keep the knit texture and leave facial proportions alone. Show me the comparison and wait for my approval before saving a new project copy.
 
-[Setup and hardware](docs/INSTALL.md) · [Portrait guide](docs/RETOUCH.md) · [Test evidence and limits](docs/validation/README.md) · [Privacy](SECURITY.md)
+Save with `Ctrl+S` and give the assistant the full path to the `.qystudio` file. It reads the saved project in a separate session. Open the new copy in Silverlay to refine the edit. Your original project and source files stay intact.
 
-[Build](docs/BUILD.md) · [Batch & MCP](docs/MCP.md) · [Changes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [Other licenses](THIRD_PARTY_NOTICES.md)
+Silverlay runs its image processing and portrait models locally. You can edit without a subscription or an AI assistant. If you connect a cloud assistant, its provider may receive previews and tool responses.
+
+[Set up MCP and batch editing](docs/MCP.md) · [Photo privacy](SECURITY.md)
+
+## Pick frames and deliver
+
+Press `P` to keep a frame or `X` to reject it. Filter by rating and colour, check RAW + JPEG pairs, then export a batch as JPEG, PNG or TIFF. For client work, share an offline proof gallery and import the selection file your client sends back to review notes beside each original.
+
+[From import to handoff](docs/WORKFLOW.md) · [Client gallery](docs/media/client.png)
+
+## Get started
+
+**0.7.1 Beta 1** · Windows x64 · Simplified Chinese interface · Unsigned build
+
+Sign in to GitHub with repository access to download the ZIP. [Verify and extract it](docs/INSTALL.md), run `Install.cmd` with an internet connection for the first setup, then launch `Silverlay.exe`. The Windows build has run under Wine 11. Testing on physical Windows hardware is still pending.
+
+[Build from source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [Third-party licenses](THIRD_PARTY_NOTICES.md)
