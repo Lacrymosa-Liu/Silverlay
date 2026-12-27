@@ -2,22 +2,32 @@
 
 [English instructions](#english) · [使用指南](WORKFLOW.md) · [Build from source](BUILD.md) · [隐私与授权](../SECURITY.md)
 
-## 首次安装
+## 当前可用下载 · Current download
 
-本版是**联网安装、日常本地使用**的 ZIP。面向 Windows 10 或 11 x64，依赖 Windows PowerShell 5.1 与系统 HTTPS 证书。安装包未签名。请从项目持有人提供的私有发行资产取得本版和同一版本的 `SHA256SUMS.txt`。未公开的草稿需要仓库相应权限。
+[**Windows x64 Beta 1 ZIP**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [包内文件清单 / File checksums](https://github.com/Lacrymosa-Liu/Silverlay/blob/863f1801979b269aa0cf3c10aaa2b4468344f114/SHA256SUMS.txt)
 
-1. 在下载目录打开 PowerShell，核对 SHA-256。应与摘要清单中相同文件名的 64 位十六进制值完全一致。摘要用于核对文件完整性。请同时确认下载来源。
-2. 完整解压到路径短、可写的新目录，如 `D:\Photos\Silverlay`。请勿直接从压缩包运行，也不要与其他版本混装。
-3. 阅读[第三方声明](../THIRD_PARTY_NOTICES.md)和[隐私说明](../SECURITY.md)，双击 `Install.cmd`。首次会从 Python、PyPI 文件站、Qt、LibRaw 获取约 231 MB 数据，按固定 SHA-256 核对后在同目录创建 `runtime`，然后做离线自检。无需预装 Python 或管理员权限。
-4. 看到 `Silverlay is ready` 后双击 `Silverlay.exe`，或用 `Start.cmd` 保留终端信息。把 `samples\photos` 里的两张照片拖入图库试修。
-5. 模型和图像处理都在本地。依赖装妥后可断网使用。若任务要求物理隔离，请先在合规的联网环境准备好经核验的本机依赖。
+请登录有权限的账户。当前下载是已核验的私有测试分支快照，Release 仍为草稿。建议 Windows 10 或 11 x64、16 GB 内存、3 GB 安装余量和 1366 × 768 或更大的桌面。以上为建议配置。首装用 Windows PowerShell 5.1，下载约 231 MB 依赖。应用未签名，尚未在实体 Windows 电脑完成首装测试。
+
+1. 将 ZIP 完整解压到短路径的新目录。进入能看到 Install.cmd 的文件夹，在此目录打开 PowerShell 运行下方核验。GitHub 生成的 ZIP 外层和本地构建 ZIP 不同，请以解压后的文件清单为准。
+2. 确认显示 371 files verified 后，阅读[第三方声明](../THIRD_PARTY_NOTICES.md)和[隐私说明](../SECURITY.md)，双击 Install.cmd。保持联网，等待下载和自检完成。
+3. 双击 Silverlay.exe 或 Start.cmd。保留 app 和 runtime 目录。之后可离线编辑。若需在本机离线重装同一版本，保留完整的 .install-cache 文件夹，在全新副本恢复后运行 Install.cmd --offline。
+
+Sign in with repository access. The download is a verified snapshot of the private test branch. The Release is still a draft. Plan for Windows 10/11 x64, 16 GB of RAM, a 1366 × 768 display and 3 GB of setup space plus your work files. These are estimates. The build is unsigned. Physical Windows installation remains unverified.
+
+Extract to a short writable path. Run this check in PowerShell from the directory containing Install.cmd. GitHub can package the same files with different ZIP metadata. Verify the extracted files against the manifest.
 
 ```powershell
-Get-FileHash .\Silverlay-0.7.1-beta.1-Windows-x64-Setup.zip -Algorithm SHA256
-Get-Content .\SHA256SUMS.txt
+$manifest = '.\SHA256SUMS.txt'
+$expected = 'f56c75b30ccf98344b4b4f3188f09923a554ded3c0c9b4a93fade23d6cf0786d'
+if ((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong manifest' }
+$rows = Get-Content -LiteralPath $manifest -Encoding UTF8
+if ($rows.Count -ne 371) { throw 'Incomplete manifest' }
+foreach ($row in $rows) {
+    $hash, $path = $row -split '  ', 2
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { throw $path }
+}
+'371 files verified'
 ```
-
-**保留安装目录里的 `app`、`runtime` 以及根目录入口。** 依赖缓存 `.install-cache` 可在成功后移到安全的本机存储。完整缓存含 `downloads`、`wheels`、`licenses`，在相同版本的新目录按原结构放回即可尝试 `.\Install.cmd --offline`。仅复制一份 Python 可执行文件无法完成安装。
 
 ## 如果遇到问题
 
@@ -35,7 +45,7 @@ Get-Content .\SHA256SUMS.txt
 
 This is an **online setup ZIP with local editing after installation**. Target Windows 10 or 11 x64 with Windows PowerShell 5.1 and a working HTTPS trust store. The beta is unsigned. An unpublished draft requires appropriate repository access.
 
-1. Get the Windows x64 Setup ZIP and matching checksum file from the maintainer. Run the PowerShell commands above in the download folder. Check both provenance and the matching SHA-256 value.
+1. Use the Windows x64 ZIP above. Check the source and run the verification commands after extraction.
 2. Extract the entire folder to a short, writable path, such as `D:\Photos\Silverlay`. Use a separate directory per build.
 3. Read the [notices](../THIRD_PARTY_NOTICES.md) and [privacy notes](../SECURITY.md). Double-click `Install.cmd`. It fetches about 231 MB from Python, PyPI file hosting, Qt and LibRaw, verifies the pinned files, assembles a local `runtime` and runs diagnostics. No system Python installation or elevation is required.
 4. Start with `Silverlay.exe` or `Start.cmd`. Drag both files from `samples\photos` into the library. See [the walkthrough](WORKFLOW.md).

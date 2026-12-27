@@ -1,60 +1,37 @@
-<h1><img src="app/qingying/assets/silverlay.svg" width="38" alt=""> Silverlay</h1>
+<h1><img src="app/qingying/assets/silverlay.svg" width="34" alt=""> Silverlay</h1>
 
-**A local-first photography workstation for Windows.** Cull a shoot, fine-tune one frame, sync selected adjustments and bring client picks back to the originals.
+**Retouch portraits. Deliver the whole shoot. All on your computer.**
 
-**面向摄影师的本地优先开源工作站。** 从筛片、精修、批量交付到客户选片回传，在同一份项目中完成。
+[**Download for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [简体中文](README.zh-CN.md) · [Watch the 32-second workflow](docs/media/workflow.mp4)
 
-[中文说明](README.zh-CN.md) · [Windows 安装 / Install](docs/INSTALL.md) · [32.5 秒实录 / Watch the workflow](docs/media/workflow.mp4) · [实测记录 / Test results](docs/validation/README.md)
+[![Two real portrait details, before and after. Fine hairs fade across the forehead. The curl shifts from copper to violet while the highlights follow the strands.](docs/media/portrait-details.jpg)](docs/media/hair.png)
 
-![Silverlay desktop comparing two states of a summer photograph. Dragging the divider reveals the unedited frame on the left.](docs/media/compare.png)
+*Two real photographs, matching crops in each pair. Pro5 vn and Jeremy Royan via Pexels. [Settings and credits](docs/media/README.md).*
 
-*Beta 1 · 0.7.1 · Simplified Chinese interface · Windows x64 target.* The screenshot is from the running Qt editor on Linux. [Windows application running under Wine 11](docs/media/wine/compare.png).
+Silverlay is an open-source desktop editor for independent portrait photographers and small studios. Pick frames, finish a set and bring back client notes in one project. No editing subscription required.
 
-## From a shoot to a shortlist
+## Keep control of the details
 
-| Step | What you can do |
-| --- | --- |
-| [Pick](docs/media/library.png) | Rate, label, flag and compare frames. Inspect focus, blink and near-duplicate suggestions. Review XMP marks and RAW + JPEG pairs. |
-| [Develop](docs/media/editor.png) | Adjust RAW white balance, exposure, curves, HSL, colour grading and detail. Apply a matching lens correction, film response or a local LUT. |
-| [Retouch](docs/RETOUCH.md) | Work on each detected person. Adjust skin tone and texture, facial proportions, makeup, body, hair shape and colour. Refine locally with masks, repair and liquify. |
-| [Sync](docs/media/survey.png) | Select which parameter groups to transfer. Save presets or let an adaptive preset recalculate eligible portrait edits. Review warnings before delivery. |
-| [Deliver](docs/media/client.png) | Export JPEG, PNG or TIFF. Create one HTML proof gallery. Clients pick frames and add notes in a browser, then send a small file back for [review](docs/media/reply.png). |
+**Clean up a strand without flattening the hairline.** Adjust flyaways on skin and in the background separately. In the first pair, a faint trace remains near the roots at maximum strength. In the second, follow the bright sweep across the curl after the colour change. [Inspect skin texture](docs/media/skin.png) · [Check the hair edge](docs/media/edge.png).
 
-The project points to your files. It keeps adjustments and selections separately, so you can change a treatment without replacing the photograph. Back up your originals, project, linked LUTs and local proof records together.
+**Share the light, keep each face individual.** Finish one frame and sync only light and colour. Keep skin, shape and makeup editable for each person. Compare the set [side by side](docs/media/survey.png) before exporting. Originals stay separate from your edits.
 
-## Try Beta 1
+## Two picks. One note. The right original.
 
-1. From the [release assets](https://github.com/Lacrymosa-Liu/Silverlay/releases), choose the **Windows x64 Setup ZIP** and `SHA256SUMS.txt` when available. Verify the archive and extract it to a short, writable folder. The build is unsigned.
-2. Run `Install.cmd` once. It retrieves about 231 MB of pinned dependencies and checks their hashes. After setup, launch `Silverlay.exe` or `Start.cmd`. Local editing and proof generation work offline.
-3. Drop the two [sample photographs](samples/photos/) into the gallery. Press `P` to flag one, then `E` to edit. Move **曝光** (exposure) and press `Y` for a split view. Save with `Ctrl+S`. [Follow the full walkthrough](docs/WORKFLOW.md).
+The client opens a single offline HTML gallery, chooses two frames and adds a note to the second. They download the selection file and send it back. Import it to see the matched filenames and note before confirming.
 
-**Hardware.** Target a 64-bit Windows 10 or 11 PC. For RAW testing, start with 16 GB of memory, a 1366 × 768 or larger desktop and 3 GB free for setup, plus room for photos and exports. These are planning estimates. A discrete GPU is optional. Only some operations use OpenCL.
+[![Silverlay matches two returned picks to their original filenames and attaches the note to frame 002.](docs/media/reply.png)](docs/media/client.png)
 
-**From source.** Windows users can run `Install.cmd` and `Start.cmd` from a clean checkout. Developers with 64-bit CPython 3.12 can use `Setup.cmd` instead. See [build and test instructions](docs/BUILD.md) for the native launcher, CPU library, Linux environment and release archives.
+[See the client’s view](docs/media/client.png) · [Follow the handoff](docs/WORKFLOW.md)
 
-## Judge the output
+## Try it on a copy
 
-[![Two matching crops of the same EOS R50 capture before and after light and colour sync.](docs/media/summer.jpg)](docs/media/summer.jpg)
+**Beta 1 · Simplified Chinese interface · Unsigned Windows x64 build.** The Windows app was exercised under Wine 11. Physical Windows and RTX 4060 Laptop testing are still pending.
 
-The two views are different crops of one Canon EOS R50 photograph. The recording uses 12 study frames derived from two camera files. [See the sources, settings and finished JPEGs](docs/media/README.md).
+1. [Download the Windows ZIP](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) while signed into an account with repository access. [Verify and extract it](docs/INSTALL.md). Run `Install.cmd` once with an internet connection, then `Silverlay.exe`.
+2. Drop in a portrait you have permission to edit. Press `E`, choose **头发 → 去碎发** (Hair → Flyaways) and move **人物区域** (skin area). Press `Y` to compare. The bundled landscapes are for testing sync and delivery.
+3. Select more frames, choose **同步到选中** and tick only light and colour. Save with `Ctrl+S` before export.
 
-| [Skin](docs/media/skin.png) | [Hair](docs/media/hair.png) | [Edges](docs/media/edge.png) |
-| --- | --- | --- |
-| [![Skin texture at two matched crops, with makeup off](docs/media/skin.png)](docs/media/skin.png) | [![Face flyaways, a visible part and hair tint](docs/media/hair.png)](docs/media/hair.png) | [![A soft strand against a light background, with controls](docs/media/edge.png)](docs/media/edge.png) |
+[Setup and hardware](docs/INSTALL.md) · [Portrait guide](docs/RETOUCH.md) · [Test evidence and limits](docs/validation/README.md) · [Privacy](SECURITY.md)
 
-Look at the cheek highlight, the bright spot near the part and the small hairs at the edge. Strong corrections can lose texture, and a difficult region may stay unchanged. Open the plates at full size. These details show local effects only.
-
-## What the tests cover
-
-- Windows x64 binaries ran under **Wine 11 on Linux** with a Chinese path, a Fujifilm X-T30 RAF and a Canon EOS R50 CR3. Physical Windows, calibrated displays and the RTX 4060 Laptop GPU remain untested.
-- A separate Linux CPU run exported 116 JPEGs at 960 px. **84 needed review** during development. The [measurement notes](docs/validation/README.md) separate this workload from RAW timings, test counts and visual checks.
-- The working colour pipeline is based on sRGB. Display P3 and Adobe RGB output cannot recover colour already clipped in processing. Large inputs are capped at 60 megapixels. Automatic face, style and hair decisions can be wrong.
-- Review the [privacy notes](SECURITY.md) before working with clients. The included models process images locally. MediaPipe's notice describes possible usage metrics. A connected MCP client can relay data according to its own settings.
-
-## Project
-
-Beta 1 is feature-frozen. Next up for verification are physical Windows and GPU measurements, a wider RAW and portrait test set, and more reliable handling of difficult hair boundaries. These are priorities for a future build.
-
-[Release notes](CHANGELOG.md) · [Batch & MCP](docs/MCP.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
-
-Application code is available under [GPL-3.0-or-later](LICENSE). Model files, data tables, typefaces and photographs have separate terms. Editing a photograph with Silverlay does not change its ownership.
+[Build](docs/BUILD.md) · [Batch & MCP](docs/MCP.md) · [Changes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [Other licenses](THIRD_PARTY_NOTICES.md)

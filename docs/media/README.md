@@ -30,6 +30,8 @@ The recording's first three outputs are [Willow](delivery/Summer_001.jpg), [Popp
 
 ## Portrait field notes · 人像实修笔记
 
+[Opening comparison · 首页实拍对照](portrait-details.jpg) uses forehead detail by Pro5 vn and curl detail by Jeremy Royan, both via Pexels. The two rows are separate photos. Headline crops use the same two renders as the detailed hair plate. 额前碎发与发色两组局部来自下方头发讲义的同批输出。
+
 | English | 中文 | Inspection · 核查点 |
 | --- | --- | --- |
 | [Skin](skin.png) | [肤质](skin-zh.png) | Look at the midtones, retained pores and lost highlight texture. 看中间调、毛孔和高光处的纹理损失。 |
