@@ -1,0 +1,111 @@
+{
+  "installed_tree_unchanged": true,
+  "isolated_copy_unchanged": true,
+  "raw_inputs_unchanged": true,
+  "only_cc0_raw_used": true,
+  "physical_windows": false,
+  "physical_gpu": false,
+  "review_images": [
+    {
+      "name": "delivery-canon.jpg",
+      "size": [
+        1440,
+        960
+      ],
+      "sha256": "2bff3f0e0ab22448d8ffa5eeb53bad8b020a1f49c70e8b619a2b8690079507cd"
+    },
+    {
+      "name": "delivery-fuji.jpg",
+      "size": [
+        1440,
+        961
+      ],
+      "sha256": "4a1b11076434c8ee982b5f9dae3ab3d9e1f039f8c180517484573928636b23bd"
+    },
+    {
+      "name": "gallery-raw.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "d6478caf7ce567563ac97aa7be40f886a2d93ca16038e49e56f15c44b0e875e2"
+    },
+    {
+      "name": "launch-canon.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "a9e8f6f2ff5b2d2d66c8867763ed650149a199967e95daf527a9bfa27bf93618"
+    },
+    {
+      "name": "launch-fuji.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "b352c01a2aaf36319d111ce9ea433c334452ea80114dada31cc907c677f6ab97"
+    },
+    {
+      "name": "launch-raw.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "99de0eba0065bd913f18b8307c563fb5b0985a167640310840b2d270a9b3a0a5"
+    },
+    {
+      "name": "mcp-preview.png",
+      "size": [
+        1100,
+        733
+      ],
+      "sha256": "63ae02b35430ea713557295b93cd8dc5641ed0b7a2c45392e60b2c9839e2040e"
+    },
+    {
+      "name": "color.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "7a6e673a989db1444f2792b6914c154f0f689acc4030f24ce0afebddb2dcb5b5"
+    },
+    {
+      "name": "exposure.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "d49857c41c4c14308e6d0940b9a077378f016d0171359fa0bb464b3246626c7c"
+    },
+    {
+      "name": "compare.png",
+      "size": [
+        1520,
+        950
+      ],
+      "sha256": "8480ae821b9d6b9487ffc155f4ee29029c818cbe1740c3b023890e738c1e4212"
+    },
+    {
+      "name": "mcp-before.png",
+      "size": [
+        1100,
+        733
+      ],
+      "sha256": "5963fbe8365cf8ca2abcd0689683e03c546dfb67353df2b66333ee14c55b3d68"
+    }
+  ],
+  "requires_human_screenshot_review": false,
+  "distribution": "local only",
+  "manually_inspected": true,
+  "wine_finish_utc": "2026-12-27T14:37:04Z",
+  "startup_paths": [
+    "Silverlay.exe",
+    "Start.cmd"
+  ],
+  "verified_ui_inputs": [
+    "6646.CR3",
+    "3069.RAF"
+  ],
+  "application_modified": false
+}

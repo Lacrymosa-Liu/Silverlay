@@ -1,0 +1,54 @@
+{
+  "source": "CC0-derived 12 frame set (2 RAWs)",
+  "first_three_selected": true,
+  "edit": {
+    "exposure": 0.95,
+    "vibrance": 24.0,
+    "highlights": -32.0,
+    "shadows": 36.0
+  },
+  "display": [
+    1600,
+    900
+  ],
+  "files_checked": 12,
+  "results": [
+    {
+      "image": 1,
+      "sha256": "56200128e2850afc9c3b8bde782a09ff7cb090b4cf78182bbda54b804c49049d",
+      "dimensions": [
+        1280,
+        853
+      ],
+      "recipe_readback": true
+    },
+    {
+      "image": 2,
+      "sha256": "c6bacc3edd86e7948cc6ce990d5198e7c60b5677a4813812aae3bbc251875ffe",
+      "dimensions": [
+        1280,
+        853
+      ],
+      "recipe_readback": true
+    },
+    {
+      "image": 3,
+      "sha256": "966c229d5058cbe1c34453a3ad7a3c9e8c5d3715bd0a231515f6c390553604aa",
+      "dimensions": [
+        1280,
+        853
+      ],
+      "recipe_readback": true
+    }
+  ],
+  "proof_bytes": 971876,
+  "proof_contains_source_filenames": false,
+  "returned": {
+    "count": 2,
+    "matched_note": true,
+    "undo": true,
+    "redo": true,
+    "reopen": true,
+    "unchanged_hashes": true
+  }
+}

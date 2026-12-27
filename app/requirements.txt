@@ -1,0 +1,10 @@
+# CPython 3.12 x64. Use one OpenCV wheel only.
+PySide6-Essentials==6.9.2
+numpy==2.2.6
+Pillow==13.0.0
+opencv-contrib-python==4.12.0.88
+rawpy==0.28.0
+mediapipe==1.2.3
+mcp==2.3.0
+tifffile==2026.12.12
+imagecodecs==2026.11.11

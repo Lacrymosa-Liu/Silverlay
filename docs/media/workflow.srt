@@ -1,0 +1,40 @@
+1
+00:00:00,000 --> 00:00:03,800
+选中三张照片，标记星级和留用
+Rate and flag three frames in the library.
+
+2
+00:00:03,800 --> 00:00:09,300
+提亮第一张，压住高光，再加一点色彩
+Lift exposure, tame highlights and add vibrance.
+
+3
+00:00:09,300 --> 00:00:12,300
+拖动分割线，检查调整前后
+Move the divider to check the original.
+
+4
+00:00:12,300 --> 00:00:17,100
+只同步光线和色彩，三张并排检查
+Sync only light and colour. Compare all three.
+
+5
+00:00:17,100 --> 00:00:20,300
+批量导出 JPEG，另存可调整的配方
+Export three JPEGs and keep the editable recipes.
+
+6
+00:00:20,300 --> 00:00:23,200
+生成一个可离线打开的客户选片册
+Build a self-contained proof gallery for the client.
+
+7
+00:00:23,200 --> 00:00:28,400
+客户选两张，写下备注，下载选片单
+The client picks two, adds a note and downloads the list.
+
+8
+00:00:28,400 --> 00:00:32,500
+导入回传文件，核对照片和备注
+Import the returned list and check the matched photos.
+

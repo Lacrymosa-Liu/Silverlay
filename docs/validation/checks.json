@@ -1,0 +1,168 @@
+{
+  "environment": "Linux x86_64, CPU, Python 3.12.14, GPU off",
+  "version": "0.7.1",
+  "run_utc": "2026-12-27",
+  "regression": {
+    "passed": 1624,
+    "subtests": 37,
+    "wall_s": 346.12
+  },
+  "batch": {
+    "count": 116,
+    "wall_s": 454.3996,
+    "review": 84,
+    "verifications": {
+      "status": "passed",
+      "originals_unchanged": 116,
+      "full_recipes_match": 116,
+      "distinct_names": 116,
+      "verified_profiles": 116,
+      "selection_in_import_order": true
+    },
+    "command": "python tools/studio_batch.py --out PROOF --list LIST.txt --batch-size 33 --cull --look per_photo --max-edge 960 --quality 95",
+    "calls": [
+      {
+        "name": "create_project",
+        "seconds": 0.1415
+      },
+      {
+        "name": "list_project",
+        "seconds": 0.0135
+      },
+      {
+        "name": "cull_project",
+        "seconds": 5.2873
+      },
+      {
+        "name": "cull_project",
+        "seconds": 5.5442
+      },
+      {
+        "name": "cull_project",
+        "seconds": 4.6314
+      },
+      {
+        "name": "cull_project",
+        "seconds": 2.7455
+      },
+      {
+        "name": "develop_project",
+        "seconds": 42.2992
+      },
+      {
+        "name": "develop_project",
+        "seconds": 43.112
+      },
+      {
+        "name": "develop_project",
+        "seconds": 40.8243
+      },
+      {
+        "name": "develop_project",
+        "seconds": 23.8443
+      },
+      {
+        "name": "export_project",
+        "seconds": 86.5274
+      },
+      {
+        "name": "export_project",
+        "seconds": 79.3462
+      },
+      {
+        "name": "export_project",
+        "seconds": 80.405
+      },
+      {
+        "name": "export_project",
+        "seconds": 37.719
+      }
+    ]
+  },
+  "hair": {
+    "files": 9,
+    "settings": 16
+  },
+  "ui": [
+    {
+      "step": "01-full",
+      "page": "智能精修",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "02-velvet",
+      "page": "智能精修",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "03-men",
+      "page": "智能精修",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "04-groom",
+      "page": "智能精修",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "05-stray",
+      "page": "头发",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "06-hair",
+      "page": "头发",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "07-dye",
+      "page": "头发",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "08-flow",
+      "page": "头发",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "09-group",
+      "page": "智能精修",
+      "size": [
+        1366,
+        768
+      ]
+    },
+    {
+      "step": "10-library",
+      "page": "头发",
+      "size": [
+        1366,
+        768
+      ]
+    }
+  ]
+}

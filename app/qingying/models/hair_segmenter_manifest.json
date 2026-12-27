@@ -1,0 +1,16 @@
+{
+  "file": "hair_segmenter.tflite",
+  "provider": "Google MediaPipe",
+  "source": "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/1/hair_segmenter.tflite",
+  "documentation": "https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter",
+  "model_card": "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Hair",
+  "sha256": "2628cf3ce5f695f604cbea2841e00befcaa3624bf80caf3664bef2656d59bf84",
+  "bytes": 781618,
+  "modified": false,
+  "license": "Apache-2.0",
+  "license_file": "LICENSE-mediapipe.txt",
+  "classes": [
+    "background",
+    "hair"
+  ]
+}

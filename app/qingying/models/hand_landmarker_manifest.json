@@ -1,0 +1,23 @@
+{
+  "name": "MediaPipe Hand Landmarker Full",
+  "provider": "Google MediaPipe",
+  "file": "hand_landmarker.task",
+  "version": "float16/1",
+  "size_bytes": 7819105,
+  "bytes": 7819105,
+  "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+  "modified": false,
+  "license": "Apache-2.0",
+  "license_file": "LICENSE-hand-landmarker.txt",
+  "license_source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+  "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "source": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+  "documentation": "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker",
+  "model_card": "https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full",
+  "model_card_file": "hand_landmarker_model_card.pdf",
+  "model_card_source": "https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full/resolve/74806d5014cdd5bd6ce94a80a0e4e93ae4cf2f9b/Model%20Card%20Hand%20Tracking%20%28Lite_Full%29%20with%20Fairness%20Oct%202021.pdf",
+  "model_card_sha256": "43127ff8a92e22717f0d8c30dab3efef4641a29cbf50b15ae3de001be94ab76b",
+  "purpose": "Local static-image proposal of 21 two-dimensional points per visible hand for editable selection and contact protection. No identity or handedness records are stored.",
+  "author": "Google",
+  "modifications": "None, original model archive"
+}

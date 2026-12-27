@@ -1,0 +1,31 @@
+{
+  "launcher": "Silverlay.exe",
+  "input": "Silverlay-RAW.qystudio",
+  "engine": "pythonw.exe",
+  "wine": "11.0",
+  "vcomp_override": false,
+  "qt": "windows",
+  "visible_at_s": 5.13,
+  "loaded_at_s": 6.42,
+  "dpi": 96,
+  "window_class": "Qt692QWindowIcon",
+  "visible_hwnd": true,
+  "isolated_raw_project": true,
+  "observed": {
+    "exposure_panel_change": 17.215918121613488,
+    "color_panel_change": 15.152412870426115,
+    "split_photo_change": 3.9636576576576577,
+    "restored_photo": 0.0
+  },
+  "exit_code": 0,
+  "launcher_file_version": [
+    0,
+    7,
+    1,
+    0
+  ],
+  "runtime_path_verified": true,
+  "left_matches_original": true,
+  "right_matches_adjustment": true,
+  "restored_matches_adjustment": true
+}

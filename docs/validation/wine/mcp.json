@@ -1,0 +1,89 @@
+{
+  "version": "0.7.1",
+  "protocol": "2025-06-18",
+  "tools": [
+    "get_capabilities",
+    "get_parameter_schema",
+    "list_styles",
+    "list_film_profiles",
+    "get_parameters",
+    "open_photo",
+    "detect_faces",
+    "select_face",
+    "set_parameters",
+    "get_face_plan_context",
+    "validate_face_plan",
+    "preview_face_plan",
+    "get_retouch_state",
+    "set_retouch_state",
+    "undo",
+    "redo",
+    "render_preview",
+    "save_recipe",
+    "load_recipe",
+    "export_photo",
+    "analyze_photo",
+    "apply_auto",
+    "render_mask",
+    "save_preset",
+    "apply_preset",
+    "list_project",
+    "open_project_photo",
+    "export_project",
+    "create_project",
+    "cull_project",
+    "develop_project",
+    "save_project_photo",
+    "create_proof_book",
+    "review_client_picks",
+    "accept_client_picks",
+    "review_xmp_marks",
+    "apply_xmp_marks"
+  ],
+  "tool_count": 37,
+  "input": "6646.CR3",
+  "input_sha256": "b79af9ffa184dd740e8af7a9f451f7150053d7e456b3435ca2e43bbbf5f65026",
+  "size": [
+    6000,
+    4000
+  ],
+  "adjustments": {
+    "raw_kelvin": 6500,
+    "denoise_luma": 12.0,
+    "denoise_chroma": 35.0,
+    "exposure": 0.18
+  },
+  "stale_revision_blocked": true,
+  "preview": {
+    "size": [
+      1100,
+      733
+    ],
+    "view_mean": 85.964,
+    "nonzero_rows": 733,
+    "view_rows": 733,
+    "sha256": "63ae02b35430ea713557295b93cd8dc5641ed0b7a2c45392e60b2c9839e2040e",
+    "bytes": 1412832,
+    "mean_abs_delta_8bit": 7.4179
+  },
+  "tiff16": {
+    "size": [
+      1500,
+      1000
+    ],
+    "view_mean": 86.562,
+    "nonzero_rows": 800,
+    "view_rows": 800,
+    "sha256": "d02c192d295e417d3d05d817a31a8e70f001d31d9a7697075927868ffd397c1f",
+    "bytes": 7965059,
+    "depth": 16,
+    "icc": "Display P3",
+    "not_8bit_grid": 4482611,
+    "full_readback": true
+  },
+  "project_count": 2,
+  "source_project_unchanged": true,
+  "edited_copy_openable": true,
+  "exit_code": 0,
+  "passed": true
+}

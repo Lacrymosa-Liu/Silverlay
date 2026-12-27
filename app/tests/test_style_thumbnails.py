@@ -1,0 +1,204 @@
+"""Qt scheduling, stale-result rejection, and full-frame style previews."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import copy
+import threading
+import time
+
+import numpy as np
+import pytest
+from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from qingying import ui
+from qingying.canvas import rgb_image
+from qingying.engine import load_document, prepare_preview, render_with_alpha
+from qingying.recipe import default_params, validate_portrait_state
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def wait_for(app,predicate,timeout=8):
+    deadline=time.monotonic()+timeout
+    while not predicate():
+        app.processEvents();time.sleep(.005)
+        assert time.monotonic()<deadline,"Qt operation timed out"
+    app.processEvents()
+
+
+def attach(window,path):
+    window.doc=load_document(path);window.preview=prepare_preview(window.doc,1800)
+    window.fast_preview=prepare_preview(window.doc,960);window.current_path=str(path)
+    window.params=default_params();window.portrait=validate_portrait_state(None)
+    window.history=[window.snapshot()];window.history_index=0
+    window.saved_signature=window.signature();window.needs_render=False
+    window._sync_controls();window.last_edit_time=0
+    window._refresh_style_thumbnails()
+
+
+@pytest.fixture
+def photo(tmp_path):
+    pixels=np.zeros((700,350,3),np.uint8)
+    pixels[:350]=[200,40,50];pixels[350:]=[20,60,210]
+    path=tmp_path/"photo.png";Image.fromarray(pixels).save(path)
+    return path
+
+
+@pytest.fixture
+def window(app,photo):
+    w=ui.MainWindow();errors=[];w.error=errors.append;w.show();attach(w,photo);app.processEvents()
+    yield w
+    w.thumbnails_active=False;w.thumbnail_generation+=1;w.thumbnail_timer.stop()
+    wait_for(app,lambda:w.thumbnail_job is None)
+    wait_for(app,lambda:w.active_job is None and not w.jobs and not w.needs_render and not w.timer.isActive() and not w.refine_timer.isActive())
+    w.saved_signature=w.signature();w.close();app.processEvents()
+    assert not errors
+
+
+def ready(window):
+    return sum(window.card_lists[kind].item(i).data(Qt.ItemDataRole.UserRole+1) is not None
+               for kind in window.card_lists for i in range(window.card_lists[kind].count()))
+
+
+def mock_renderer(monkeypatch,calls,gate=None):
+    def render(doc,params,portrait_mask=None,portrait_state=None,*,cancel_check=None,cache=None):
+        is_thumb=max(doc.width,doc.height)<=320
+        if is_thumb:
+            calls.append((doc.path,copy.deepcopy(params),copy.deepcopy(portrait_state)))
+            if gate is not None:gate.wait(timeout=5)
+            else:time.sleep(.008)
+        if cancel_check and cancel_check():raise ui.RenderCancelled()
+        return np.full((doc.height,doc.width,3),.3+params["exposure"]*.1,np.float32),doc.alpha
+    monkeypatch.setattr(ui,"render_with_alpha",render)
+
+
+def test_automatic_progressive_previews_are_nonexclusive_and_full_frame(app,window,monkeypatch):
+    calls=[];mock_renderer(monkeypatch,calls)
+    wait_for(app,lambda:0<ready(window)<26)
+    assert window.locked() is False and window.active_job is None and window.jobs==[]
+    assert window.sidebar.isEnabled() and window.canvas.isEnabled()
+    assert window.tabs.currentIndex()==2
+    wait_for(app,lambda:ready(window)==26)
+    assert len(window.thumbnail_requests)==26 and not window.thumbnail_errors
+    assert all((image.width(),image.height())==(160,320) for image in window.thumbnail_cache.values())
+    # The portrait is fit inside a landscape card, leaving both top and bottom intact.
+    image=rgb_image(np.concatenate((np.full((160,160,3),[1.,0.,0.]),np.full((160,160,3),[0.,0.,1.])),axis=0).astype(np.float32))
+    card=window._thumbnail_icon(image).pixmap(145,92).toImage()
+    assert card.pixelColor(72,2).red()>240 and card.pixelColor(72,89).blue()>240
+    assert card.pixelColor(2,46).red()<50
+
+
+def test_visible_filter_cards_are_prioritized(app,window,monkeypatch):
+    calls=[];mock_renderer(monkeypatch,calls)
+    for _ in range(5):app.processEvents()
+    window.tabs.widget(2).verticalScrollBar().setValue(window.tabs.widget(2).verticalScrollBar().maximum())
+    app.processEvents()
+    wait_for(app,lambda:bool(calls))
+    assert calls[0][1]["filter_style"]!="none"
+
+
+def test_leaving_page_pauses_pending_work_and_return_reuses_cache(app,window,monkeypatch):
+    calls=[];mock_renderer(monkeypatch,calls)
+    wait_for(app,lambda:ready(window)>0)
+    window.nav_buttons[3].click();app.processEvents()
+    wait_for(app,lambda:window.thumbnail_job is None)
+    saved=set(window.thumbnail_cache);count=len(calls)
+    for _ in range(20):app.processEvents();time.sleep(.005)
+    assert len(calls)==count and not window.thumbnail_timer.isActive()
+    window.nav_buttons[2].click();app.processEvents()
+    assert saved.issubset(window.thumbnail_cache)
+    wait_for(app,lambda:ready(window)==26)
+    count=len(calls)
+    window.nav_buttons[0].click();window.nav_buttons[2].click();app.processEvents()
+    for _ in range(20):app.processEvents();time.sleep(.005)
+    assert len(calls)==count
+
+
+def test_stale_photo_and_mode_callbacks_cannot_replace_current_cards(app,window,monkeypatch,tmp_path):
+    calls=[];gate=threading.Event();mock_renderer(monkeypatch,calls,gate)
+    wait_for(app,lambda:bool(calls))
+    previous=window.thumbnail_context
+    other=tmp_path/"other.png";Image.new("RGB",(480,240),(20,210,30)).save(other)
+    attach(window,other);window.params["portrait_mode"]="male";window._refresh_style_thumbnails()
+    current=window.thumbnail_context
+    assert previous!=current and ready(window)==0
+    gate.set();wait_for(app,lambda:ready(window)==26)
+    assert window.thumbnail_context==current
+    assert all(image.width()==320 and image.height()==160 for image in window.thumbnail_cache.values())
+    assert all(c[0]==str(other.resolve()) for c in calls[1:])
+    assert all(c[1]["portrait_mode"]=="male" for c in calls[1:])
+
+
+def test_main_preview_preempts_a_thumbnail_and_no_stale_param_image_is_applied(app,window,monkeypatch):
+    calls=[];gate=threading.Event();mock_renderer(monkeypatch,calls,gate)
+    wait_for(app,lambda:bool(calls))
+    window._param("exposure",.8);window.commit();app.processEvents()
+    assert ready(window)==0
+    wait_for(app,lambda:window.display_revision==window.revision)
+    assert window.thumbnail_job is not None  # the independently running item never locked main rendering
+    gate.set();wait_for(app,lambda:ready(window)==26)
+    assert all(c[1]["exposure"]==.8 for c in calls[1:])
+    assert all(image.pixelColor(0,0).red()==97 for image in window.thumbnail_cache.values())
+
+
+def test_preview_params_match_click_and_preserve_manual_edits_and_no_makeup(app,window,monkeypatch):
+    window.thumbnails_active=False;window.thumbnail_timer.stop()
+    window.params.update(exposure=.3,eye_size=12,portrait_mode="neutral",lip_color="original",
+                         portrait_style="natural_clear",portrait_style_amount=43,filter_style="bw_soft",filter_amount=61,
+                         portrait_style_version=1,skin_algorithm_version=1)
+    window.portrait["face"]={"landmarks":[[.5,.5]]*478,"face_count":1}
+    expected=window._params_for_style("portrait","sweet_energy")
+    monkeypatch.setattr(window,"request_render",lambda:None)
+    window._select_style("portrait","sweet_energy");window.refine_timer.stop()
+    assert window.params==expected
+    assert expected["portrait_style_amount"]==43 and expected["filter_style"]=="bw_soft"
+    assert expected["eye_size"]==12 and expected["lip_color"]=="original" and expected["portrait_mode"]=="neutral"
+    assert expected["portrait_style_version"]==expected["skin_algorithm_version"]==2
+    assert window.controls["eye_size"].number.value()==round(ui.resolve_style_params(expected)["eye_size"])
+    assert "实际值" in window.geometry_style_note.text() and "已叠加" in window.geometry_style_note.text()
+    assert "眼睛" in window.style_effects.toolTip()
+    window.portrait["face"]=None;window._sync_style_effects()
+    assert "未生效" in window.style_effects.text()
+
+
+def test_real_engine_thumbnail_uses_current_full_frame_configuration(app,window):
+    window.params.update(exposure=.4,temperature=8,filter_amount=57,lip_color="original")
+    window._refresh_style_thumbnails()
+    wait_for(app,lambda:ready(window)==26,timeout=15)
+    request=next(r for r in window.thumbnail_requests if r[:2]==("filter","bw_classic"))
+    params=window._params_for_style("filter","bw_classic")
+    assert params==request[3]
+    proxy=prepare_preview(window.fast_preview,320)
+    rgb,alpha=render_with_alpha(proxy,params,portrait_state=window.portrait)
+    expected=rgb_image(rgb,alpha);actual=window.thumbnail_cache[request[2]]
+    assert bytes(expected.constBits())==bytes(actual.constBits())
+    assert "未应用美颜" in window.card_lists["portrait"].item(0).toolTip()
+
+
+def test_effective_sliders_materialize_once_and_undo_restores_style(app,window,monkeypatch):
+    window.thumbnails_active=False;window.thumbnail_timer.stop()
+    monkeypatch.setattr(window,"request_render",lambda:None)
+    window.portrait["face"]={"landmarks":[[.5,.5]]*478,"face_count":1}
+    window.params.update(portrait_style="sweet_energy",portrait_style_amount=55,portrait_mode="neutral",exposure=.2,filter_style="fresh_mint",filter_amount=48)
+    original=copy.deepcopy(window.params);window.history=[window.snapshot()];window.history_index=0
+    window._sync_controls()
+    expected=ui.resolve_style_params(original)
+    assert window.controls["eye_size"].number.value()==round(expected["eye_size"])
+    assert window.controls["skin_smooth"].number.value()==round(expected["skin_smooth"])
+    window._param("eye_size",0);window.commit();window.refine_timer.stop()
+    assert window.params["eye_size"]==0 and window.params["portrait_style"]=="none"
+    assert window.params["skin_smooth"]==expected["skin_smooth"]
+    assert window.params["filter_style"]=="fresh_mint" and window.params["filter_amount"]==48
+    assert "自定义" in window.style_description.text()
+    assert len(window.history)==2
+    window.undo();window.refine_timer.stop()
+    assert window.params==original
+    window._param("portrait_style_amount",30);window.refine_timer.stop()
+    assert window.params["portrait_style"]=="sweet_energy"
+    assert window.controls["eye_size"].number.value()==round(ui.resolve_style_params(window.params)["eye_size"])
+    window._hsl("s",0);window.commit();window.refine_timer.stop()
+    assert window.params["portrait_style"]=="none" and window.params["hsl"]["red"]["s"]==0

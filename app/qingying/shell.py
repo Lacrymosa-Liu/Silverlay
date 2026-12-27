@@ -1,0 +1,479 @@
+"""Main-window composition. Layout and actions are separate from editing logic."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt,QSize
+from PySide6.QtWidgets import (QButtonGroup,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QSizePolicy,
+                               QSlider,QStackedWidget,QTabWidget,QToolButton,QVBoxLayout,QWidget)
+from . import theme
+from .canvas import PhotoCanvas
+from .studio_theme import icon,logo
+from .gallery import PhotoView,Rating,Survey
+
+
+def box(name,vertical=False,margins=(0,0,0,0),gap=0):
+    widget=QWidget()
+    widget.setObjectName(name)
+    layout=(QVBoxLayout if vertical else QHBoxLayout)(widget)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(gap)
+    return widget,layout
+
+
+def label(text,style="muted"):
+    w=QLabel(text)
+    w.setObjectName(style)
+    w.setTextFormat(Qt.TextFormat.PlainText)
+    return w
+
+
+class SourceCaption(QLabel):
+    """Keep the filename extension legible on a narrow editing toolbar."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("fileInfo")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setText("未打开照片")
+
+    def setText(self,text):
+        self.full=text
+        self.setAccessibleName(text)
+        self._fit()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        text=self.full
+        width=self.contentsRect().width()
+        metrics=self.fontMetrics()
+        if metrics.horizontalAdvance(text)>width:
+            order,sep,name=text.partition("    ")
+            if sep and order.isdigit():
+                text=name
+        super().setText(metrics.elidedText(text,Qt.TextElideMode.ElideMiddle,width))
+
+
+def button(text,action=None,glyph=None,style="quiet",tip=None,check=False):
+    w=QPushButton(text)
+    w.setObjectName(style)
+    w.setCheckable(check)
+    w.setCursor(Qt.CursorShape.PointingHandCursor)
+    if action is not None:
+        w.clicked.connect(lambda _=False:action())
+    if glyph:
+        w.setIcon(icon(glyph,"#172143" if style=="primary" else "#C3C6CF",18,theme.ACCENT))
+        w.setIconSize(QSize(17,17))
+    if tip:
+        w.setToolTip(tip)
+    w.setAccessibleName(tip or text or glyph or "操作")
+    return w
+
+
+def tool(glyph,action,tip,check=False):
+    b=button("",action,glyph,"icon",tip,check)
+    b.setFixedSize(30,28)
+    return b
+
+
+def separator(height=18):
+    s=QFrame()
+    s.setObjectName("line")
+    s.setFixedSize(1,height)
+    return s
+
+
+def hline():
+    w=QFrame()
+    w.setObjectName("line")
+    w.setFixedHeight(1)
+    return w
+
+
+def topbar(o,parent):
+    w,row=box("topbar",margins=(16,0,14,0),gap=7)
+    parent.addWidget(w)
+    w.setFixedHeight(52)
+    mark=label("")
+    mark.setPixmap(logo(31))
+    row.addWidget(mark)
+    o.brand_en=label("Silverlay","brand")
+    row.addWidget(o.brand_en)
+    row.addSpacing(9)
+    row.addWidget(separator())
+    o.project_button=button("未命名项目",o.project_menu,None,tip="项目、配方与最近打开的文件")
+    o.project_button.setMaximumWidth(182)
+    row.addWidget(o.project_button)
+    o.project_drop=tool("chevron",o.project_menu,"项目菜单")
+    o.project_drop.setFixedWidth(20)
+    row.addWidget(o.project_drop)
+    row.addStretch(1)
+    o.mode_buttons=[]
+    o.work_group=QButtonGroup(o)
+    for i,(name,key) in enumerate((("图库","G"),("精修","E"),("对照","C"))):
+        b=button(name,lambda i=i:o.set_workspace(i),style="workspace",tip=name+"  "+key,check=True)
+        b.setFixedHeight(51)
+        b.setMinimumWidth(75)
+        o.mode_buttons.append(b)
+        o.work_group.addButton(b,i)
+        row.addWidget(b)
+    row.addStretch(1)
+    o.search_button=button("搜索工具    Ctrl F",o.search_tools,"search","search","在全部参数和工具中查找  Ctrl+F")
+    row.addWidget(o.search_button)
+    o.open_button=button("导入",o.open_dialog,"in","quiet","导入照片  Ctrl+O")
+    row.addWidget(o.open_button)
+    o.save_button=tool("save",o.save_whole_project,"保存整个项目  Ctrl+S")
+    row.addWidget(o.save_button)
+    o.queue_button=tool("queue",o.show_queue,"处理队列")
+    row.addWidget(o.queue_button)
+    row.addWidget(separator())
+    row.addSpacing(3)
+    o.export_button=button("导出",o.export_dialog,"export","primary","导出  Ctrl+Shift+E")
+    row.addWidget(o.export_button)
+
+
+def toolbar(o,parent):
+    tools,row=box("canvasbar",margins=(10,4,10,4),gap=3)
+    parent.addWidget(tools)
+    tools.setFixedHeight(42)
+    o.fit_button=tool("frame",lambda:o.canvas.set_native(False),"适合窗口  F",True)
+    o.fit_button.setChecked(True)
+    o.zoom_label=button("—",o.zoom_menu,tip="缩放比例")
+    o.zoom_label.setFixedWidth(54)
+    o.native_button=button("100%",lambda:o.canvas.set_native(True),style="quiet",tip="以原始分辨率检查细节  Z",check=True)
+    o.native_button.setFixedWidth(51)
+    o.face_zoom_button=tool("detailFace",o.inspect_person,"查看当前人物细节，再按一次恢复视图  D",True)
+    o.face_zoom_button.setEnabled(False)
+    for w in (o.fit_button,o.zoom_label,o.native_button,o.face_zoom_button,separator()):
+        row.addWidget(w)
+    o.toolbar_tools={}
+    for key,glyph,tip,fn,check in (
+        ("pan","pan","抓手  H",lambda:o.activate_tool(0),True),
+        ("grid","grid","三分参考线",o.toggle_grid,True),
+        ("crop","crop","裁剪、旋转与校平  R",o.edit_frame,False),
+        ("heal","heal","修复画笔  J",lambda:o.activate_tool(3),True),
+        ("clone","stamp","仿制图章  S",lambda:o.activate_tool(4),True),
+        ("mask","mask","局部调整蒙版  M",o.edit_masks,False),
+        ("push","liquify","液化  L",lambda:o.activate_tool(9),True),
+        ("picker","picker","白平衡取样  I",o.pick_white,True)):
+        b=tool(glyph,fn,tip,check)
+        o.toolbar_tools[key]=b
+        row.addWidget(b)
+    row.addStretch(1)
+    o.undo_button=tool("undo",o.undo,"撤销  Ctrl+Z")
+    o.redo_button=tool("redo",o.redo,"重做  Ctrl+Shift+Z")
+    o.reset_button=tool("reset",o.reset,"复位当前照片的所有调整，可撤销")
+    for b in (o.undo_button,o.redo_button,o.reset_button,separator()):
+        row.addWidget(b)
+    o.before_button=button("原图",tip="按住查看调整前的照片  \\")
+    o.before_button.pressed.connect(lambda:o._show_before(True))
+    o.before_button.released.connect(lambda:o._show_before(False))
+    row.addWidget(o.before_button)
+    o.compare_button=button("对比",o._toggle_compare,"compare",tip="拖动分割线对比前后  Y",check=True)
+    row.addWidget(o.compare_button)
+    o.tool_status,ts=box("canvasbar",margins=(14,3,14,3),gap=6)
+    o.tool_hint=label("","accent")
+    o.tool_hint.setWordWrap(True)
+    ts.addWidget(o.tool_hint,1)
+    ts.addWidget(button("完成",o.finish_tool,style="quiet"))
+    parent.addWidget(o.tool_status)
+    o.tool_status.hide()
+
+
+def gallery(o,combo):
+    w,row=box("library")
+    left,col=box("panelbar",True,(15,20,15,16),6)
+    left.setFixedWidth(202)
+    row.addWidget(left)
+    col.addWidget(label("项目照片","sectionTitle"))
+    col.addSpacing(10)
+    o.facets={}
+    o.facet_group=QButtonGroup(o)
+    for k,t,ic in (("all","全部照片","library"),("keep","留用","flag"),("reject","排除","reject"),
+                   ("edited","已调整","inspect"),("raw","RAW 原片","stack"),("problem","需要检查","circle")):
+        b=button(t,lambda k=k:o.apply_filter(k),ic,"facet",check=True)
+        o.facets[k]=b
+        col.addWidget(b)
+        o.facet_group.addButton(b)
+    col.addSpacing(6)
+    col.addWidget(hline())
+    col.addSpacing(6)
+    col.addWidget(label("照片来源","sectionTitle"))
+    o.folder_list=combo()
+    o.folder_list.addItem("全部文件夹","")
+    o.folder_list.setMinimumWidth(0)
+    o.folder_list.setMaximumWidth(172)
+    o.folder_list.currentIndexChanged.connect(o.filter_photos)
+    col.addWidget(o.folder_list)
+    col.addWidget(button("导入文件夹",o.open_folder,"folderadd","facet"))
+    o.pairs.sidebar(col)
+    o.proof_button=button("客户选片",o.client_menu,"proof","facet","制作离线选片册或读取客户选择")
+    col.addWidget(o.proof_button)
+    def xmp_transfer():
+        from .xmp_panel import review_selection
+        review_selection(o)
+    o.xmp_button=button("XMP 星级与色标",xmp_transfer,"metadata","facet",
+                        "为选中的相机 RAW 读取或新建 XMP 选片标记")
+    col.addWidget(o.xmp_button)
+    col.addStretch(1)
+    o.library_info=label("","count")
+    o.library_info.setWordWrap(True)
+    col.addWidget(o.library_info)
+    col.addWidget(button("打开项目",o.open_studio_dialog,"open","facet"))
+    body,main=box("galleryMain",True,(14,12,14,5),6)
+    row.addWidget(body,1)
+    top,actions=box("galleryHeader",margins=(4,0,4,4),gap=10)
+    o.library_title=label("全部照片","largeTitle")
+    actions.addWidget(o.library_title)
+    o.library_count=label("")
+    actions.addWidget(o.library_count)
+    actions.addStretch(1)
+    o.culling_button=button("智能选片",o.culling_dialog,"auto","normal","本地检查对焦、曝光与近似照片  Ctrl+Shift+K")
+    actions.addWidget(o.culling_button)
+    o.filter_text=QLineEdit()
+    o.filter_text.setObjectName("search")
+    o.filter_text.setPlaceholderText("搜索文件名或备注")
+    o.filter_text.setClearButtonEnabled(True)
+    o.filter_text.setMaximumWidth(185)
+    o.filter_text.textChanged.connect(o.filter_photos)
+    actions.addWidget(o.filter_text)
+    o.sort_combo=combo()
+    for t,k in (("导入顺序","import"),("文件名","name"),("星级优先","rating"),("色标分组","label"),("留用优先","flag")):
+        o.sort_combo.addItem(t,k)
+    o.sort_combo.currentIndexChanged.connect(o.sort_photos)
+    actions.addWidget(o.sort_combo)
+    o.tile_slider=QSlider(Qt.Orientation.Horizontal)
+    o.tile_slider.setRange(148,392)
+    o.tile_slider.setValue(245)
+    o.tile_slider.setFixedWidth(88)
+    o.tile_slider.setToolTip("调整缩略图大小")
+    o.tile_slider.valueChanged.connect(o.tile_size)
+    actions.addWidget(o.tile_slider)
+    actions.addWidget(button("逐张精修",o.batch_auto_dialog,"auto","primary","为选中照片分别分析并生成可调节参数"))
+    main.addWidget(top)
+    o.gallery=PhotoView(o,True)
+    main.addWidget(o.gallery,1)
+    return w
+
+
+def filmstrip(o,combo):
+    w,col=box("stripbar",True,(0,0,0,0),0)
+    bar,row=box("pickerbar",margins=(10,4,10,4),gap=5)
+    bar.setFixedHeight(38)
+    row.addWidget(tool("plus",o.open_dialog,"添加照片  Ctrl+O"))
+    o.filter_combo=combo()
+    o.filter_combo.setFixedWidth(107)
+    for t,k in (("全部照片","all"),("留用","keep"),("未标记","none"),("未排除","usable"),("排除","reject"),
+                ("已调整","edited"),("RAW 原片","raw"),("需要检查","problem")):
+        o.filter_combo.addItem(t,k)
+    for i in range(5,0,-1):
+        o.filter_combo.addItem(f"{i} 星及以上",f"rating{i}")
+    from .catalog import LABELS
+    for i,t in enumerate(LABELS[1:],1):
+        o.filter_combo.addItem(t+"色标",f"label{i}")
+    o.filter_combo.currentIndexChanged.connect(o.filter_photos)
+    row.addWidget(o.filter_combo)
+    o.select_button=button("全选",o.select_visible,tip="选择筛选结果中的全部照片  Ctrl+A")
+    row.addWidget(o.select_button)
+    o.count_info=label("已选 0 / 0","count")
+    row.addWidget(o.count_info)
+    row.addSpacing(4)
+    row.addWidget(separator())
+    o.keep_button=tool("flag",lambda:o.toggle_flag("keep"),"留用  P",True)
+    o.reject_button=tool("reject",lambda:o.toggle_flag("reject"),"排除  X",True)
+    row.addWidget(o.keep_button)
+    row.addWidget(o.reject_button)
+    o.rating=Rating()
+    o.rating.changed.connect(lambda v:o.mark_photos("rating",v))
+    row.addWidget(o.rating)
+    o.color_button=tool("circle",o.label_menu,"色标  6–9")
+    row.addWidget(o.color_button)
+    row.addSpacing(5)
+    row.addWidget(separator())
+    o.file_info=SourceCaption()
+    o.file_info.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+    row.addWidget(o.file_info,1)
+    row.addWidget(o.pairs.switch_button())
+    o.photo_info=label("","hint")
+    o.photo_info.setSizePolicy(QSizePolicy.Policy.Maximum,QSizePolicy.Policy.Preferred)
+    o.photo_info.setMaximumWidth(340)
+    row.addWidget(o.photo_info)
+    o.show_strip=tool("chevron",o.toggle_strip,"收起或展开照片栏")
+    row.addWidget(o.show_strip)
+    col.addWidget(bar)
+    o.filmstrip=PhotoView(o,False)
+    o.filmstrip.currentRowChanged.connect(o._switch_photo)
+    col.addWidget(o.filmstrip)
+    o.strip_panel=w
+    return w
+
+
+def welcome(o):
+    w,v=box("empty",True,(20,14,20,14),8)
+    v.addStretch()
+    emblem=label("")
+    emblem.setPixmap(logo(60))
+    v.addWidget(emblem,0,Qt.AlignmentFlag.AlignHCenter)
+    v.addSpacing(8)
+    title=label("开始一个摄影项目","largeTitle")
+    v.addWidget(title,0,Qt.AlignmentFlag.AlignHCenter)
+    tip=label("将照片或文件夹拖到这里，原片保留在原位置")
+    v.addWidget(tip,0,Qt.AlignmentFlag.AlignHCenter)
+    v.addSpacing(15)
+    action,h=box("actions",gap=10)
+    h.addWidget(button("导入照片",o.open_dialog,"in","primary"))
+    h.addWidget(button("导入文件夹",o.open_folder,"folderadd","normal"))
+    v.addWidget(action,0,Qt.AlignmentFlag.AlignHCenter)
+    v.addSpacing(3)
+    v.addWidget(button("打开已有项目",o.open_studio_dialog,"open"),0,Qt.AlignmentFlag.AlignHCenter)
+    o.recent_button=button("最近的项目",o.recent_menu,"history")
+    v.addWidget(o.recent_button,0,Qt.AlignmentFlag.AlignHCenter)
+    v.addStretch()
+    v.addWidget(label("JPEG    PNG    TIFF    RAF    CR3    DNG    RAW","hint"),0,Qt.AlignmentFlag.AlignHCenter)
+    return w
+
+
+def build(o):
+    from .ui import ScrollComboBox,Histogram
+    root,outer=box("root",True)
+    o.setCentralWidget(root)
+    topbar(o,outer)
+    # Two equal navigation destinations and a multi-frame comparison view.
+    o.workspace_stack=QStackedWidget()
+    outer.addWidget(o.workspace_stack,1)
+    o.workspace_stack.addWidget(gallery(o,ScrollComboBox))
+    editor,body=box("editor")
+    o.workspace_stack.addWidget(editor)
+    compare,sv=box("survey",True)
+    cmpbar,h=box("canvasbar",margins=(14,4,14,4),gap=8)
+    o.survey=Survey(o)
+    o.survey_title=label("联动对照","sectionTitle")
+    h.addWidget(o.survey_title)
+    h.addWidget(label("滚轮联动缩放，拖动平移，双击照片精修"))
+    h.addStretch()
+    h.addWidget(button("适合窗口",o.survey.reset_view,"frame"))
+    sv.addWidget(cmpbar)
+    sv.addWidget(o.survey,1)
+    o.workspace_stack.addWidget(compare)
+    o.editor_left,lv=box("imagearea",True)
+    body.addWidget(o.editor_left,1)
+    o.canvas=PhotoCanvas()
+    toolbar(o,lv)
+    o.canvas.zoom_changed.connect(o._zoom_changed)
+    o.canvas.stroke_finished.connect(o._stroke)
+    o.canvas.spot_finished.connect(o.finish_spot)
+    o.canvas.liquify_finished.connect(lambda s:o._manual_record("liquify",s))
+    o.canvas.protect_finished.connect(lambda s:o._manual_record("liquify_protect",s))
+    o.canvas.hint.connect(lambda s:o.statusBar().showMessage(s,9000))
+    o.canvas.point_picked.connect(o.consume_pick)
+    o.canvas_stack=QStackedWidget()
+    o.canvas_stack.addWidget(welcome(o))
+    o.canvas_stack.addWidget(o.canvas)
+    lv.addWidget(o.canvas_stack,1)
+    o.strip=filmstrip(o,ScrollComboBox)
+    o.editor_strip=lv
+    lv.addWidget(o.strip)
+    o.main_stack_layout=outer
+    o.sidebar,ins=box("sidebar",True,(12,10,9,8),6)
+    o.sidebar.setFixedWidth(334)
+    body.addWidget(o.sidebar)
+    head,row=box("panelbar",margins=(4,1,2,1),gap=5)
+    o.mode_title=label("一键","modeTitle")
+    row.addWidget(o.mode_title)
+    row.addStretch()
+    o.mode_hint=label("","hint")
+    row.addWidget(o.mode_hint)
+    o.histogram_button=tool("tune",o.toggle_histogram,"RGB 直方图",True)
+    row.addWidget(o.histogram_button)
+    ins.addWidget(head)
+    o.histogram=Histogram()
+    o.histogram.hide()
+    ins.addWidget(o.histogram)
+    o.person_bar,col=box("panelbar",True,(3,0,3,2),4)
+    meta,r=box("panelbar",gap=4)
+    o.face_info=label("尚未定位")
+    o.face_info.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+    o.quick_face_info=o.face_info
+    r.addWidget(o.face_info,1)
+    from . import treatments
+    o.subject_select=ScrollComboBox()
+    o.subject_select.setAccessibleName("人物处理方式")
+    o.subject_select.setFixedWidth(156)
+    o.subject_select.setMaxVisibleItems(len(treatments.CHOICES))
+    for i,(key,title) in enumerate(treatments.CHOICES):
+        o.subject_select.addItem(title,key)
+        o.subject_select.setItemData(i,treatments.get(key).tip,Qt.ItemDataRole.ToolTipRole)
+    o.subject_select.activated.connect(o.choose_subject)
+    o.subject_select.hide()
+    r.addWidget(o.subject_select)
+    o.redetect=tool("frame",lambda:o.detect_portrait(show_mask=False),"重新检测人物")
+    r.addWidget(o.redetect)
+    col.addWidget(meta)
+    people,r=box("panelbar",gap=5)
+    o.face_select=ScrollComboBox()
+    o.face_select.addItem("请先识别人脸")
+    o.face_select.activated.connect(o._select_face)
+    o.person_icons,r2=box("panelbar",gap=3)
+    o.people_layout=r2
+    r.addWidget(o.person_icons)
+    r.addWidget(o.face_select,1)
+    o.apply_people=button("同步到所有人",o.to_all_people,style="quiet",tip="只在当前照片的所有人之间同步人像参数")
+    r.addWidget(o.apply_people)
+    col.addWidget(people)
+    ins.addWidget(o.person_bar)
+    o.direction_bar(ins)
+    o.tabs=QTabWidget()
+    o.tabs.tabBar().hide()
+    ins.addWidget(o.tabs,1)
+    # Scope and apply must remain reachable on a 1366×768 laptop, including
+    # the person selector and the optional histogram.
+    o.direction_footer,o.direction_footer_layout=box("directionActions",True,(2,1,3,1),6)
+    o.direction_footer.hide()
+    ins.addWidget(o.direction_footer)
+    ins.addWidget(hline())
+    foot,r=box("panelbar",margins=(1,1,3,0),gap=7)
+    o.preset_button=button("预设",o.preset_menu,"stack","normal","保存、导入和管理预设")
+    o.sync_button=button("同步到选中",o.sync_dialog,"sync","normal","选择要同步的参数分组  Ctrl+Shift+S")
+    r.addWidget(o.preset_button,1)
+    r.addWidget(o.sync_button,2)
+    ins.addWidget(foot)
+    rail,rv=box("rail",True,(5,6,5,6),3)
+    rail.setFixedWidth(60)
+    body.addWidget(rail)
+    o.nav_buttons={}
+    o.nav_group=QButtonGroup(o)
+    for i,name,ic in [(2,"智能","auto"),(0,"肤质","skin"),(5,"五官","features"),(1,"头发","hair"),
+                      (3,"光线","light"),(4,"色彩","color"),(6,"局部","mask"),(8,"液化","liquify"),(7,"胶片","film")]:
+        b=QToolButton()
+        b.setObjectName("rail")
+        b.setText(name)
+        b.setToolTip(name+"调整")
+        b.setCheckable(True)
+        b.setIcon(icon(ic,"#A9ADB6",22,"#ACBCFF"))
+        b.setIconSize(QSize(21,21))
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        b.setFixedSize(48,49)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.clicked.connect(lambda _,index=i:o.tabs.setCurrentIndex(index))
+        o.nav_group.addButton(b,i)
+        o.nav_buttons[i]=b
+    for i in (2,3,4,6,None,0,5,1,8,7):
+        rv.addWidget(o.nav_buttons[i] if i is not None else hline())
+    rv.addWidget(hline())
+    for glyph,text,fn in (("crop","裁剪",o.edit_frame),("history","历史",o.edit_history)):
+        b=QToolButton()
+        b.setObjectName("rail")
+        b.setText(text)
+        b.setIcon(icon(glyph))
+        b.setIconSize(QSize(20,20))
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        b.setFixedSize(48,46)
+        b.clicked.connect(fn)
+        rv.addWidget(b)
+    rv.addStretch()
+    o.recipe_open_button=button("打开配方",o.open_recipe_dialog)
+    o.recipe_open_button.setParent(o)
+    o.recipe_open_button.hide()
+    o.workspace_stack.setCurrentIndex(1)
+    o.mode_buttons[1].setChecked(True)
+    o.statusBar().setSizeGripEnabled(False)

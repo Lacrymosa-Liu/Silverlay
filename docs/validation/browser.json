@@ -1,0 +1,9 @@
+{
+  "input": "Original HTML content in an offline page, file URL not tested",
+  "browser": "Chromium 156.0.8078.79",
+  "offline": true,
+  "request_schemes": [],
+  "selected": 2,
+  "notes": 1,
+  "errors": []
+}

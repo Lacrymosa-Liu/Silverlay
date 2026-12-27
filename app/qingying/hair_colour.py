@@ -1,0 +1,399 @@
+"""Photographic hair colour, directional sheen and fibre grooming.
+
+Estimate ownership, hair endpoints and approximate material on the untouched
+source. Apply independent, band-limited edits to the user's current pixels.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import cv2
+import numpy as np
+
+from . import hair_specs as spec,hair_view as view
+from .portrait import _LEFT_BROW,_RIGHT_BROW,_LEFT_EYE,_RIGHT_EYE,_LIPS,_LOWER_NOSE,_OVAL
+
+
+@dataclass(frozen=True)
+class Support:
+    frame:view.Frame
+    rect:tuple
+    matte:np.ndarray
+    progress:np.ndarray
+    centre:np.ndarray
+    ends:np.ndarray|None
+    amount:int
+
+
+def _guide(image,prior,size):
+    """Resolve hair/skin transitions against material on each side.
+
+    In an uncertain band the local, reliable foreground and background are
+    two colour endpoints. Only trust this estimate for distinct materials.
+    The prior still controls similar-colour fabric and dark backdrops.
+    """
+    radius=max(5,round(.065*size))
+    def local(a):
+        return cv2.boxFilter(a,-1,(radius*2+1,)*2)
+    def ends(weight):
+        mass=local(weight)
+        mat=local(image*weight[...,None])/np.maximum(mass[...,None],.005)
+        return mat,view.smooth((mass-.035)/.17)
+    fg,wf=ends(view.smooth((prior-.65)/.26))
+    bg,wb=ends(view.smooth((.33-prior)/.245))
+    line=fg-bg
+    gap=(line*line).sum(2)
+    fitted=np.clip(((image-bg)*line).sum(2)/np.maximum(.0001,gap),0.,1.)
+    trust=wf*wb*view.smooth((gap-.006)/.058)
+    trust*=view.smooth((prior-.014)/.17)*view.smooth((.991-prior)/.154)
+    ref=prior+.89*trust*(fitted-prior)
+    radius=max(2,round(.018*size))
+    if hasattr(cv2,"ximgproc"):
+        alpha=cv2.ximgproc.guidedFilter(image,ref,radius,.00062)
+    else:
+        y=cv2.cvtColor(image,cv2.COLOR_RGB2GRAY)
+        mid=local(y)
+        p=local(ref)
+        a=(local(ref*y)-mid*p)/(local(y*y)-mid*mid+.00062)
+        alpha=local(a)*y+local(p-a*mid)
+    return view.smooth((alpha*.67+ref*.33-.085)/.84)
+
+
+def _combined(fr,source,image):
+    data=view.segmentation_map(source)
+    hair=fr.sample(data,1).astype(np.float32)/255.
+    skin=fr.sample(data,3).astype(np.float32)/255.
+    fabric=fr.sample(data,4).astype(np.float32)/255.
+    ornament=fr.sample(data,5).astype(np.float32)/255.
+    if fr.span<max(source.width,source.height)*.205:
+        # The full-frame segmentation on a group often has just a handful
+        # of samples across a head. Re-segment an exact sitter-centred crop.
+        from .body_skin import _segment
+        ch,cw=image.shape[:2]
+        scale=min(1.,672/max(ch,cw))
+        small=cv2.resize(image,(round(cw*scale),round(ch*scale)),interpolation=cv2.INTER_AREA)
+        conf=_segment(np.uint8(np.rint(small*255)))
+        local=cv2.resize(conf[...,1:6],(cw,ch))
+        mix=np.clip((.205-fr.span/max(source.width,source.height))*5.8+.24,.24,.83)
+        hair+=(local[...,0]-hair)*mix
+        skin+=(local[...,2]-skin)*mix
+        fabric+=(local[...,3]-fabric)*mix
+        ornament+=(local[...,4]-ornament)*mix
+    return hair,skin,fabric,ornament
+
+
+def _ownership(fr,source,face,others,image):
+    unit=fr.unit
+    xx,yy=fr.grid()
+    from . import hair_matte
+    maps=hair_matte.fuse(image,fr,_combined(fr,source,image),xx,yy)
+    prob,skin,fabric,ornament=hair_matte.highlight_view(source,face,fr,image,maps,xx,yy)
+    hard=view.avoid(fr,source,face,others,hands=False)
+    from .hand_masks import probability
+    hand=fr.sample(probability(source))
+    hard[hand>.75]=255
+    pts=fr.local(face["landmarks"])
+    oval=np.zeros_like(hard)
+    cv2.fillPoly(oval,[np.rint(pts[_OVAL]).astype(np.int32)],1)
+    # A rigid eye/brow guard punches a visible hole when hair crosses
+    # in front. Preserve actual features and soften lower-confidence edges.
+    core=np.zeros_like(hard)
+    for ids in (_LEFT_EYE,_RIGHT_EYE,_LEFT_BROW,_RIGHT_BROW,_LIPS,_LOWER_NOSE):
+        hull=cv2.convexHull(np.rint(pts[ids]).astype(np.int32))
+        cv2.fillConvexPoly(core,hull,255)
+    blocked=(hard!=0)|(skin>.92)|(ornament>.71)|(fabric>.91)
+    guard=cv2.distanceTransform(255-core,cv2.DIST_L2,3)/unit
+    face_safe=1.-(1.-view.smooth((guard-.003)/.048))*view.smooth((.95-prob)/.33)
+    skin_safe=1.-view.smooth((skin-.55)/.34)
+    skin_safe*=(1.-(oval>0)*.75*view.smooth((skin-.37)/.38))
+    confident=np.uint8((prob>.33)&~blocked)
+    radius=max(2,round(unit*.044))
+    # Include separate wisps only when connected to a plausible upper head.
+    closed=cv2.morphologyEx(confident,cv2.MORPH_CLOSE,np.ones((2*radius+1,)*2,np.uint8))
+    closed[hard!=0]=0
+    n,labels,stats,_=cv2.connectedComponentsWithStats(closed)
+    upper=(np.abs(xx)<.82)&(yy<.14)&(yy>-.925)&(prob>.57)&~blocked
+    counts=np.bincount(labels[upper],minlength=n)
+    selected=(counts>max(9.,.002*unit*unit))&(stats[:,cv2.CC_STAT_AREA]>.006*unit*unit)
+    selected[0]=False
+    if not selected.any():
+        return
+    # A hand or hair band can interrupt one strand mass. A disconnected
+    # section below a selected head still belongs to this sitter if it is
+    # plausible hair and within the same horizontal range. Keep group
+    # guard bands and never allow an unrelated second head.
+    for idx in np.flatnonzero((counts<=max(9.,.002*unit*unit))&
+                               (stats[:,cv2.CC_STAT_AREA]>.012*unit*unit)):
+        if idx==0:
+            continue
+        x,y,w,h,_=stats[idx]
+        sl=np.s_[y:y+h,x:x+w]
+        good=(labels[sl]==idx)&(prob[sl]>.64)
+        if not np.any(good):
+            continue
+        nx,ny=xx[sl][good],yy[sl][good]
+        if np.median(ny)>.05 and np.median(ny)<3.66 and np.median(abs(nx))<1.33 and ny.min()<1.53:
+            selected[idx]=True
+    connected=selected[labels].astype(np.uint8)
+    rim=cv2.distanceTransform(1-connected,cv2.DIST_L2,3)
+    near=view.smooth(1.-rim/max(5.,unit*.09))
+    conf=near*prob
+    conf[blocked]=0.
+    mask=_guide(image,conf,unit)
+    mask*=hair_matte.forehead(image,pts,oval,prob,skin,unit)
+    mask*=face_safe*skin_safe*view.smooth((.60-ornament)/.43)*view.smooth((.76-fabric)/.48)
+    mask*=view.smooth((.72-hand)/.68)*near
+    mask*=view.smooth((3.16-np.abs(xx))/.35)*view.smooth((5.71-yy)/.42)
+    mask[blocked]=0.
+    mask[mask<.003]=0.
+    return mask,xx,yy
+
+
+def _estimate(image,best,progress):
+    """Use the central 80% of samples to avoid reflections and dark rims."""
+    raw=image[best]
+    if len(raw)<16:
+        return
+    stride=max(1,len(raw)//45000)
+    lab=cv2.cvtColor(raw[::stride].reshape(-1,1,3),cv2.COLOR_RGB2Lab)[:,0]
+    coord=progress[best][::stride]
+    low,high=np.percentile(coord,(5,95))
+    position=np.clip((progress-low)/max(.01,high-low),0.,1.)
+    median=np.median(lab,axis=0)
+    ends=None
+    if high-low>.41 and len(lab)>80:
+        root,tip=np.percentile(coord,[22,78])
+        trim,shine=np.percentile(lab[:,0],[6,94])
+        usable=(lab[:,0]>=trim)&(lab[:,0]<=shine)
+        first=lab[usable&(coord<=root)]
+        last=lab[usable&(coord>=tip)]
+        if min(len(first),len(last))>=18:
+            a,b=np.median(first,axis=0),np.median(last,axis=0)
+            ends=np.clip(a-b,[-27,-20,-25],[27,20,25]).astype(np.float32)
+            # Do not flatten a pure side light into a dye transition.
+            tint=np.linalg.norm(ends[1:])
+            ends[0]*=.30+.48*min(1.,tint/8.)
+    return median,ends,position
+
+
+@view.memo(capacity=8)
+def _support(source,face,others):
+    fr=view.frame(source,face,extent=(-3.2,-1.67,3.2,5.8),limit=1330,minwidth=56)
+    if not fr:
+        return
+    image=fr.photo(source)
+    result=_ownership(fr,source,face,others,image)
+    if not result:
+        return
+    mask,xx,yy=result
+    usable=mask>.65
+    if usable.sum()<max(75,.017*fr.unit**2):
+        return
+    progress=np.hypot(.57*xx,yy+.52)
+    data=_estimate(image,usable,progress)
+    if data is None:
+        return
+    med,ends,t=data
+    alpha=np.uint8(np.rint(mask*255))
+    x,y,w,h=map(int,cv2.boundingRect(alpha))
+    buf=8
+    rect=(max(0,x-buf),max(0,y-buf),min(fr.width,x+w+buf),min(fr.height,y+h+buf))
+    sl=np.s_[rect[1]:rect[3],rect[0]:rect[2]]
+    a=alpha[sl].copy()
+    prog=np.uint8(np.rint(t[sl]*255))
+    a.flags.writeable=prog.flags.writeable=False
+    return Support(fr,rect,a,prog,med,ends,int(usable.sum()))
+
+
+def inspect(doc,face,others=()):
+    d=_support(doc,face,others)
+    if d is None:
+        return {"status":"skip","message":"未定位到足够清晰的发区"}
+    keys=list(spec.FINISH)
+    reasons={}
+    if d.ends is None:
+        keys.remove("hair_root_balance")
+        reasons["hair_root_balance"]="发根或发尾可见范围不足"
+    return {"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons}
+
+
+def _recolour(lab,progress,d,values):
+    """Maintain a strictly increasing tonal scale, including very dark hair."""
+    amount=values.get("hair_root_balance",0.)*.01
+    if amount and d.ends is not None:
+        follow=progress if amount>0 else 1.-progress
+        lab+=d.ends*(amount*view.smooth(follow))[...,None]
+        np.clip(lab[...,0],0.,100.,out=lab[...,0])
+    key=values.get("hair_dye","none")
+    mix=values.get("hair_dye_amount",0.)*.01
+    if not mix or key=="none":
+        return
+    _,_,a,b,target=spec.SWATCHES[key]
+    centre,ca,cb=d.centre
+    mid=float(np.clip(centre,9.,75.))
+    change=float(np.clip(target-mid,-33.,15.5))
+    aim=np.clip(mid+.86*change,8.,80.)
+    power=float(np.clip(np.log(aim/100.)/np.log(mid/100.),.52,1.98))
+    l=lab[...,0]
+    mapped=np.power(np.maximum(l*.01,0.),power)*100.
+    # Keep the original rolloff around dense dark roots and textured tips.
+    mapped=mapped*.84+l*.16
+    l+=(mapped-l)*mix
+    # Blacks retain depth, bright specular reflections remain nearly white.
+    dye=(.08+.89*view.smooth((mapped-1.)/29.))*(1.-.92*view.smooth((mapped-53.)/42.))
+    for plane,goal,origin in ((lab[...,1],a,ca),(lab[...,2],b,cb)):
+        target_ab=goal*dye+np.clip(plane-origin,-18.,18.)*.33
+        plane+=(target_ab-plane)*mix
+
+
+def _luma_guide(y,unit):
+    g=cv2.GaussianBlur(y,(0,0),max(.56,.51*unit))
+    x=cv2.Sobel(g,-1,1,0)
+    z=cv2.Sobel(g,-1,0,1)
+    r=max(2,int(np.ceil(4.15*unit)))
+    def avg(a):
+        return cv2.boxFilter(a,-1,(2*r+1,)*2)
+    a=avg(x*x-z*z)
+    b=avg(2*x*z)
+    delta=cv2.magnitude(a,b)
+    coherence=delta/(avg(x*x+z*z)+.045)
+    phi=cv2.phase(a,b)*.5
+    return -np.sin(phi),np.cos(phi),coherence
+
+
+def _flow(lab,mask,scale,values):
+    """Treat a strand along the local structure tensor's tangent, never across it."""
+    y=lab[...,0].copy()
+    gloss=values.get("hair_lustre",0.)*.01
+    silk=values.get("hair_silk",0.)*.01
+    stray=values.get("hair_strand",0.)*.01
+    if not (gloss or silk or stray):
+        return
+    delta=np.zeros_like(y)
+    if silk or stray:
+        tx,ty,confidence=_luma_guide(y,scale)
+        h,w=y.shape
+        gx=np.arange(w,dtype=np.float32)
+        gy=np.arange(h,dtype=np.float32)[:,None]
+        read=np.dstack((y*mask,mask))
+        def sample(r):
+            return cv2.remap(read,gx+tx*r,gy+ty*r,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+        near=sample(scale*1.28)+sample(-scale*1.28)
+        left=sample(2.85*scale)
+        right=sample(-2.85*scale)
+        mean=near+left+right
+        deviation=np.divide(mean[...,0],mean[...,1],out=y.copy(),where=mean[...,1]>.21)-y
+        confidence=view.smooth((confidence-.022)/.52)
+        strength=(.35+.65*confidence)*view.smooth((mean[...,1]-.75)*.53)
+        if silk:
+            delta+=silk*.75*deviation*strength/(1.+np.square(deviation/23.))
+        if stray:
+            left+=sample(5.*scale)
+            right+=sample(-5.*scale)
+            l=left[...,0]/np.maximum(.14,left[...,1])-y
+            r=right[...,0]/np.maximum(.14,right[...,1])-y
+            # A crosswise fibre disagrees with both flanks. Preserve a step
+            # edge or split where they do not agree on a replacement.
+            both=view.smooth((np.minimum(abs(l),abs(r))-.85)/4.25)*(l*r>0.)
+            both*=view.smooth((np.minimum(left[...,1],right[...,1])-.56)/.79)
+            both*=confidence/(1.+np.square((l-r)/12.))
+            target=(l+r)*.5
+            delta+=stray*both*(target-delta)*.93
+    if gloss:
+        r=max(5,round(19*scale))
+        def average(a):
+            for j in range(2):
+                a=cv2.boxFilter(a,-1,(2*r+1,)*2)
+            return a
+        low=average(y*mask)/np.maximum(.03,average(mask))
+        sheen=cv2.GaussianBlur(y,(0,0),max(.66,1.25*scale))
+        ridge=np.maximum(0.,sheen-low)
+        gain=2.65*view.smooth((low-3.)/20.)+8.5*view.smooth(ridge/17.)
+        gain*=view.smooth((y-1.)/13.)*view.smooth((88.-y)/21.)
+        delta+=gloss*gain
+    lab[...,0]=np.clip(y+delta,0.,100.)
+
+
+def _tile(img,mask,t,d,p,scale):
+    lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
+    _flow(lab,mask,scale,p)
+    _recolour(lab,t,d,p)
+    converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
+    return img+(converted-img)*mask[...,None]
+
+
+def _maps(d,shape):
+    h,w=shape[:2]
+    m=cv2.resize(d.matte,(w,h),interpolation=cv2.INTER_LINEAR)
+    t=cv2.resize(d.progress,(w,h),interpolation=cv2.INTER_LINEAR)
+    return m,t
+
+
+def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
+    checkpoint()
+    if not spec.active(values,spec.FINISH):
+        return rgb
+    d=_support(doc,face,others)
+    if d is None:
+        return rgb
+    if d.ends is None and not spec.active(values,tuple(k for k in spec.FINISH if k!="hair_root_balance")):
+        return rgb
+    checkpoint()
+    area=d.frame.slices(rgb.shape,d.rect)
+    src=rgb[area]
+    scale=float(np.clip(d.frame.span*rgb.shape[1]/d.frame.w/485.,.68,3.7))
+    m,t=_maps(d,src.shape)
+    checkpoint()
+    if doc.alpha is not None:
+        m[doc.alpha[area]<.999999]=0
+    h,w=m.shape
+    if not m.any():
+        return rgb
+    out=rgb.copy()
+    pad=round(scale*(42 if values.get("hair_lustre") else 13))+4
+    # Broad boxes with fixed halos keep memory independent of frame height.
+    for row in range(0,h,416):
+        checkpoint()
+        stop=min(h,row+416)
+        ymin=max(0,row-pad)
+        ymax=min(h,stop+pad)
+        use=np.flatnonzero(np.any(m[row:stop],axis=0))
+        if not len(use):
+            continue
+        left,right=max(0,use[0]-pad),min(w,use[-1]+1+pad)
+        for col in range(left,right,1152):
+            checkpoint()
+            last=min(col+1152,right)
+            a,b=max(0,col-pad),min(w,last+pad)
+            sl=np.s_[ymin:ymax,a:b]
+            edited=_tile(src[sl],m[sl].astype(np.float32)/255.,t[sl].astype(np.float32)/255.,d,values,scale)
+            out[area][row:stop,col:last]=edited[row-ymin:stop-ymin,col-a:last-a]
+    return out
+
+
+def swatches(doc,face,others=()):
+    """Render the photograph at the initial dye strength using the same curve."""
+    source=view.original(doc)
+    d=_support(doc,face,others)
+    if d is None:
+        return {}
+    image=d.frame.photo(source)
+    a,b,c,e=d.rect
+    w0,h0=image.shape[1],image.shape[0]
+    fx,fy=d.frame.local(face["landmarks"])[[33,263]].mean(0)
+    span=d.frame.unit
+    ratio=1.67
+    w=min(w0,int(1.98*span))
+    h=min(h0,int(w/ratio))
+    x=max(0,min(w0-w,round(fx-w*.5)))
+    y=max(0,min(h0-h,round(fy-h*.71)))
+    img=cv2.resize(image[y:y+h,x:x+w],(142,86),interpolation=cv2.INTER_AREA)
+    def crop(mask):
+        buf=np.zeros((h0,w0),np.uint8)
+        buf[b:e,a:c]=mask
+        return cv2.resize(buf[y:y+h,x:x+w],(142,86),interpolation=cv2.INTER_AREA).astype(np.float32)/255.
+    matte=crop(d.matte)
+    progress=crop(d.progress)
+    out={"none":img}
+    for key in spec.SWATCHES:
+        out[key]=_tile(img,matte,progress,d,{"hair_dye":key,"hair_dye_amount":78.},.8)
+    return out

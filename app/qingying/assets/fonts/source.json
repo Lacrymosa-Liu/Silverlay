@@ -1,0 +1,17 @@
+{
+  "source": "NotoSansCJK-Regular.ttc",
+  "source_sha256": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+  "upstream": "https://github.com/notofonts/noto-cjk",
+  "family": "Noto Sans CJK SC",
+  "version": "2.004",
+  "distribution": "Debian fonts-noto-cjk 1:20240730+repack1-1",
+  "index": 2,
+  "license": "OFL-1.1",
+  "fonttools": "4.69.1",
+  "output": "SilverlaySansSC-Regular.otf",
+  "output_family": "Silverlay Sans SC",
+  "output_sha256": "112414694a2ecc0e1ad9ab0f484504f8098158605dccd39ade46169ff4a0657d",
+  "bytes": 8229344,
+  "supported_codepoints": 30665,
+  "cjk_unified": 20976
+}

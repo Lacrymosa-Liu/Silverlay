@@ -1,0 +1,15 @@
+{
+  "name": "MediaPipe Pose Landmarker Lite",
+  "author": "Google",
+  "file": "pose_landmarker_lite.task",
+  "version": "float16/1",
+  "size_bytes": 5777746,
+  "sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a",
+  "license": "Apache-2.0",
+  "license_file": "LICENSE-mediapipe.txt",
+  "source": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+  "model_card": "https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite",
+  "documentation": "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker",
+  "modifications": "None, original model archive",
+  "purpose": "User-directed single-person pose edits, on-device image mode, two-dimensional landmark support only."
+}

@@ -1,0 +1,2 @@
+# Optional GPU path. The device vendor must also provide an OpenCL driver.
+pyopencl==2026.1.5

@@ -1,0 +1,1 @@
+{"format":"qingying-preset","version":2,"name":"眼镜人像  ·  仅下颌","groups":["shape"],"values":{},"strategy":{"intent":"cover","look":"velvet","strength":100.0,"shape":50.0,"face_preset":"vline","makeup":"defined","makeup_strength":54.0,"scope":"outline","include_light":false,"include_scene":false,"include_hair":false,"include_detail":false},"adjustments":{}}

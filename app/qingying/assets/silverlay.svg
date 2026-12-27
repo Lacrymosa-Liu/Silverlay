@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+ <defs>
+  <linearGradient id="pearl" x1="7" y1="32" x2="48" y2="3" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#A6BAFF"/><stop offset=".5" stop-color="#E0E6FF"/><stop offset="1" stop-color="#FBFDFF"/>
+  </linearGradient>
+  <linearGradient id="iris" x1="14" y1="55" x2="51" y2="22" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#C3CBFF"/><stop offset=".47" stop-color="#93A2FF"/><stop offset="1" stop-color="#6585FA"/>
+  </linearGradient>
+  <linearGradient id="fold" x1="17" y1="34" x2="49" y2="29" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#526DDB"/><stop offset=".48" stop-color="#778FF9"/><stop offset="1" stop-color="#DDE8FF"/>
+  </linearGradient>
+ </defs>
+ <path fill="url(#fold)" d="M9 27C10.6 32 14 35 20 36.5L39 41.25C43 42.25 44.5 44.5 41.8 47.2C47.5 47 54 41 55 37C53.4 32 50 29 44 27.5L25 22.75C21 21.75 19.5 19.5 22.2 16.8C16.5 17 10 23 9 27Z"/>
+ <path fill="url(#pearl)" d="M9 27C5 14 14 5 27 5h28L44 18H28c-8 0-15 3-19 9Z"/>
+ <path fill="url(#iris)" d="M55 37c4 13-5 22-18 22H9l11-13h16c8 0 15-3 19-9Z"/>
+</svg>

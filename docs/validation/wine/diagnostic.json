@@ -1,0 +1,74 @@
+{
+  "passed": true,
+  "python": "3.12.10",
+  "isolated": true,
+  "packages": 55,
+  "qt": "6.9.2",
+  "opencv": "4.12.0",
+  "mcp_sdk": "2.3.0",
+  "libraw": "0.22.2",
+  "lcms": "lcms2 2.20.0",
+  "native_pixels": {
+    "available": true,
+    "abi": "0x70002",
+    "sha256": "9eeeeffcfffd6601cf7fc68c955e6de286fae36d88e4fa878f44cdd93153e3a0",
+    "max_workers": 4,
+    "max_background_error": 5.364418029785156e-07
+  },
+  "wine_libraw_serial": true,
+  "model_inference": [
+    "face",
+    "semantic",
+    "pose",
+    "hands",
+    "hair",
+    "style_router"
+  ],
+  "hair": {
+    "sha256": "2628cf3ce5f695f604cbea2841e00befcaa3624bf80caf3664bef2656d59bf84",
+    "shape": [
+      288,
+      384
+    ],
+    "backend": "MediaPipe CPU"
+  },
+  "style_router": {
+    "backend": "OpenCV DNN / CPU",
+    "sha256": "7809a1a6a651f1374de910c1cfe4dc7f21a37e2925d8d3d627e652f6f94a71e7",
+    "output": "prob",
+    "age_branch": false
+  },
+  "readback": [
+    "jpg/8/srgb",
+    "png/16/adobergb",
+    "tif/16/displayp3"
+  ],
+  "optics_synthetic": [
+    "X-T30",
+    "Canon EOS R50"
+  ],
+  "cfa_readback": {
+    "full": {
+      "rows": 384,
+      "nonzero_rows": 384,
+      "patch_means": [
+        0.11611352860927582,
+        0.920343279838562,
+        0.5521730780601501
+      ]
+    },
+    "proxy": {
+      "rows": 192,
+      "nonzero_rows": 192,
+      "patch_means": [
+        0.11567641794681549,
+        0.9199283719062805,
+        0.55191969871521
+      ]
+    }
+  },
+  "film": "cpu",
+  "manual_display_icc": "Display P3",
+  "opencl_calls": 0,
+  "source": "synthetic diagnostic charts"
+}

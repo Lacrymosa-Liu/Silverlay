@@ -1,0 +1,76 @@
+[
+  {
+    "launcher": "Silverlay.exe",
+    "input": "3069.RAF",
+    "engine": "pythonw.exe",
+    "wine": "11.0",
+    "vcomp_override": false,
+    "qt": "windows",
+    "visible_at_s": 4.6,
+    "loaded_at_s": 10.66,
+    "dpi": 96,
+    "window_class": "Qt692QWindowIcon",
+    "visible_hwnd": true,
+    "image_mean": 113.02,
+    "image_std": 48.25,
+    "visible_for_s": 22.7,
+    "exit_code": 0,
+    "launcher_file_version": [
+      0,
+      7,
+      1,
+      0
+    ],
+    "runtime_path_verified": true
+  },
+  {
+    "launcher": "Start.cmd",
+    "input": "6646.CR3",
+    "engine": "python.exe",
+    "wine": "11.0",
+    "vcomp_override": false,
+    "qt": "windows",
+    "visible_at_s": 4.79,
+    "loaded_at_s": 9.85,
+    "dpi": 96,
+    "window_class": "Qt692QWindowIcon",
+    "visible_hwnd": true,
+    "image_mean": 76.6,
+    "image_std": 46.4,
+    "visible_for_s": 21.8,
+    "exit_code": 0,
+    "launcher_file_version": [
+      0,
+      7,
+      1,
+      0
+    ],
+    "runtime_path_verified": true
+  },
+  {
+    "launcher": "Silverlay.exe",
+    "input": "Silverlay-RAW.qystudio",
+    "engine": "pythonw.exe",
+    "wine": "11.0",
+    "vcomp_override": false,
+    "qt": "windows",
+    "visible_at_s": 6.78,
+    "loaded_at_s": 7.54,
+    "dpi": 96,
+    "window_class": "Qt692QWindowIcon",
+    "visible_hwnd": true,
+    "isolated_raw_project": true,
+    "image_mean": 82.16,
+    "image_std": 49.28,
+    "visible_for_s": 31.1,
+    "keyboard_G_frame_change": 30.716,
+    "exit_code": 0,
+    "launcher_file_version": [
+      0,
+      7,
+      1,
+      0
+    ],
+    "runtime_path_verified": true
+  }
+]

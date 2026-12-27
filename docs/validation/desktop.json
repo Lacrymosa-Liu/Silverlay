@@ -1,0 +1,75 @@
+{
+  "status": "passed",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "version": "0.7.1",
+  "qt": "6.9.2",
+  "controls": 280,
+  "native_pixels": {
+    "available": true,
+    "abi": "0x70002",
+    "sha256": "471f85bc9e3f8e11aa0dd0c7600b423394a1e13268d26488def9c4dced879a71",
+    "max_workers": 4,
+    "max_background_error": 2.384185791015625e-07
+  },
+  "cfa_readback": {
+    "full": {
+      "rows": 384,
+      "nonzero_rows": 384,
+      "patch_means": [
+        0.11611352860927582,
+        0.920343279838562,
+        0.5521730780601501
+      ]
+    },
+    "proxy": {
+      "rows": 192,
+      "nonzero_rows": 192,
+      "patch_means": [
+        0.11567641794681549,
+        0.9199283719062805,
+        0.55191969871521
+      ]
+    }
+  },
+  "models": {
+    "style_router": {
+      "backend": "OpenCV DNN / CPU",
+      "sha256": "7809a1a6a651f1374de910c1cfe4dc7f21a37e2925d8d3d627e652f6f94a71e7",
+      "output": "prob",
+      "age_branch": false
+    },
+    "hair": {
+      "sha256": "2628cf3ce5f695f604cbea2841e00befcaa3624bf80caf3664bef2656d59bf84",
+      "shape": [
+        288,
+        384
+      ],
+      "backend": "MediaPipe CPU"
+    },
+    "faces": 0,
+    "hands": 0,
+    "pose": true,
+    "segmentation_shape": [
+      342,
+      512
+    ]
+  },
+  "accelerator": {
+    "device": null,
+    "calls": 0,
+    "fallbacks": [],
+    "unavailable": null
+  },
+  "film": {
+    "grid_size": 49,
+    "combinations": 132,
+    "input": "linear sRGB",
+    "output": "sRGB"
+  },
+  "exports": [
+    "PNG16",
+    "TIFF16",
+    "JPEG8"
+  ]
+}

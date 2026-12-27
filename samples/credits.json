@@ -1,0 +1,28 @@
+{
+  "garden.jpg": {
+    "source_id": "6647",
+    "camera": "EOS R50",
+    "url": "https://raw.pixls.us/getfile.php/6647/nice/Canon%20-%20EOS%20R50%20-%20RAW%20(3:2).CR3",
+    "license": "CC0 1.0",
+    "source_sha256": "979d27717906ce0d7b66132a68eb01cf63d22388de1808239ee65991184540c5",
+    "sha256": "80f878ba9c15a16d8c3e3457e4eb70d7cdcc5bd5b37779852075365d9ee1063f",
+    "dimensions": [
+      1600,
+      1067
+    ],
+    "conversion": "Silverlay 0.7.1 default develop, sRGB JPEG Q96, max edge 1600 px"
+  },
+  "city.jpg": {
+    "source_id": "3069",
+    "camera": "X-T30",
+    "url": "https://raw.pixls.us/getfile.php/3069/nice/Fujifilm%20-%20X-T30%20-%2014bit%2014bit%20compressed%20(3:2).RAF",
+    "license": "CC0 1.0",
+    "source_sha256": "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849",
+    "sha256": "db5275ab15b577804dfe8286c946783f8e364d07d9453f57e03d2bbd9500e442",
+    "dimensions": [
+      1600,
+      1068
+    ],
+    "conversion": "Silverlay 0.7.1 default develop, sRGB JPEG Q96, max edge 1600 px"
+  }
+}

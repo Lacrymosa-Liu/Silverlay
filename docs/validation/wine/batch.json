@@ -1,0 +1,90 @@
+{
+  "passed": true,
+  "exit_code": 0,
+  "source_project_unchanged": true,
+  "protocol": "2025-11-25",
+  "manifest_files": 2,
+  "wall_s": 56.1396,
+  "calls": [
+    {
+      "name": "create_project",
+      "seconds": 0.4756
+    },
+    {
+      "name": "list_project",
+      "seconds": 0.5692
+    },
+    {
+      "name": "cull_project",
+      "seconds": 3.2628
+    },
+    {
+      "name": "cull_project",
+      "seconds": 1.7909
+    },
+    {
+      "name": "develop_project",
+      "seconds": 2.2559
+    },
+    {
+      "name": "develop_project",
+      "seconds": 3.7796
+    },
+    {
+      "name": "export_project",
+      "seconds": 9.9988
+    },
+    {
+      "name": "export_project",
+      "seconds": 25.7034
+    }
+  ],
+  "deliveries": [
+    {
+      "input": "6646.CR3",
+      "output": "delivery-canon.jpg",
+      "status": "done",
+      "profile": "sRGB built-in",
+      "source_sha256": "b79af9ffa184dd740e8af7a9f451f7150053d7e456b3435ca2e43bbbf5f65026",
+      "sidecar_source_verified": true,
+      "pixels": {
+        "size": [
+          1440,
+          960
+        ],
+        "view_mean": 73.093,
+        "nonzero_rows": 800,
+        "view_rows": 800,
+        "sha256": "2bff3f0e0ab22448d8ffa5eeb53bad8b020a1f49c70e8b619a2b8690079507cd",
+        "bytes": 680776
+      },
+      "recipe_version": 5,
+      "analysis_face_count": 0,
+      "development_status": "warning",
+      "message": "没有可靠人脸区域，本次仅调整可用的全图项目"
+    },
+    {
+      "input": "3069.RAF",
+      "output": "delivery-fuji.jpg",
+      "status": "done",
+      "profile": "sRGB built-in",
+      "source_sha256": "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849",
+      "sidecar_source_verified": true,
+      "pixels": {
+        "size": [
+          1440,
+          961
+        ],
+        "view_mean": 99.826,
+        "nonzero_rows": 801,
+        "view_rows": 801,
+        "sha256": "4a1b11076434c8ee982b5f9dae3ab3d9e1f039f8c180517484573928636b23bd",
+        "bytes": 336243
+      },
+      "recipe_version": 5,
+      "analysis_face_count": 0,
+      "development_status": "warning",
+      "message": "没有可靠人脸区域，本次仅调整可用的全图项目"
+    }
+  ]
+}

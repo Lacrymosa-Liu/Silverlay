@@ -1,0 +1,25 @@
+{
+  "installed_files": 7631,
+  "bytes": 707561895,
+  "tree_sha256": "dc7145a83bacd113ded19c7d0366789cad32e33c309e4ef48542c7267bfab549",
+  "launcher_sha256": "e959b727380053ea65c4f213504b729acc06fcfa573a88424d6307918c774876",
+  "runtime_lock_sha256": "a1520dc37c20fac5939e891536b40cb288fa6189541be8637b5e2fc32b740404",
+  "installed_manifest_entries": 300,
+  "app_version": "0.7.1",
+  "independent_copy": true,
+  "unicode_path": true,
+  "raw": [
+    {
+      "id": "6646.CR3",
+      "sha256": "b79af9ffa184dd740e8af7a9f451f7150053d7e456b3435ca2e43bbbf5f65026",
+      "license": "CC0 1.0",
+      "archive": "raw.pixls.us"
+    },
+    {
+      "id": "3069.RAF",
+      "sha256": "929d4ab996145d06787a684154585d00b01c68240e3aead0a3193232259c1849",
+      "license": "CC0 1.0",
+      "archive": "raw.pixls.us"
+    }
+  ]
+}

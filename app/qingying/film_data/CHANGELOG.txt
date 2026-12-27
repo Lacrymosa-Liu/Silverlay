@@ -1,0 +1,20 @@
+Derived from spektrafilm by Andrea Volpato
+https://github.com/andreavolpato/spektrafilm
+Licensed CC BY-SA 4.0. See SPEKTRAFILM_LICENSE.txt in this folder.
+Modified by Qingying contributors. No affiliation or endorsement implied.
+
+Qingying spectral print v1
+Source revision 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc (spektrafilm 0.3.4).
+All 20 filming profiles and 8 printing profiles are sampled offline. For the
+16 negative films we use all 8 print stocks, for the 4 reversal films we
+scan directly. The profile names and IDs are retained. No profile was
+modified in place. The supplied data is a derivative, not a profile dump.
+The original notice and license file is preserved verbatim.
+
+The simulator uses linear sRGB input, encoded sRGB output, deterministic
+LUT mode, non-spatial DIR strength 0.56, and a CAM16-UCS lightness knee at 0.75.
+Qingying adjusts scan luminance, compresses extreme chroma, and samples a
+49-point log grid per axis into 16-bit tables. See tools/bake_film.py for
+all processing. Dynamic exposure, glow, grain, balance and frame finishing
+are applied in the editor, separately from this data. These are not results
+of the separate SpektraLab Vulkan renderer.

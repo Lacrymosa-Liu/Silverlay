@@ -1,0 +1,313 @@
+{
+  "format": "silverlay-device-benchmark",
+  "schema": 1,
+  "version": "0.7.1",
+  "started": "2026-12-27T22:40:46+08:00",
+  "machine": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 5,
+    "python": "3.12.14"
+  },
+  "opencl_requested": false,
+  "native_disabled": false,
+  "photos": [
+    {
+      "key": "garden",
+      "sample": "garden.jpg",
+      "status": "ok",
+      "wine": false,
+      "serial_libraw": false,
+      "native": {
+        "available": true,
+        "abi": "0x70002",
+        "sha256": "471f85bc9e3f8e11aa0dd0c7600b423394a1e13268d26488def9c4dced879a71",
+        "max_workers": 4
+      },
+      "environment": {
+        "opencv": "4.12.0",
+        "numpy": "2.2.6",
+        "cv_threads": 4,
+        "omp_threads": 2
+      },
+      "cpu_ms": {
+        "decode": 80.078,
+        "proxy": 0.006,
+        "quick_input": 5.486,
+        "detect": 666.433,
+        "first": 125.891,
+        "quick": 20.732,
+        "preview": 88.347,
+        "full": 73.08,
+        "write": 35.567,
+        "readback": 49.464
+      },
+      "sha256": "80f878ba9c15a16d8c3e3457e4eb70d7cdcc5bd5b37779852075365d9ee1063f",
+      "size": [
+        1600,
+        1067
+      ],
+      "dimensions": {
+        "quick": [
+          960,
+          640
+        ],
+        "preview": [
+          1600,
+          1067
+        ],
+        "full": [
+          1600,
+          1067
+        ]
+      },
+      "faces": 0,
+      "edits": {
+        "exposure": 0.12,
+        "highlights": -15.0,
+        "shadows": 11.0,
+        "contrast": 4.0,
+        "vibrance": 7.0,
+        "temperature": -2.0,
+        "texture": 7.0,
+        "sharpness": 11.0
+      },
+      "output": {
+        "bytes": 1084075,
+        "sha256": "cf7c76f9dfc0e2a7231c56b1591f7287a737462d6c475a7900b9f02080de2d29",
+        "profile": "sRGB",
+        "quality": 94,
+        "depth": 8
+      },
+      "peak_mib": 335.6,
+      "wall_s": 1.691
+    },
+    {
+      "key": "city",
+      "sample": "city.jpg",
+      "status": "ok",
+      "wine": false,
+      "serial_libraw": false,
+      "native": {
+        "available": true,
+        "abi": "0x70002",
+        "sha256": "471f85bc9e3f8e11aa0dd0c7600b423394a1e13268d26488def9c4dced879a71",
+        "max_workers": 4
+      },
+      "environment": {
+        "opencv": "4.12.0",
+        "numpy": "2.2.6",
+        "cv_threads": 4,
+        "omp_threads": 2
+      },
+      "cpu_ms": {
+        "decode": 63.145,
+        "proxy": 0.006,
+        "quick_input": 4.66,
+        "detect": 532.893,
+        "first": 76.828,
+        "quick": 20.277,
+        "preview": 58.932,
+        "full": 59.723,
+        "write": 20.406,
+        "readback": 34.452
+      },
+      "sha256": "db5275ab15b577804dfe8286c946783f8e364d07d9453f57e03d2bbd9500e442",
+      "size": [
+        1600,
+        1068
+      ],
+      "dimensions": {
+        "quick": [
+          960,
+          641
+        ],
+        "preview": [
+          1600,
+          1068
+        ],
+        "full": [
+          1600,
+          1068
+        ]
+      },
+      "faces": 0,
+      "edits": {
+        "exposure": 0.12,
+        "highlights": -15.0,
+        "shadows": 11.0,
+        "contrast": 4.0,
+        "vibrance": 7.0,
+        "temperature": -2.0,
+        "texture": 7.0,
+        "sharpness": 11.0
+      },
+      "output": {
+        "bytes": 526471,
+        "sha256": "2c5d470816819090f33c8b01cbfacf837dd933ae166168de701f256e3a1bb379",
+        "profile": "sRGB",
+        "quality": 94,
+        "depth": 8
+      },
+      "peak_mib": 336.9,
+      "wall_s": 1.371
+    },
+    {
+      "key": "3068",
+      "sample": "3068.RAF",
+      "status": "ok",
+      "wine": false,
+      "serial_libraw": false,
+      "native": {
+        "available": true,
+        "abi": "0x70002",
+        "sha256": "471f85bc9e3f8e11aa0dd0c7600b423394a1e13268d26488def9c4dced879a71",
+        "max_workers": 4
+      },
+      "environment": {
+        "opencv": "4.12.0",
+        "numpy": "2.2.6",
+        "cv_threads": 4,
+        "omp_threads": 2
+      },
+      "cpu_ms": {
+        "decode": 9260.882,
+        "proxy": 1061.802,
+        "quick_input": 3.952,
+        "first": 96.346,
+        "quick": 52.344,
+        "preview": 202.949,
+        "full": 4188.66,
+        "write": 273.24,
+        "readback": 130.979
+      },
+      "sha256": "f0353544bc62a6816385de0850e1d37e2f3383892a7eb3928c73e4517fe47ff5",
+      "size": [
+        6246,
+        4170
+      ],
+      "raw": {
+        "method": "xtrans_linear",
+        "libraw": "0.22.2"
+      },
+      "dimensions": {
+        "quick": [
+          960,
+          641
+        ],
+        "preview": [
+          1800,
+          1202
+        ],
+        "full": [
+          6246,
+          4170
+        ]
+      },
+      "edits": {
+        "exposure": 0.12,
+        "highlights": -15.0,
+        "shadows": 11.0,
+        "contrast": 4.0,
+        "vibrance": 7.0,
+        "temperature": -2.0,
+        "texture": 7.0,
+        "sharpness": 11.0,
+        "lens_distortion": 80.0,
+        "lens_tca": 85.0,
+        "lens_vignette": 40.0
+      },
+      "output": {
+        "bytes": 6411782,
+        "sha256": "26852b004086e8e90e1bcd702ee006cd513310bb9a48283ade6aeeaf3d6c3a25",
+        "profile": "sRGB",
+        "quality": 94,
+        "depth": 8
+      },
+      "peak_mib": 1686.4,
+      "wall_s": 15.603
+    },
+    {
+      "key": "6645",
+      "sample": "6645.CR3",
+      "status": "ok",
+      "wine": false,
+      "serial_libraw": false,
+      "native": {
+        "available": true,
+        "abi": "0x70002",
+        "sha256": "471f85bc9e3f8e11aa0dd0c7600b423394a1e13268d26488def9c4dced879a71",
+        "max_workers": 4
+      },
+      "environment": {
+        "opencv": "4.12.0",
+        "numpy": "2.2.6",
+        "cv_threads": 4,
+        "omp_threads": 2
+      },
+      "cpu_ms": {
+        "decode": 1794.459,
+        "proxy": 380.169,
+        "quick_input": 4.573,
+        "first": 181.847,
+        "quick": 110.284,
+        "preview": 408.918,
+        "full": 7804.406,
+        "write": 491.139,
+        "readback": 169.028
+      },
+      "sha256": "38fc458f2f74d0cfa04afd0ce513b40797080079f0786bedbfc55c39cc28d7d8",
+      "size": [
+        6000,
+        4000
+      ],
+      "raw": {
+        "method": "half_size",
+        "libraw": "0.22.2"
+      },
+      "dimensions": {
+        "quick": [
+          960,
+          640
+        ],
+        "preview": [
+          1800,
+          1200
+        ],
+        "full": [
+          6000,
+          4000
+        ]
+      },
+      "edits": {
+        "exposure": 0.12,
+        "highlights": -15.0,
+        "shadows": 11.0,
+        "contrast": 4.0,
+        "vibrance": 7.0,
+        "temperature": -2.0,
+        "texture": 2.0,
+        "sharpness": 6.0,
+        "lens_distortion": 80.0,
+        "lens_tca": 85.0,
+        "lens_vignette": 40.0,
+        "denoise_luma": 66.0,
+        "denoise_chroma": 84.4
+      },
+      "output": {
+        "bytes": 7373280,
+        "sha256": "c3bbe6e2564a43d65442f1041c144d91a27f98d6326ea5a8eb9041d6ad9e5df1",
+        "profile": "sRGB",
+        "quality": 94,
+        "depth": 8
+      },
+      "peak_mib": 1520.8,
+      "wall_s": 11.678
+    }
+  ],
+  "wall_s": 30.345,
+  "gpu_exercised": false,
+  "pixel_review_advised": false,
+  "complete": true
+}

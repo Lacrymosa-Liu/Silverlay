@@ -1,0 +1,996 @@
+<!doctype html>
+<html lang="zh-CN" translate="no">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Iiz9CZqQ+DjjCEdpZU+JNXf8K18nrVoCbL7I4HybVoY='; script-src-attr 'none'; style-src 'sha256-p8I31NOrT5xc2wcCtSHPMdqa68BoGqypA5DJJ/lIv/k='; style-src-attr 'none'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="x-dns-prefetch-control" content="off">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>Silverlay · 客户选片</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg:#131417; --ink:#f0f1f6; --dim:#adb0ba; --accent:#a5b6ff;
+  --line:#32343b; --bar:#191a1e; --border:#41444e; --deep:#151b30;
+  --gutter:clamp(20px,4.5vw,84px); --gap:clamp(12px,1.3vw,22px);
+  font:15px/1.55 "Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+html {background:var(--bg);color:var(--ink);scroll-padding-block:72px 98px}
+body {margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+body:has(dialog[open]) {overflow:hidden}
+h1,h2,p,ul {margin:0}
+button,input,textarea {color:inherit;font:inherit}
+button {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:0 14px;min-height:42px;border:1px solid transparent;border-radius:7px;
+  white-space:nowrap;background:none;cursor:pointer;font-size:14px;font-weight:500;
+  -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+}
+button:disabled {cursor:default;opacity:.48}
+button:focus-visible,input:focus-visible,textarea:focus-visible {
+  outline:3px solid #c1ccff;outline-offset:3px
+}
+button:active:not(:disabled) {background:#363943}
+button svg,.icon {
+  display:block;flex:none;width:19px;height:19px;fill:none;
+  stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;
+}
+button.primary {background:var(--accent);color:var(--deep);font-weight:650}
+button.primary:disabled {background:#343949;color:#c4c8d4;opacity:1}
+button.outline {border-color:var(--border)}
+button.icon-only {width:42px;padding:0}
+button[aria-pressed="true"] .heart,.marked .heart {fill:currentColor}
+.layout {width:100%;max-width:1850px;margin-inline:auto;padding-inline:var(--gutter)}
+.top {background:var(--bar);border-bottom:1px solid var(--line)}
+.top .layout,.bottom .layout,.brand,.tools,.filters,.seg,.tile-actions,.count,.zoom,.viewer-head,.note-row,.view-number,.paging {
+  display:flex;align-items:center;
+}
+.top .layout {min-height:67px;gap:22px;padding-top:env(safe-area-inset-top)}
+.brand {gap:9px;font-size:21px;font-weight:700;letter-spacing:-.75px;margin-right:auto}
+.brand>svg {width:31px;height:31px}
+.brand span {font-size:14px;font-weight:500;letter-spacing:.04em;color:#d2d4dc;
+  line-height:1.2;border-left:1px solid #43464e;padding-left:18px;margin-left:10px}
+.private {gap:6px;font-size:13px;color:var(--dim);padding:0 4px}
+.private svg {width:16px;height:16px}
+.private .short {display:none}
+main {flex:1;min-width:0}
+.intro {padding:clamp(25px,2.7vw,45px) 0 13px}
+h1 {font-size:clamp(26px,2.5vw,39px);line-height:1.33;font-weight:600;letter-spacing:.01em;overflow-wrap:anywhere}
+.intro p {font-size:14px;color:var(--dim);margin-top:9px}
+.intro p svg {display:inline-block;width:16px;height:16px;vertical-align:-3px;margin-inline:2px}
+.tools {justify-content:space-between;gap:14px;padding:10px 0 15px;position:sticky;top:0;
+  background:var(--bg);z-index:2}
+.filters {gap:20px}
+.filters button {position:relative;padding:0 1px;border-radius:2px;font-size:15px;color:var(--dim)}
+.filters button[aria-pressed="true"] {color:var(--ink);font-weight:650}
+.filters button[aria-pressed="true"]::after {
+  position:absolute;content:"";left:0;bottom:0;right:0;height:2px;border-radius:2px;background:var(--accent)}
+.filters b {font-weight:500;font-size:13px;color:var(--dim)}
+.filters button[aria-pressed="true"] b {color:var(--accent)}
+.tools-right {display:flex;align-items:center;gap:18px}
+.jump {display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}
+.jump input {background:#1d1f24;border:1px solid var(--border);border-radius:5px;
+  padding:6px 4px;width:58px;text-align:center;font-variant-numeric:tabular-nums}
+.jump button {width:34px;min-height:38px}
+.seg {border:1px solid var(--line);border-radius:7px;background:#1b1c20;padding:2px;gap:2px}
+.seg button.icon-only {width:38px;min-height:32px;border-radius:5px;color:var(--dim)}
+.seg button[aria-pressed="true"] {background:#343741;color:var(--ink)}
+.seg svg {width:17px;height:17px}
+.grid {display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,204px),1fr));
+  list-style:none;padding:0 0 24px}
+.grid.large {grid-template-columns:repeat(auto-fill,minmax(min(100%,316px),1fr))}
+.tile {position:relative;min-width:0;background:#1e2025;border:1px solid transparent;border-radius:8px}
+.tile.selected {border-color:var(--accent);background:#282e42;box-shadow:0 0 0 1px var(--accent)}
+.photo {display:block;position:relative;width:100%;padding:0;border:0;aspect-ratio:4/5;
+  background:#0e0f12;overflow:hidden;cursor:zoom-in;border-radius:7px 7px 0 0}
+.grid.portrait .photo {aspect-ratio:2/3}
+.grid.landscape .photo {aspect-ratio:3/2}
+.grid.single.large {grid-template-columns:minmax(0,760px);justify-content:center}
+.grid.single.large .photo {height:clamp(235px,52vh,680px);aspect-ratio:auto}
+.photo img,.photo canvas {display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+  -webkit-user-select:none;user-select:none}
+.photo .failure {position:absolute;inset:0;display:grid;place-items:center;color:var(--dim)}
+.photo .enlarge {position:absolute;bottom:12px;right:12px;padding:8px;border-radius:50%;
+  background:#101116c9;color:white;opacity:0}
+.tile-actions {min-height:48px;padding:2px 7px 2px 13px;gap:2px}
+.number {font-size:14px;font-weight:600;color:#e8e9ef;letter-spacing:.065em;margin-right:auto}
+.number::before {content:"#";color:#969ba8;font-size:.9em;font-weight:400;margin-right:2px}
+.tile-actions button {min-height:42px;padding:0 8px;gap:6px;font-size:13px;color:#dedfe6}
+.tile-actions .note-link {width:40px;color:var(--dim);position:relative}
+.tile-actions .note-link.has-note {color:var(--accent)}
+.note-link.has-note::after {content:"";position:absolute;width:6px;height:6px;right:6px;top:8px;
+  border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px #282e42}
+.selected .toggle,.selected .number {color:#c0cbff}
+.selected .toggle svg {color:var(--accent)}
+.empty {text-align:center;padding:7vh 10px}
+.empty h2 {font-size:20px;font-weight:600;margin-bottom:9px}
+.empty p,.small {font-size:14px;color:var(--dim)}
+.empty button {margin-top:20px}
+.bottom {position:sticky;bottom:0;z-index:3;background:var(--bar);border-top:1px solid var(--line)}
+.bottom .layout {min-height:77px;padding-block:10px max(10px,env(safe-area-inset-bottom));gap:24px}
+.count {flex:none;gap:6px;font-size:15px;white-space:nowrap}
+.count strong {font-size:23px;line-height:1.2;font-weight:600;color:var(--accent)}
+.guidance {font-size:13px;color:var(--dim);line-height:1.6;overflow-wrap:anywhere;flex:1}
+#download {margin-left:auto;min-height:45px;min-width:162px;padding-inline:18px;font-size:15px}
+#download svg {width:21px;height:21px}
+[role="alert"] {color:#ffd1b9}
+dialog {margin:auto;padding:0;color:var(--ink);background:#1e1f23;border:1px solid var(--border);border-radius:12px}
+dialog::backdrop {background:#07080ac9}
+.info {width:min(440px,calc(100vw - 30px));padding:24px}
+.info h2 {font-size:20px;font-weight:600}
+.info p {margin-top:10px;color:#c5c8d2;font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap}
+.dialog-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:24px}
+.viewer {
+  width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;border:0;
+  overscroll-behavior:contain;background:#101114;border-radius:0
+}
+.viewer[open] {display:grid;grid-template-rows:auto minmax(150px,1fr) auto}
+.viewer-head,.note-row {background:var(--bar);gap:18px;padding:10px max(18px,env(safe-area-inset-left))}
+.viewer-head {padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);justify-content:space-between}
+.view-number {gap:9px;justify-content:center}
+.view-number b {letter-spacing:.05em;font-weight:600;font-size:17px}
+.view-number span {font-size:14px;color:var(--dim)}
+.zoom {gap:0}
+.zoom button {padding:0}
+#zoom-level {font-size:13px;min-width:54px}
+.stage-wrap {display:grid;grid-template-columns:78px minmax(0,1fr) 78px;align-items:center;gap:6px;
+  padding:12px 15px;overflow:hidden;min-height:0}
+.stage-wrap>button {justify-self:center;width:48px;height:48px;min-height:0;
+  background:#23252a;border-radius:50%;padding:0;color:#efeff5}
+.stage-wrap>button svg {width:25px;height:25px}
+.stage-wrap>button:disabled {opacity:.26}
+.stage {position:relative;overflow:hidden;touch-action:none;height:100%;width:100%;min-height:0;
+  user-select:none;-webkit-user-select:none;cursor:zoom-in;outline-offset:-4px}
+.stage[aria-busy] img {visibility:hidden}
+.stage[aria-busy] {cursor:progress}
+.stage.magnified {cursor:grab}
+.stage.dragging {cursor:grabbing}
+.stage:focus-visible {outline:0}
+.stage:focus-visible::after {content:"";position:absolute;inset:1px;border:1px solid #a5b6ffaa;pointer-events:none}
+.photo:focus-visible {outline-offset:-4px}
+#detail {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+  transform-origin:center;pointer-events:none;-webkit-user-drag:none}
+.note-row {justify-content:center;border-top:1px solid var(--line);
+  padding-block:13px max(13px,env(safe-area-inset-bottom))}
+.note-field {display:flex;align-items:center;gap:12px;flex:1;max-width:630px}
+.note-field label {white-space:nowrap;color:#d3d6df;font-size:14px}
+.note-box {position:relative;flex:1;min-width:0}
+textarea {display:block;background:#111318;border-radius:7px;border:1px solid var(--border);
+  padding:9px 78px 9px 12px;width:100%;resize:none;font-size:15px;line-height:1.5;height:64px}
+textarea:disabled {opacity:.65}
+textarea::placeholder,input::placeholder {color:#9499a8}
+#chars {position:absolute;right:10px;bottom:9px;font-size:12px;color:var(--dim);pointer-events:none}
+#toggle-detail {min-width:134px;height:46px}
+#toggle-detail[aria-pressed="true"] {color:#b7c5ff;border-color:#6d7fca;background:#29314a}
+#total-detail {font-size:14px;color:var(--dim);white-space:nowrap}
+.sr {position:absolute!important;width:1px!important;height:1px!important;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap;padding:0!important;margin:-1px!important}
+@media(hover:hover) {
+  button:hover:not(:disabled) {background:#30323a}
+  button.primary:hover:not(:disabled) {background:#bcc9ff}
+  .filters button:hover:not(:disabled) {background:none;color:var(--ink)}
+  .tile:not(.selected):hover {border-color:#636775}
+  .photo:hover .enlarge,.photo:focus-visible .enlarge {opacity:1}
+}
+@media(max-width:980px) {
+  :root {--gutter:24px}
+  .grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid.large {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bottom .layout {gap:15px}
+  .stage-wrap {grid-template-columns:54px minmax(0,1fr) 54px;padding-inline:8px}
+}
+@media(max-width:720px) {
+  :root {--gutter:16px;--gap:12px}
+  .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid.large {grid-template-columns:1fr}
+  .top .layout {min-height:59px;gap:10px}
+  .brand {font-size:19px;gap:6px}
+  .brand>svg {width:26px;height:26px}
+  .brand span,.private .long {display:none}
+  .private .short {display:inline}
+  .private {font-size:12px;gap:4px;padding:0 2px}
+  #open-file {font-size:13px;min-height:38px;padding-inline:9px;gap:5px}
+  .intro {padding:21px 0 7px}
+  .intro p {font-size:13px;margin-top:7px}
+  .tools {gap:8px;padding:6px 0 10px}
+  .filters {gap:15px}
+  .filters button {font-size:14px;gap:5px}
+  .tools-right {gap:6px}
+  .jump label {display:none}
+  .jump input {font-size:16px;width:46px}
+  .seg button.icon-only {width:34px;min-height:35px}
+  .tile-actions {padding:0 4px 0 9px;gap:0;min-height:46px}
+  .tile-actions button {font-size:13px;padding:0 6px;gap:5px;min-height:44px}
+  .tile-actions .note-link {width:34px}
+  .number {font-size:13px;letter-spacing:.03em}
+  .bottom .layout {display:grid;grid-template-columns:1fr auto;gap:2px 10px;
+    padding-block:12px max(10px,env(safe-area-inset-bottom))}
+  .count {font-size:14px}
+  .count strong {font-size:20px}
+  #download {grid-column:2;grid-row:1/3;padding:0 12px;font-size:14px;min-width:unset}
+  .guidance {font-size:12px;line-height:1.5}
+  .viewer-head,.note-row {gap:7px;padding-inline:10px}
+  #close-viewer {padding:0;width:41px}
+  #close-viewer span,#total-detail,.note-field label {display:none}
+  .zoom button.icon-only {width:34px}
+  #zoom-level {min-width:43px}
+  .view-number {gap:5px}
+  .view-number b {font-size:15px}
+  .view-number span {font-size:13px}
+  .stage-wrap {display:contents}
+  .stage {grid-area:2/1/3/4}
+  .viewer[open] {grid-template-columns:1fr auto 1fr;grid-template-rows:auto minmax(105px,1fr) auto auto}
+  .viewer-head {grid-area:1/1/2/4}
+  .stage-wrap>button {margin:9px 0;width:44px;height:44px}
+  #prev {grid-area:3/1/4/2}
+  #next {grid-area:3/3/4/4}
+  .note-row {display:contents}
+  #toggle-detail {grid-area:3/2/4/3;align-self:center}
+  .note-field {grid-area:4/1/5/4;padding:0 14px max(13px,env(safe-area-inset-bottom))}
+  textarea {height:54px;font-size:16px;line-height:1.25;padding:6px 71px 6px 10px}
+  .info {padding:20px}
+}
+@media(max-width:510px) {
+  .tools.with-jump .seg {display:none}
+}
+@media(max-width:389px) {
+  :root {--gutter:12px;--gap:8px}
+  .tile-actions .toggle {gap:3px}
+  .tile-actions .note-link {width:30px}
+  .tile-actions button {padding:0 4px}
+  .top .layout {gap:7px}
+  .private svg {width:14px;height:14px}
+  .brand {font-size:17px}
+  .filters {gap:11px}
+}
+@media(max-height:490px) and (orientation:landscape) {
+  .viewer-head {padding-block:2px}
+  .note-row {padding-block:6px}
+  .stage-wrap {padding-block:4px}
+  textarea {height:44px;font-size:16px;line-height:1.25;padding-block:8px}
+  .viewer[open] {grid-template-rows:auto minmax(120px,1fr) auto;grid-template-columns:100%}
+  .viewer-head {grid-area:auto}
+  .stage-wrap {display:grid;grid-template-columns:56px minmax(0,1fr) 56px}
+  .stage,.note-field,#toggle-detail,#prev,#next {grid-area:auto}
+  .note-row {display:flex}
+  .note-field {padding:0}
+  #total-detail {display:none}
+}
+@media(prefers-reduced-motion:no-preference) {
+  button,.tile {transition:color .14s,background-color .14s,border-color .14s}
+}
+@media(forced-colors:active) {
+  .tile.selected,button[aria-pressed=true] {outline:2px solid Highlight}
+  button:disabled {opacity:.6}
+}
+</style>
+</head>
+<body>
+<svg class="sr" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 5.8a5.6 5.6 0 0 0-8 0l-.8.9-.8-.9a5.6 5.6 0 0 0-8 8L12 22l8.8-8.2a5.6 5.6 0 0 0 0-8Z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M14 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8M10 14l1-4 8-8 3 3-8 8-4 1Z"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 9h18l-2 11H5L3 9Z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M12 15V3M7 10l5 5 5-5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM3 15h6v6H3zM15 3h6v6h-6zM15 15h6v6h-6z"/></symbol>
+  <symbol id="i-compact" viewBox="0 0 24 24"><path d="M3 3h3v3H3zM10.5 3h3v3h-3zM18 3h3v3h-3zM3 10.5h3v3H3zM10.5 10.5h3v3h-3zM18 10.5h3v3h-3zM3 18h3v3H3zM10.5 18h3v3h-3zM18 18h3v3h-3z"/></symbol>
+</defs>
+</svg>
+<header class="top">
+  <div class="layout">
+    <div class="brand">
+    <svg aria-hidden="true" viewBox="0 0 64 64">
+ <defs>
+  <linearGradient id="pearl" x1="7" y1="32" x2="48" y2="3" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#A6BAFF"/><stop offset=".5" stop-color="#E0E6FF"/><stop offset="1" stop-color="#FBFDFF"/>
+  </linearGradient>
+  <linearGradient id="iris" x1="14" y1="55" x2="51" y2="22" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#C3CBFF"/><stop offset=".47" stop-color="#93A2FF"/><stop offset="1" stop-color="#6585FA"/>
+  </linearGradient>
+  <linearGradient id="fold" x1="17" y1="34" x2="49" y2="29" gradientUnits="userSpaceOnUse">
+   <stop stop-color="#526DDB"/><stop offset=".48" stop-color="#778FF9"/><stop offset="1" stop-color="#DDE8FF"/>
+  </linearGradient>
+ </defs>
+ <path fill="url(#fold)" d="M9 27C10.6 32 14 35 20 36.5L39 41.25C43 42.25 44.5 44.5 41.8 47.2C47.5 47 54 41 55 37C53.4 32 50 29 44 27.5L25 22.75C21 21.75 19.5 19.5 22.2 16.8C16.5 17 10 23 9 27Z"/>
+ <path fill="url(#pearl)" d="M9 27C5 14 14 5 27 5h28L44 18H28c-8 0-15 3-19 9Z"/>
+ <path fill="url(#iris)" d="M55 37c4 13-5 22-18 22H9l11-13h16c8 0 15-3 19-9Z"/>
+</svg>
+
+    Silverlay<span>客户选片</span>
+    </div>
+    <button id="help" class="private" hidden title="选片指南和隐私说明" aria-label="离线选片指南和隐私说明">
+      <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+      <span class="short">离线</span><span class="long">离线浏览 · 不会自动发送</span>
+    </button>
+    <button id="open-file" class="outline" hidden title="载入本批次已下载的选片单，继续挑选">
+      <svg aria-hidden="true"><use href="#i-in"/></svg>载入选片单
+    </button>
+    <input type="file" id="picks-file" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main class="layout">
+  <section id="invalid" class="empty" role="alert">
+    <h2>未能打开校样</h2>
+    <p>请将 HTML 文件下载到本机，用系统浏览器打开。</p>
+  </section>
+  <div id="album" hidden>
+    <section class="intro">
+      <h1 id="title"></h1>
+      <p>点照片放大，点爱心选片。选中后可写备注。</p>
+    </section>
+    <nav class="tools" aria-label="校样浏览">
+      <div class="filters" role="group" aria-label="筛选照片">
+        <button id="all" aria-pressed="true">全部照片 <b id="all-count"></b></button>
+        <button id="chosen" aria-pressed="false">只看已选 <b id="chosen-count">0</b></button>
+      </div>
+      <div class="tools-right">
+        <div id="jump" class="jump" hidden>
+          <label for="number">跳至</label>
+          <input id="number" type="text" aria-label="跳至照片序号" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" placeholder="序号">
+          <button id="go" class="icon-only" aria-label="查看此序号照片" title="查看此序号照片"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+        <div class="seg" role="group" aria-label="缩略图大小">
+          <button id="compact" class="icon-only" aria-pressed="true" title="紧凑网格" aria-label="紧凑网格"><svg aria-hidden="true"><use href="#i-compact"/></svg></button>
+          <button id="large" class="icon-only" aria-pressed="false" title="大缩略图" aria-label="大缩略图"><svg aria-hidden="true"><use href="#i-grid"/></svg></button>
+        </div>
+      </div>
+    </nav>
+    <ul id="grid" class="grid" aria-label="照片校样"></ul>
+    <section id="empty" class="empty" hidden>
+      <h2>还没有选中照片</h2>
+      <p>查看全部照片，点爱心标记想要的照片。</p>
+      <button id="show-all" class="outline">查看全部照片</button>
+    </section>
+  </div>
+</main>
+<footer class="bottom" id="footer" hidden>
+  <div class="layout">
+    <div role="status" class="count">已选 <strong id="count">0</strong> 张</div>
+    <p class="guidance" id="guidance">关闭前下载选片单，自行发给摄影师。</p>
+    <button id="download" class="primary" disabled><svg aria-hidden="true"><use href="#i-out"/></svg>下载选片单</button>
+  </div>
+</footer>
+<template id="card">
+  <li class="tile">
+    <button class="photo" aria-haspopup="dialog">
+      <img alt="" decoding="async" draggable="false">
+      <span class="failure" hidden>图片不可用</span>
+      <span class="enlarge"><svg aria-hidden="true"><use href="#i-zoom"/></svg></span>
+    </button>
+    <div class="tile-actions">
+      <span class="number"></span>
+      <button class="note-link" hidden><svg aria-hidden="true"><use href="#i-note"/></svg></button>
+      <button class="toggle" aria-pressed="false"><svg class="heart" aria-hidden="true"><use href="#i-heart"/></svg><span>选择</span></button>
+    </div>
+  </li>
+</template>
+<dialog class="viewer" id="viewer" aria-labelledby="detail-number" aria-describedby="view-help">
+  <div class="viewer-head">
+    <button id="close-viewer" aria-label="返回选片" title="返回选片 · Esc"><svg aria-hidden="true"><use href="#i-close"/></svg><span>返回选片</span></button>
+    <div class="view-number" aria-live="polite"><b id="detail-number"></b><span id="position"></span></div>
+    <div class="zoom" role="group" aria-label="照片缩放">
+      <button class="icon-only" id="zoom-out" aria-label="缩小" title="缩小"><svg aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button id="zoom-level" aria-label="适合画面" title="适合画面">1×</button>
+      <button class="icon-only" id="zoom-in" aria-label="放大" title="放大"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </div>
+  </div>
+  <div class="stage-wrap">
+    <button id="prev" title="上一张 · ←" aria-label="上一张" aria-keyshortcuts="ArrowLeft"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+    <div class="stage" id="stage" tabindex="0" role="button" aria-label="点击放大或还原照片" aria-describedby="view-help">
+      <img id="detail" alt="" draggable="false">
+    </div>
+    <button id="next" title="下一张 · →" aria-label="下一张" aria-keyshortcuts="ArrowRight"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+  </div>
+  <div class="note-row">
+    <div class="note-field">
+      <label for="note">备注</label>
+      <div class="note-box">
+        <textarea id="note" rows="2" maxlength="480" aria-label="给摄影师的备注" aria-describedby="chars" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <span id="chars">0 / 240</span>
+      </div>
+    </div>
+    <button id="toggle-detail" class="primary" aria-pressed="false" aria-keyshortcuts="Space" title="选择或取消 · 空格"><svg class="heart" aria-hidden="true"><use href="#i-heart"/></svg><span>选择这张</span></button>
+    <span id="total-detail"></span>
+  </div>
+  <p class="sr" id="view-help">左右方向键切换照片，空格选片，回车放大，按 Esc 返回。放大后可拖动查看细节。</p>
+</dialog>
+<dialog class="info" id="message" aria-labelledby="message-title" aria-describedby="message-body">
+  <h2 id="message-title"></h2>
+  <p id="message-body"></p>
+  <div class="dialog-actions">
+    <button class="outline" id="cancel-message">取消</button>
+    <button class="primary" id="ok-message">知道了</button>
+  </div>
+</dialog>
+<script type="application/json" id="proof"><!--PROOF--></script>
+<script>
+"use strict";
+(() => {
+  const get = id => document.getElementById(id);
+  const field = (obj, names) => obj && typeof obj === "object" && !Array.isArray(obj) &&
+    Object.keys(obj).length === names.length && names.every(k => Object.prototype.hasOwnProperty.call(obj, k));
+  const setPressed = (button, value) => button.setAttribute("aria-pressed", String(value));
+  const serial = n => String(n).padStart(3, "0");
+  const proof = get("proof");
+  let data;
+  try {
+    data = JSON.parse(proof.textContent);
+    if (!field(data, ["version","id","title","photos"]) || data.version !== 1 ||
+        typeof data.id !== "string" || !/^[0-9a-f]{32}$/.test(data.id) ||
+        typeof data.title !== "string" || Array.from(data.title).length > 48 ||
+        !Array.isArray(data.photos) || !data.photos.length || data.photos.length > 500 ||
+        !data.photos.every((p,i) => field(p, ["number","image"]) && p.number === i+1 &&
+          typeof p.image === "string" && /^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]*={0,2}$/.test(p.image))) {
+      throw new Error();
+    }
+  } catch {
+    get("invalid").querySelector("p").textContent = "校样数据不完整，请向摄影师索取原始 HTML 文件。";
+    return;
+  } finally {
+    proof.textContent = "";
+    proof.remove();
+  }
+
+  const total = data.photos.length;
+  const grid = get("grid"), viewer = get("viewer"), stage = get("stage");
+  const detail = get("detail"), note = get("note"), toggle = get("toggle-detail");
+  const message = get("message"), file = get("picks-file");
+  const cards = [], selected = new Set(), notes = new Map(), failed = new Set();
+  let only = false, current = 0, opener, confirmAction = null;
+  let saved = "[]", pending = false;
+  const byNumber = n => data.photos[n-1].image;
+  const blocked = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/gu;
+  const normalize = value => value.replace(blocked,"").replace(/[\s\u0085]+/gu, " ").trim();
+  const rows = () => Array.from(selected).sort((a,b) => a-b)
+    .map(number => ({number, note:normalize(notes.get(number) || "")}));
+  const warn = event => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  function dirtyCheck() {
+    const dirty = selected.size > 0 && JSON.stringify(rows()) !== saved;
+    if (dirty === pending) return;
+    pending = dirty;
+    if (dirty) addEventListener("beforeunload", warn);
+    else removeEventListener("beforeunload", warn);
+  }
+
+  function notice(title, body, accept = "知道了", action = null) {
+    get("message-title").textContent = title;
+    get("message-body").textContent = body;
+    get("cancel-message").hidden = !action;
+    get("ok-message").textContent = accept;
+    confirmAction = action;
+    if (!message.open) message.showModal();
+    get(action ? "cancel-message" : "ok-message").focus();
+  }
+  get("cancel-message").onclick = () => message.close();
+  get("ok-message").onclick = () => {
+    const action = confirmAction;
+    confirmAction = null;
+    message.close();
+    if (action) action();
+  };
+
+  get("help").onclick = () => notice("离线选片指南",
+    "点照片查看大图，左右滑动或用方向键切换。点按可放大，放大后拖动画面。焦点在照片上时，按空格选片，按 Esc 返回。\n\n"+
+    "选择后可为每张照片写 240 字以内的备注。关闭页面前请下载选片单。下次打开同一份校样，点“载入选片单”即可继续。\n\n"+
+    "照片和备注仅在本页处理，不联网、不自动保存或发送。请将 .slpick.json 文件交给摄影师。\n\n本册批号  "+data.id.slice(0,8));
+
+  function updateTile(n) {
+    const card = cards[n-1], chosen = selected.has(n);
+    const hasNote = chosen && Boolean(normalize(notes.get(n) || ""));
+    card.root.classList.toggle("selected", chosen);
+    card.root.hidden = only && !chosen;
+    card.toggle.disabled = failed.has(n);
+    card.toggle.querySelector("span").textContent = chosen ? "已选" : "选择";
+    setPressed(card.toggle, chosen);
+    card.toggle.setAttribute("aria-label", (chosen ? "取消选择照片 " : "选择照片 ") + serial(n));
+    card.note.hidden = !chosen;
+    card.note.classList.toggle("has-note", hasNote);
+    card.note.title = (hasNote ? "编辑备注" : "添加备注") + " · " + serial(n);
+    card.note.setAttribute("aria-label", card.note.title);
+  }
+
+  function updateCount() {
+    get("count").textContent = get("chosen-count").textContent = selected.size;
+    get("download").disabled = !selected.size;
+    get("empty").hidden = !only || selected.size > 0;
+    grid.hidden = !get("empty").hidden;
+    grid.classList.toggle("single",(only ? selected.size : total) === 1);
+    get("total-detail").textContent = "已选 " + selected.size + " 张";
+    dirtyCheck();
+    get("guidance").textContent = pending || !selected.size ?
+      "关闭前下载选片单，自行发给摄影师。" : "修改后请重新下载选片单。";
+  }
+
+  function filter(value) {
+    only = value;
+    setPressed(get("all"), !only);
+    setPressed(get("chosen"), only);
+    for (const card of cards) card.root.hidden = only && !selected.has(card.n);
+    updateCount();
+    if (grid.getBoundingClientRect().top < 0) window.scrollTo(0,0);
+  }
+
+  function neighbour(n, direction) {
+    for (let k=n+direction; k>0 && k<=total; k+=direction) {
+      if (!failed.has(k) && (!only || selected.has(k))) return k;
+    }
+    return 0;
+  }
+
+  function pick(n) {
+    if (!n || failed.has(n)) return;
+    const hadFocus = cards[n-1].root.contains(document.activeElement);
+    if (selected.has(n)) selected.delete(n);
+    else selected.add(n);
+    updateTile(n);
+    updateCount();
+    if (viewer.open) updateViewer();
+    else if (hadFocus && cards[n-1].root.hidden) {
+      const next = neighbour(n,1) || neighbour(n,-1);
+      (next ? cards[next-1].toggle : get("show-all")).focus();
+    }
+  }
+
+  function unavailable(n) {
+    if (failed.has(n)) return;
+    failed.add(n);
+    const card = cards[n-1];
+    card.photo.disabled = true;
+    card.photo.querySelector(".failure").hidden = false;
+    card.img.hidden = true;
+    selected.delete(n);
+    updateTile(n);
+    updateCount();
+    if (viewer.open && current === n) {
+      viewer.close();
+      notice("无法显示这张照片", "请向摄影师索取完整的校样文件。");
+    }
+  }
+
+  function ratioClass(w,h) {
+    if (w/h < .74) grid.classList.add("portrait");
+    if (w/h > 1.2) grid.classList.add("landscape");
+  }
+
+  // Data URI decodes may remain in a browser's image cache after scrolling.
+  // In a large book keep only visible canvas thumbnails and at most two
+  // in-flight decodes. Zoom always uses the embedded JPEG at its full size.
+  const bounded = total >= 36 && "createImageBitmap" in window;
+  const queued = new Set();
+  let active = 0;
+  function release(card) {
+    if (card.canvas) {
+      card.canvas.width=card.canvas.height=0;
+      card.canvas.remove();
+      card.canvas=null;
+    }
+    card.img.removeAttribute("src");
+  }
+  async function thumbnail(card) {
+    let image;
+    try {
+      const encoded=byNumber(card.n).slice("data:image/jpeg;base64,".length);
+      let bytes;
+      if (Uint8Array.fromBase64) bytes=Uint8Array.fromBase64(encoded);
+      else {
+        const chunk=atob(encoded);
+        bytes=new Uint8Array(chunk.length);
+        for (let i=0;i<chunk.length;i++) bytes[i]=chunk.charCodeAt(i);
+      }
+      image=await createImageBitmap(new Blob([bytes],{type:"image/jpeg"}));
+      if (!card.visible) return;
+      if (card.n===1) ratioClass(image.width,image.height);
+      const surface=card.canvas || document.createElement("canvas");
+      // A single CSS pixel can straddle two physical pixels. Keep extra
+      // detail in the contact sheet, never enlarge beyond the JPEG.
+      const density=2;
+      const fit=Math.min(1,card.photo.clientWidth*density/image.width,card.photo.clientHeight*density/image.height);
+      surface.width=Math.max(1,Math.round(image.width*fit));
+      surface.height=Math.max(1,Math.round(image.height*fit));
+      surface.setAttribute("aria-hidden","true");
+      const context=surface.getContext("2d",{alpha:false});
+      context.imageSmoothingQuality="high";
+      context.drawImage(image,0,0,surface.width,surface.height);
+      if (!card.canvas) {
+        card.canvas=surface;
+        card.img.hidden=true;
+        card.photo.prepend(surface);
+      }
+    } catch {
+      if (card.visible) {
+        release(card);
+        card.img.hidden=false;
+        card.img.src=byNumber(card.n);
+      }
+    } finally {
+      if (image && image.close) image.close();
+    }
+  }
+  function pump() {
+    while (active<2 && queued.size) {
+      const card=queued.values().next().value;
+      queued.delete(card);
+      active++;
+      card.loading=true;
+      thumbnail(card).finally(() => {
+        card.loading=false;
+        active--;
+        pump();
+      });
+    }
+  }
+  function queue(card) {
+    if (!card.loading && !card.canvas && !failed.has(card.n)) queued.add(card);
+  }
+  function refreshSize() {
+    if (!bounded || !observer) return;
+    for (const card of cards) {
+      if (card.visible && card.canvas && !card.loading) queued.add(card);
+    }
+    pump();
+  }
+  let resizeTimer;
+  window.addEventListener("resize",() => {
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(refreshSize,160);
+  });
+  const observer = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
+    for (const item of entries) {
+      const card=cards[Number(item.target.dataset.number)-1];
+      card.visible=item.isIntersecting;
+      if (!card.visible) {
+        queued.delete(card);
+        release(card);
+      } else if (bounded) queue(card);
+      else card.img.src=byNumber(card.n);
+    }
+    pump();
+  }, {rootMargin:"380px 0px"}) : null;
+  const fragment = document.createDocumentFragment();
+  for (const {number:n} of data.photos) {
+    const root = get("card").content.firstElementChild.cloneNode(true);
+    const photo = root.querySelector(".photo"), img = root.querySelector("img");
+    const choice = root.querySelector(".toggle"), edit = root.querySelector(".note-link");
+    cards.push({root, photo, img, toggle:choice, note:edit, n});
+    root.dataset.number = n;
+    root.querySelector(".number").textContent = serial(n);
+    photo.setAttribute("aria-label", "查看照片 " + serial(n));
+    photo.onclick = () => open(n, photo);
+    choice.onclick = () => pick(n);
+    edit.onclick = () => open(n, edit, true);
+    img.onerror = () => {
+      if (img.hasAttribute("src") && img.complete && !img.naturalWidth) unavailable(n);
+    };
+    if (n === 1) img.onload = () => ratioClass(img.naturalWidth,img.naturalHeight);
+    if (observer) observer.observe(root);
+    else { img.loading = "lazy"; img.src = byNumber(n); }
+    updateTile(n);
+    fragment.append(root);
+  }
+  grid.append(fragment);
+  get("title").textContent = data.title.trim() || "照片校样";
+  document.title = get("title").textContent + " · Silverlay";
+  get("all-count").textContent = total;
+  get("jump").hidden = total <= 12;
+  get("jump").closest(".tools").classList.toggle("with-jump",total > 12);
+  get("all").onclick = () => filter(false);
+  get("chosen").onclick = () => filter(true);
+  get("show-all").onclick = () => { filter(false); get("all").focus(); };
+  for (const key of ["compact","large"]) get(key).onclick = () => {
+    grid.classList.toggle("large", key === "large");
+    setPressed(get("large"), key === "large");
+    setPressed(get("compact"), key === "compact");
+    refreshSize();
+  };
+  function go() {
+    const input = get("number"), n = Number(input.value);
+    if (!/^[0-9]{1,3}$/.test(input.value) || n < 1 || n > total || failed.has(n)) {
+      notice("请检查照片序号", "可以输入 1 至 " + total + " 之间的可用照片序号。");
+      return;
+    }
+    if (only && !selected.has(n)) filter(false);
+    input.value = "";
+    open(n, cards[n-1].photo);
+  }
+  get("go").onclick = go;
+  get("number").onkeydown = e => {
+    if (e.key === "Enter" && !e.isComposing) {e.preventDefault(); go();}
+  };
+
+  let scale = 1, panX = 0, panY = 0;
+  const pointers = new Map();
+  let drag, pinch;
+  const limit = (value, range) => Math.max(-range, Math.min(range,value));
+  function transform() {
+    const w=stage.clientWidth, h=stage.clientHeight;
+    const factor = Math.min(w / (detail.naturalWidth || 1), h / (detail.naturalHeight || 1));
+    panX = limit(panX, Math.max(0, (detail.naturalWidth*factor*scale-w)/2));
+    panY = limit(panY, Math.max(0, (detail.naturalHeight*factor*scale-h)/2));
+    detail.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + scale + ")";
+    stage.classList.toggle("magnified",scale > 1);
+    get("zoom-level").textContent = Number(scale.toFixed(1)) + "×";
+    get("zoom-out").disabled = scale <= 1;
+    get("zoom-in").disabled = scale >= 4;
+  }
+  function zoom(to, x=0, y=0) {
+    const next = Math.max(1,Math.min(4,to));
+    panX = x-(x-panX)*next/scale;
+    panY = y-(y-panY)*next/scale;
+    scale = next;
+    transform();
+  }
+  function point(e) {
+    const rect=stage.getBoundingClientRect();
+    return {x:e.clientX-rect.left-rect.width/2, y:e.clientY-rect.top-rect.height/2};
+  }
+  function spread() {
+    const [a,b] = pointers.values();
+    return Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
+  }
+  function midpoint() {
+    const [a,b] = pointers.values();
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  }
+  function resetGesture() {
+    pointers.clear(); drag = pinch = null;
+    stage.classList.remove("dragging");
+  }
+  stage.onpointerdown = e => {
+    if (e.button !== 0 || pointers.size >= 2) return;
+    stage.setPointerCapture(e.pointerId);
+    const at=point(e);
+    pointers.set(e.pointerId,at);
+    if (pointers.size === 2) {
+      drag=null;
+      // Keep the original detail beneath the gesture, even away from the centre.
+      pinch={distance:spread(),scale,at:midpoint(),panX,panY};
+    } else {
+      drag={...at,panX,panY};
+      if (scale > 1) stage.classList.add("dragging");
+    }
+  };
+  stage.onpointermove = e => {
+    if (!pointers.has(e.pointerId)) return;
+    const at=point(e);
+    pointers.set(e.pointerId,at);
+    if (pinch && pointers.size === 2) {
+      const at=midpoint();
+      scale=Math.max(1,Math.min(4,pinch.scale*spread()/pinch.distance));
+      panX=at.x-(pinch.at.x-pinch.panX)*scale/pinch.scale;
+      panY=at.y-(pinch.at.y-pinch.panY)*scale/pinch.scale;
+      transform();
+    } else if (drag && scale>1) {
+      panX=drag.panX+at.x-drag.x; panY=drag.panY+at.y-drag.y;
+      transform();
+    }
+  };
+  stage.onpointerup = e => {
+    if (!pointers.has(e.pointerId)) return;
+    const origin=drag;
+    resetGesture();
+    if (!origin) return;
+    const at=point(e), dx=at.x-origin.x, dy=at.y-origin.y;
+    if (Math.hypot(dx,dy)<7) zoom(scale>1 ? 1 : 2,at.x,at.y);
+    else if (scale === 1 && Math.abs(dx)>45 && Math.abs(dx)>1.4*Math.abs(dy)) move(dx>0 ? -1 : 1);
+  };
+  stage.onpointercancel = resetGesture;
+  stage.onwheel = e => {
+    if (e.ctrlKey || !e.deltaY) return;
+    e.preventDefault();
+    const at=point(e);
+    zoom(scale*(e.deltaY<0 ? 1.2 : 1/1.2),at.x,at.y);
+  };
+  detail.onload = () => {
+    if (!viewer.open || !detail.complete || !detail.naturalWidth) return;
+    stage.removeAttribute("aria-busy");
+    transform();
+  };
+  detail.onerror=() => {
+    if (detail.hasAttribute("src") && detail.complete && !detail.naturalWidth) unavailable(current);
+  };
+  const fitButton=get("zoom-level");
+  fitButton.onclick=() => zoom(1);
+  // A quick tap just after a pinch may finish without a synthetic click.
+  // Handle a short primary touch explicitly. Fitting twice is idempotent.
+  let fitStart=null;
+  fitButton.onpointerdown=e=>{
+    fitStart=e.isPrimary && e.pointerType==="touch" ? e : null;
+  };
+  fitButton.onpointercancel=()=>{fitStart=null;};
+  fitButton.onpointerup=e=>{
+    const down=fitStart;
+    fitStart=null;
+    if (down && e.pointerId===down.pointerId &&
+        Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)<7 &&
+        document.elementFromPoint(e.clientX,e.clientY)===fitButton) zoom(1);
+  };
+  get("zoom-out").onclick=() => zoom(Math.ceil(scale)-1);
+  get("zoom-in").onclick=() => zoom(Math.floor(scale)+1);
+  window.addEventListener("resize", () => {if (viewer.open) transform();});
+
+  function readNote() {
+    if (!current || note.disabled || !selected.has(current)) return;
+    const value = Array.from(note.value.replace(blocked,"")).slice(0,240).join("");
+    if (note.value !== value) note.value = value;
+    get("chars").textContent = Array.from(value).length + " / 240";
+    if (value) notes.set(current,value);
+    else notes.delete(current);
+    updateTile(current);
+    updateCount();
+  }
+  note.oninput = e => { if (!e.isComposing) readNote(); };
+  note.oncompositionend=readNote;
+  note.onblur=readNote;
+  function updateViewer() {
+    const chosen=selected.has(current);
+    get("detail-number").textContent = "照片 " + serial(current);
+    get("position").textContent = "/ " + serial(total);
+    get("prev").disabled = !neighbour(current,-1);
+    get("next").disabled = !neighbour(current,1);
+    setPressed(toggle,chosen);
+    toggle.querySelector("span").textContent=chosen ? "已选，点此取消" : "选择这张";
+    note.disabled = !chosen;
+    note.value = chosen ? notes.get(current) || "" : "";
+    note.scrollTop=0;
+    note.placeholder = chosen ? "给摄影师的备注（选填）" : "选中照片后可添加备注";
+    get("chars").textContent = Array.from(note.value).length + " / 240";
+  }
+  function show(n) {
+    if (current) readNote();
+    current=n;
+    resetGesture();
+    panX=panY=0;
+    zoom(1);
+    detail.alt = "照片 " + serial(n);
+    stage.setAttribute("aria-busy","true");
+    detail.src = byNumber(n);
+    if (detail.complete && detail.naturalWidth) detail.onload();
+    updateViewer();
+    stage.focus({preventScroll:true});
+  }
+  function open(n, source, edit=false) {
+    if (failed.has(n)) return;
+    opener=source;
+    viewer.showModal();
+    show(n);
+    if (edit) note.focus();
+  }
+  function move(direction) {
+    const n=neighbour(current,direction);
+    if (n) show(n);
+  }
+  viewer.addEventListener("close", () => {
+    if (viewer.open) return;
+    readNote();
+    detail.removeAttribute("src");
+    resetGesture();
+    const near=neighbour(current,1) || neighbour(current,-1);
+    const card=cards[current-1];
+    const target = card && !card.root.hidden && !card.photo.disabled ?
+      (card.root.contains(opener) && !opener.hidden ? opener : card.photo) :
+      near ? cards[near-1].photo : get("show-all");
+    current=0;
+    target.focus({preventScroll:true});
+    const tile=target.closest(".tile");
+    (tile || target).scrollIntoView({block:"nearest"});
+  });
+  get("prev").onclick=() => move(-1);
+  get("next").onclick=() => move(1);
+  toggle.onclick=() => pick(current);
+  get("close-viewer").onclick=() => viewer.close();
+  document.addEventListener("keydown", e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || message.open || e.defaultPrevented) return;
+    if (e.target === note || e.target === get("number")) return;
+    const step=e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (viewer.open) {
+      if (step) { e.preventDefault(); move(step); }
+      if (e.target===stage && e.key===" ") {e.preventDefault(); if(!e.repeat) pick(current);}
+      if (e.target===stage && e.key==="Enter") {e.preventDefault(); zoom(scale>1 ? 1 : 2);}
+      if (e.key==="+" || e.key==="=") get("zoom-in").click();
+      if (e.key==="-") get("zoom-out").click();
+      return;
+    }
+    const tile=e.target.closest(".tile");
+    if (!tile) return;
+    const n=Number(tile.dataset.number);
+    if (step) {
+      e.preventDefault();
+      const next=neighbour(n,step);
+      if (next) cards[next-1].photo.focus();
+    } else if (e.key===" " && e.target.classList.contains("photo")) {
+      e.preventDefault(); if(!e.repeat) pick(n);
+    }
+  });
+
+  function payload(value) {
+    if (!field(value,["format","version","id","selected"]) || value.format !== "silverlay-picks" ||
+        value.version !== 1 || !Array.isArray(value.selected)) throw new Error();
+    if (value.id !== data.id) return null;
+    const list=value.selected;
+    if (!list.length || list.length>total) throw new Error();
+    const unique=new Set();
+    for (const item of list) {
+      if (!field(item,["number","note"]) || !Number.isInteger(item.number) ||
+          item.number<1 || item.number>total || unique.has(item.number) || failed.has(item.number) ||
+          typeof item.note!=="string" || Array.from(item.note).length>240 ||
+          item.note.match(blocked)) throw new Error();
+      unique.add(item.number);
+    }
+    return list;
+  }
+  function restore(list) {
+    selected.clear(); notes.clear();
+    for (const {number,note} of list) {
+      selected.add(number);
+      if (normalize(note)) notes.set(number,normalize(note));
+    }
+    for (let i=1;i<=total;i++) updateTile(i);
+    saved=JSON.stringify(rows());
+    filter(true);
+    get("guidance").textContent="已载入选片单。修改后请重新下载。";
+    get("chosen").focus();
+  }
+  get("open-file").onclick = () => file.click();
+  file.onchange = async () => {
+    const [uploaded] = file.files;
+    file.value="";
+    if (!uploaded) return;
+    get("open-file").disabled=true;
+    try {
+      if (uploaded.size>2*1024*1024) throw new Error();
+      const raw=new TextDecoder("utf-8",{fatal:true}).decode(await uploaded.arrayBuffer());
+      const list=payload(JSON.parse(raw));
+      if (!list) {
+        notice("选片单与本批次不符","请打开对应的校样，或载入本册已下载的 .slpick.json 文件。");
+      } else if (selected.size || notes.size) {
+        notice("替换当前选择？","将载入 " + list.length + " 张照片，并替换当前选择和备注。请先下载需要保留的选片单。",
+          "确认载入",() => restore(list));
+      } else restore(list);
+    } catch {
+      notice("无法载入选片单","请使用从本页下载的完整 .slpick.json 文件。当前选择和备注已保留。");
+    } finally {
+      get("open-file").disabled=false;
+    }
+  };
+  get("download").onclick = () => {
+    if (!selected.size) return;
+    const picks={format:"silverlay-picks",version:1,id:data.id,selected:rows()};
+    const blob=new Blob([JSON.stringify(picks)],{type:"application/json;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.download="Silverlay-"+data.id.slice(0,8)+".slpick.json";
+    link.href=url;
+    link.hidden=true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url),60000);
+    saved=JSON.stringify(picks.selected);
+    updateCount();
+    notice("请将选片单发给摄影师",
+      "本次已选 "+selected.size+" 张。请在下载目录找到 "+link.download+"，通过你和摄影师约定的方式发送。\n\n选片单只包含批号、序号和备注，页面不会联网或自动发送。若未保存，请用系统浏览器打开校样后重试。");
+  };
+
+  get("invalid").hidden=true;
+  get("album").hidden=get("open-file").hidden=get("help").hidden=get("footer").hidden=false;
+  if (total <= 3) get("large").click();
+  updateCount();
+})();
+</script>
+</body>
+</html>

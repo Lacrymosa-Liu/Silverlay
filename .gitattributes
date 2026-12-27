@@ -1,0 +1,14 @@
+
+# Preserve the exact bytes of model manifests, upstream notices and launchers.
+* -text
+*.png binary
+*.svg -text
+*.jpg binary
+*.mp4 binary
+*.ico binary
+*.zip binary
+*.onnx binary
+*.tflite binary
+*.task binary
+*.otf binary
+*.cmd -text

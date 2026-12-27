@@ -1,0 +1,454 @@
+"""Recover hair texture along a visible scalp part, without moving the hairline.
+
+The clean source fixes a compact two-sided transfer field. Replaying that
+field reads native-resolution hair from the *current* image, including any
+prior lighting or colour edits. The legacy manual clone is independent.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from numbers import Real
+
+import cv2
+import numpy as np
+
+from . import hair_view, model_runtime
+from .hairline_auto import _frame
+from .hair_view import smooth
+
+# Eye-aligned source patch in units of the measured span of the cheeks.
+_UNIT = 400.
+_CX, _CY = 240, 421
+_W, _H = 481, 361
+_EDGE = 1280
+
+
+@dataclass(frozen=True)
+class _Part:
+    status: str
+    message: str
+    field: np.ndarray | None = None
+    x: int = 0
+    y: int = 0
+    shift: int = 0
+    width: float = 0.
+
+
+def _blur(a, sigma):
+    return cv2.GaussianBlur(np.asarray(a, np.float32), (0, 0), sigma,
+                            borderType=cv2.BORDER_REPLICATE)
+
+
+def _sample(doc, frame, rgb):
+    origin, axes, span, _ = frame
+    u = (np.arange(_W)-_CX)/_UNIT
+    v = (np.arange(_H)-_CY)/_UNIT
+    coords = np.float32(origin+span*(u[None, :, None]*axes[0]+v[:, None, None]*axes[1]))
+    src = cv2.remap(rgb, coords, None, cv2.INTER_LINEAR)
+    sem = hair_view.segmentation_map(doc)
+    sh, sw = sem.shape[:2]
+    h, w = rgb.shape[:2]
+    uv = coords*np.float32([(sw-1)/(w-1), (sh-1)/(h-1)])
+    mask = cv2.remap(sem[..., [1, 3, 5, 0]], uv, None, cv2.INTER_LINEAR)
+    return np.uint8(np.clip(np.rint(src*255.), 0., 255.)), mask
+
+
+def _ridge(gray, warm, sem):
+    """A narrow strip must be brighter than hair on *both* sides."""
+    hair, skin, accessory, bg = cv2.split(sem)
+    valid = (hair > 124) & (skin < 82) & (accessory < 67) & (bg < 63)
+    valid = cv2.erode(valid.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    y, x = np.ogrid[:_H, :_W]
+    valid &= (y < 275) & (y >= 16) & (np.abs(x-_CX) < 141)
+    ridge = np.zeros_like(gray)
+    for radius in (9, 16, 25, 36):
+        band = _blur(gray, radius*.20)
+        left, right = np.roll(band, radius, 1), np.roll(band, -radius, 1)
+        d = (band-np.maximum(left, right))/(np.minimum(left, right)+52.)**.42
+        d *= (np.roll(hair, radius, 1) > 120) & (np.roll(hair, -radius, 1) > 120)
+        np.maximum(ridge, d, out=ridge)
+    return np.clip(ridge/2.8, 0., 1.34)*np.clip((warm+5.)/11., .12, 1.)*valid
+
+
+def _path(data, skin):
+    """A monotone track ending at exposed forehead, allowing curved parts.
+
+    Each two-row step can move up to two columns in either direction. The
+    cheek-normalized scale limits this to a roughly longitudinal division.
+    """
+    h, w = data.shape
+    energy = np.empty_like(data)
+    link = np.empty((h, w), np.int16)
+    penalty = np.float32([.12, .043, 0., .043, .12])[:, None]
+    x = np.arange(w)
+    previous = np.zeros(w+4, np.float32)
+    for i in range(h):
+        costs = np.stack([previous[k:k+w] for k in range(5)])-penalty
+        idx = costs.argmax(0)
+        energy[i] = np.maximum(0., costs[idx, x]+data[i]-.26)
+        previous[2:-2] = energy[i]
+        link[i] = np.clip(x+idx-2, 0, w-1)
+    # An isolated specular stripe higher up the head is insufficient.
+    average = cv2.boxFilter(skin.astype(np.float32)/255., -1, (21, 26), anchor=(10, 0),
+                            borderType=cv2.BORDER_REPLICATE)
+    below = average[np.minimum(_H-1, np.arange(0, _H, 2)+9)]
+    score = energy*np.clip((below-.16)*2.25, 0., 1.)*np.clip((120-np.abs(x-_CX))/20., 0., 1.)
+    score *= data > .21
+    if np.max(score) < 5.:
+        return None
+    i, j = np.unravel_index(score.argmax(), score.shape)
+    peak = float(energy[i, j])
+    rows = []
+    while i >= 0 and energy[i, j] > 0.:
+        if data[i, j] > .23:
+            rows.append((j, i*2))
+        j = link[i, j]
+        i -= 1
+    if len(rows) < 12:
+        return None
+    return (*np.asarray(rows[::-1], np.int32).T, peak)
+
+
+def _validate(x, y, peak, gray, warm, red, sem):
+    """Reject unpaired streaks, highlights, silver hair and uncertain strips."""
+    last = int(x[-1])
+    if not (90 < y[-1] < 267 and abs(last-_CX) < 110):
+        return False
+    if np.max(np.median(sem[y[-1]:y[-1]+25, last-12:last+13, 1], axis=1)) < 108:
+        return False
+    # Compare against two nearby ribbons, not a single dark sample.
+    cols = x[:, None]+np.r_[np.arange(-39, -19), np.arange(20, 40)]
+    rows = y[:, None]
+    if np.mean(sem[rows, cols, 0] > 128) < .84:
+        return False
+    bands = gray[rows, cols]
+    left = np.mean(bands[:, :20], axis=1)
+    right = np.mean(bands[:, 20:], axis=1)
+    high = np.maximum(left, right)
+    center = gray[y, x]
+    contrast = np.median(center-.5*(gray[y, x-30]+gray[y, x+30]))
+    if np.median(high) >= 112 or contrast < 13:
+        return False
+    tint = np.median(warm[y, x])
+    d_col = np.median(warm[y, x]-np.median(warm[rows, cols], axis=1))
+    d_red = np.median(red[y, x]-np.median(red[rows, cols], axis=1))
+    if not (2. < tint < 55. and 4.5 < d_col < 34. and d_red > 2. and np.median(red[y, x]) > 2.):
+        return False
+    # Require a plausible scalp-coloured continuation at the forehead.
+    # Otherwise a disconnected highlight can accrue enough evidence on
+    # top and follow a random flyaway the rest of the way.
+    local = warm[y, x]-.5*(warm[y, x-30]+warm[y, x+30])
+    if not np.any((y >= y[-1]-16) & (center-high > 7.) & (local > 3.)):
+        return False
+    strong = np.mean(center-high > np.maximum(6., .11*center))
+    asymmetry = np.median(np.abs(left-right))
+    k = np.polyfit(y, x, 1)[0]
+    scatter = np.std(x-y*k)
+    if scatter >= 12. or asymmetry >= 26.:
+        return False
+    # On the flanks, a bright strand parallel to the proposed part produces
+    # a much stronger cross-gradient than a pair of radiating hair masses.
+    gy, gx = np.gradient(gray)
+    along = gy[rows, cols] + k*gx[rows, cols]
+    cross = gx[rows, cols] - k*gy[rows, cols]
+    if np.mean(cross**2) > 3.5*(np.mean(along**2)+.12):
+        return False
+    normal = peak > 14. and len(y) >= 18 and strong > .55
+    short = (peak > 6. and len(y) >= 12 and strong > .85 and scatter <= 2. and
+             d_col > 6. and d_red > 4. and asymmetry < 9.)
+    return bool(normal or short)
+
+
+def _field(gray, warm, sem, x, y):
+    """Build a tapered transfer from native hair a measured distance away."""
+    profile = _blur(np.interp(np.arange(_H), y, x)[:, None], 2.5)
+    offset = np.arange(-40, 41)
+    line = gray[y[:, None], x[:, None]+offset]
+    flanks = np.maximum(line[:, :20].mean(1), line[:, -20:].mean(1))
+    outside = line <= (.5*(gray[y, x]+flanks))[:, None]
+    left = np.max(np.where(outside & (offset <= 0), offset, -40), axis=1)
+    right = np.min(np.where(outside & (offset >= 0), offset, 40), axis=1)
+    width = float(np.clip(np.median(right-left), 6., 31.))
+    shift = int(np.clip(round(1.32*width+7.), 18, 47))
+    yy, xx = np.ogrid[:_H, :_W]
+    dx = np.float32(xx)-profile
+    rolloff = smooth((width*.96+9.-np.abs(dx))/(width*.58+7.))
+    taper = min(23., max(13., .89*width))
+    rolloff *= smooth((yy-y[0]+10.)/taper)*smooth((y[-1]+13.-yy)/taper)
+    hair, skin, accessory, bg = cv2.split(np.float32(sem)/255.)
+    safe = (hair > .42) & (skin < .43) & (accessory < .17) & (bg < .11)
+    safe = cv2.erode(safe.astype(np.uint8), np.ones((3, 3), np.uint8))
+    distance = cv2.distanceTransform(safe, cv2.DIST_L2, 5)
+    donor = safe & ((hair > .64) & (skin < .14))
+    use = smooth(cv2.distanceTransform(donor, cv2.DIST_L2, 5)/10.)
+    # End the part at the root. Keep uncertainty from bleeding onto the
+    # forehead or borrowing from a pin, hand, skin, background or veil.
+    mix = smooth(.5+dx/(width+.5))
+    base = _blur(gray, 3.8)
+    refs, weights = [], []
+    for direction, share in ((-1, 1.-mix), (1, mix)):
+        ref = np.roll(base, -direction*shift, 1)
+        valid = np.roll(use, -direction*shift, 1)
+        quality = smooth((gray-ref+3.)/16.)
+        weights.append((share*.86+.07)*valid*quality)
+        refs.append(ref)
+    total = weights[0]+weights[1]
+    norm = 1./np.maximum(total, 1.e-4)
+    ambient = (weights[0]*refs[0]+weights[1]*refs[1])*norm
+    light = smooth((gray-ambient-1.)/np.clip(.22*gray, 8., 28.))
+    # Keep neutral, strongly clipped highlights as photographed.
+    shine = smooth((gray-187.)/54.)*smooth((15.-warm)/12.)
+    # Bright silver strands or parallel reflections often cross a valid
+    # warm scalp part. Do not clone away those detached bright filaments.
+    warmth = .78 + .22*smooth((warm+5.)/13.)
+    fade = smooth(distance/np.clip(width*.82, 12., 27.))
+    amount = rolloff*fade*light*smooth(total/.56)*(1.-shine)*warmth
+    alpha = np.stack([w*norm*amount for w in weights], axis=-1).astype(np.float32)
+    alpha = _blur(alpha, 1.45)*safe[..., None]
+    # A bun, an isolated reflection or a strand crossing the apex should
+    # not inherit the fill field of the part underneath.
+    foreground = np.uint8(alpha.sum(2) > .105)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(foreground)
+    if n <= 1:
+        return _Part("limited", "发缝附近可借用的发束不足，已保留原图")
+    k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    support = np.float32(labels == k)
+    if stats[k, cv2.CC_STAT_TOP]+stats[k, cv2.CC_STAT_HEIGHT] < y[-1]-39:
+        return _Part("limited", "没有与发根连通的发缝，已保留原图")
+    alpha *= smooth(_blur(support, 2.5)/.52)[..., None]
+    alpha[alpha < .002] = 0.
+    rows, cols = np.nonzero(alpha.sum(2) > 0.)
+    if not len(rows) or alpha.sum() < 40.:
+        return _Part("limited", "发缝附近可借用的发束不足，已保留原图")
+    x0, x1 = max(0, int(cols.min())-2), int(cols.max())+3
+    y0, y1 = max(0, int(rows.min())-2), int(rows.max())+3
+    field = alpha[y0:y1, x0:x1].copy()
+    field.flags.writeable = False
+    return _Part("ok", "已定位发缝，将借用两侧发束", field, x0, y0, shift, width)
+
+
+def _fit(rgb, sem):
+    a = np.float32(rgb)
+    gray = _blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
+    warm = _blur(a[..., 0]-a[..., 2], 1.85)
+    red = _blur(a[..., 0]-a[..., 1], 1.5)
+    path = _path(_ridge(gray, warm, sem)[::2], sem[..., 1])
+    if path is None:
+        return _Part("no_part", "没有可确认的透亮发缝，已保留原图")
+    if not _validate(*path, gray, warm, red, sem):
+        return _Part("uncertain", "发缝与亮发束难以区分，已保留原图")
+    layer = _field(gray, warm, sem, *path[:2])
+    if layer.field is not None:
+        # A row of narrow silver strands can simulate exposed scalp in a
+        # low-resolution map. Reject fields dominated by such aligned ridges.
+        x, y = layer.x, layer.y
+        h, w = layer.field.shape[:2]
+        patch = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)[y:y+h, x:x+w]
+        region = layer.field.sum(2) > .24
+        if region.any():
+            # A concentrated patch of hard light through leaves can fall
+            # on the genuine part. A clone would break that light pattern.
+            hot = float(np.max(_blur(patch, 3.8)[region]))
+            if hot > 170. and hot-np.median(patch[region]) > 80.:
+                return _Part("reflection", "发缝有强反光或局部光斑，已保留原图")
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            peaks = cv2.morphologyEx(patch, cv2.MORPH_TOPHAT, kernel)
+            fy, fx = np.gradient(_blur(patch, .72))
+            if (np.mean(peaks[region] > 13.) > .18 and
+                    np.mean(fx[region]**2) > 1.60*np.mean(fy[region]**2)):
+                return _Part("reflection", "发束中有成排的亮丝，已保留原图")
+    return layer
+
+
+def _bounds(part, frame, *, donor=False):
+    h, w = part.field.shape[:2]
+    x, y = part.x-_CX, part.y-_CY
+    d = part.shift if donor else 0
+    corners = np.array([(i, j) for i in (x-d, x+w+d) for j in (y, y+h)])
+    origin, axes, span, _ = frame
+    points = origin+(corners @ axes)*(span/_UNIT)
+    pad = 4. if donor else 2.
+    lo = np.floor(points.min(0)-pad).astype(int)
+    hi = np.ceil(points.max(0)+pad+1.).astype(int)
+    return tuple(map(int, (*lo, *hi)))
+
+
+@hair_view.memo(20)
+def _detect(source, face, others=()):
+    rgb = model_runtime.analysis_image(source, _EDGE)
+    h, w = rgb.shape[:2]
+    frame = _frame(face, w, h)
+    if frame is None or frame[2] < 100.:
+        return _Part("small", "人物太小，无法确认发缝")
+    if abs(frame[3][1, 0]) > .25 or frame[1][0, 0] < .5:
+        return _Part("pose", "侧转或倾斜过大，无法确认发缝")
+    part = _fit(*_sample(source, frame, rgb))
+    if part.field is None:
+        return part
+    # A hand on the crown can look like a narrow patch of scalp. The same
+    # immutable source is shared by portrait protection and the hair panel.
+    from .hand_masks import detect
+    x0, y0, x1, y1 = _bounds(part, frame, donor=True)
+    for hand in detect(source):
+        xy = np.asarray(hand)*[w-1, h-1]
+        a, b = xy.min(0)-frame[2]*.04
+        c, d = xy.max(0)+frame[2]*.04
+        if x0 < c and y0 < d and x1 > a and y1 > b:
+            return _Part("hand", "发缝附近有手部遮挡，已保留原图")
+    return part
+
+
+def close():
+    _detect.clear()
+
+
+def _plan(doc, face, others):
+    if doc is None or not face:
+        return _Part("no_face", "请先选择人物")
+    source = hair_view.original(doc)
+    frame = _frame(face, source.width, source.height)
+    if not frame:
+        return _Part("no_face", "缺少可靠的面部定位")
+    try:
+        part = _detect(source, face)
+    except (OSError, ImportError, RuntimeError, ValueError, cv2.error):
+        return _Part("unavailable", "本地分割或遮挡检测不可用，已保留原图")
+    if part.field is None:
+        return part
+    x0, y0, x1, y1 = _bounds(part, frame, donor=True)
+    w, h = source.width, source.height
+    if x0 < 0 or y0 < 0 or x1 > w or y1 > h:
+        return _Part("cropped", "发缝太靠近画面边缘，已保留原图")
+    if source.alpha is not None and not (np.min(source.alpha[y0:y1, x0:x1]) >= 1.):
+        return _Part("alpha", "发缝或附近发束有透明边界，已保留原图")
+    for person in others or ():
+        box = person.get("bbox") if isinstance(person, dict) else None
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            return _Part("overlap", "其他人物边界不明确，已保留原图")
+        x, y, bw, bh = map(float, box)
+        if ((x-.16*bw)*w < x1 and (x+1.16*bw)*w > x0 and
+                (y-.47*bh)*h < y1 and (y+1.08*bh)*h > y0):
+            return _Part("overlap", "发缝靠近另一位人物，已保留原图")
+    if doc is not source:
+        frame = _frame(face, doc.width, doc.height)
+        if frame is None:
+            return _Part("small", "当前预览太小，无法显示发缝")
+        x0, y0, x1, y1 = _bounds(part, frame, donor=True)
+        if min(x0, y0) < 0 or x1 > doc.width or y1 > doc.height:
+            return _Part("cropped", "发缝太靠近预览边缘，已保留原图")
+        if doc.alpha is not None and not (np.min(doc.alpha[y0:y1, x0:x1]) >= .999999):
+            return _Part("alpha", "发缝预览区域有透明边界，已保留原图")
+    return part
+
+
+def inspect(doc, face, others=()):
+    """Report whether a sufficiently long and visible scalp part was found."""
+    part = _plan(doc, face, others)
+    result = {"status":part.status, "message":part.message}
+    if part.field is not None:
+        frame = _frame(face, doc.width, doc.height)
+        x, y, right, bottom = _bounds(part, frame)
+        result.update(bbox=[x/doc.width, y/doc.height, (right-x)/doc.width, (bottom-y)/doc.height],
+                      width_px=round(part.width*frame[2]/_UNIT, 3))
+    return result
+
+
+def _weights(part, frame, box):
+    x0, y0, x1, y1 = box
+    origin, axes, span, _ = frame
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    u = np.float32(xx)-np.float32(origin[0])
+    v = np.float32(yy)-np.float32(origin[1])
+    ax, ay = np.float32(axes*(_UNIT/span))
+    mx = u*ax[0]+v*ax[1]+(_CX-part.x)
+    my = u*ay[0]+v*ay[1]+(_CY-part.y)
+    return cv2.remap(part.field, mx, my, cv2.INTER_LINEAR)
+
+
+def _translate(image, box, shift):
+    """Read only the translated tile, even if the full photo exceeds 32K."""
+    x0, y0, x1, y1 = box
+    dx, dy = shift
+    a, b = int(np.floor(dx)), int(np.floor(dy))
+    src = image[y0+b:y1+b+1, x0+a:x1+a+1]
+    m = np.float32([[1., 0., dx-a], [0., 1., dy-b]])
+    return cv2.warpAffine(src, m, (x1-x0, y1-y0), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_REPLICATE)
+
+
+def _guard(source, box, span):
+    """Keep native single-strand detail and clipped reflections intact."""
+    x0, y0, x1, y1 = box
+    radius = int(np.clip(round(span*.003), 1, 9))
+    sigma = min(2.5, max(.94, span*.002))
+    halo = 2*radius+int(np.ceil(5*sigma))
+    x, y = max(0, x0-halo), max(0, y0-halo)
+    patch = source[y:y1+halo, x:x1+halo]
+    local = np.s_[y0-y:y1-y, x0-x:x1-x]
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+    light = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    bright = cv2.morphologyEx(light, cv2.MORPH_TOPHAT, kernel)
+    dark = cv2.morphologyEx(light, cv2.MORPH_BLACKHAT, kernel)
+    red, green, blue = cv2.split(patch)
+    neutral = smooth((.095-(red-blue))/.065)*smooth((.06-(red-green))/.04)
+    white = neutral*smooth((bright-.042)/.085)*smooth((light-.22)/.27)
+    shine = smooth((light-.79)/.16)
+    # Feather the protection itself. Per-pixel cut-outs around a clipped
+    # highlight can look like detached white specks at maximum strength.
+    keep = np.maximum(shine, .63*white)
+    keep = np.maximum(keep, .29*smooth((dark-.06)/.12))
+    return 1.-_blur(keep, sigma)[local]
+
+
+def apply(doc, rgb, face, strength, others=(), checkpoint=None):
+    """Fill the detected part with hair from this person's adjacent strands."""
+    if (isinstance(strength, (bool, np.bool_)) or not isinstance(strength, Real)
+            or not 0. <= float(strength) <= 100.):
+        raise ValueError("发缝填充强度应在 0 到 100 之间")
+    source = np.asarray(rgb, dtype=np.float32)
+    if source.ndim != 3 or source.shape[2] != 3:
+        raise ValueError("发缝填充需要 RGB 图像")
+    if not strength or doc is None or not face:
+        return source
+    if checkpoint is not None:
+        checkpoint()
+    part = _plan(doc, face, others)
+    if checkpoint is not None:
+        checkpoint()
+    if part.field is None:
+        return source
+    h, w = source.shape[:2]
+    frame = _frame(face, w, h)
+    if not frame:
+        return source
+    x0, y0, x1, y1 = _bounds(part, frame)
+    delta = np.float32(frame[1][0]*(part.shift*frame[2]/_UNIT))
+    # Every 2x2 donor neighbourhood must lie inside the same opaque area.
+    mx, my = np.ceil(np.abs(delta)).astype(int)+1
+    if x0 < mx or y0 < my or x1+mx > w or y1+my > h:
+        return source
+    amount = np.float32(.84*float(strength)*.01)
+    result = None
+    for y in range(y0, y1, 256):
+        for x in range(x0, x1, 1536):
+            if checkpoint is not None:
+                checkpoint()
+            r, b = min(x+1536, x1), min(y+256, y1)
+            box = x, y, r, b
+            weights = _weights(part, frame, box)
+            if not weights.any():
+                continue
+            base = source[y:b, x:r]
+            tile = base.copy()
+            protection = _guard(source, box, frame[2])
+            for j, sign in enumerate((-1, 1)):
+                donor = _translate(source, box, delta*sign)
+                # Keep dark strands crossing the part. Normalise by the
+                # current contrast so grading cannot reverse the correction.
+                diff = base-donor
+                gate = smooth(cv2.cvtColor(diff, cv2.COLOR_RGB2GRAY)*60.)
+                tile -= diff*(weights[..., j]*gate*protection*amount)[..., None]
+            if result is None:
+                result = source.copy()
+            result[y:b, x:r] = tile
+    return result if result is not None else source
