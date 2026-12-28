@@ -42,3 +42,11 @@ Improve visually weak profile/partial-face outputs without forcing a frontal
 shape projection onto them. Validate per-person group treatment, full-resolution
 texture and hair edges on Windows. Then compare genuinely different non-film
 color grades and film-engine presets with matched portrait treatment.
+
+## Windows verification (same round)
+
+- Candidate source blobs verified and copied to an isolated test folder; the installed application was not changed. The portable Python runtime automatically imports its installed package at startup, so the test explicitly removed that cached package before loading the candidate and verified the candidate import path.
+- Physical RTX 4060 Laptop GPU: OpenCL device recognized, two GPU color calls, no fallbacks reported. MediaPipe pinned 1.2.3 ran successfully.
+- Actual desktop natural polished render on one 1500px image took 3.67 seconds from request through settled preview. Real stdio MCP with identical options produced the same editable parameter patch and exact exported JPEG RGB values (mean/max delta 0). Both identified the real face. Closed cleanly.
+- Cloud group tests: two separate two-person sample photos at 1800px detected both faces and generated one additional-person report each. Full source 3000×1688 test passed. This does not establish complete group-edge or Windows installation/release validation.
+
