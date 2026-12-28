@@ -198,8 +198,8 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
             # Selecting neutral for a group disables inference on every
             # unassigned person. An explicit stored treatment is respected.
             direction=p["subject_treatment"]
-            if subject=="neutral" and direction=="auto":
-                direction="neutral"
+            if subject in ("neutral","adaptive") and direction=="auto":
+                direction=subject
             isolated={**options,"subject":direction,"include_light":False,
                       "include_detail":False,"include_hair":False,"include_scene":False}
             more = analyze_document(doc,s,**local_options(isolated,p))

@@ -205,6 +205,36 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
             target["lip_saturation"]=max(p["lip_saturation"],(46. if direction=="f_glam" else 15. if direction=="f_business" else 24.)*paint)
         if "lip_tint" in p and not men and direction=="f_glam":
             target["lip_tint"]=max(p["lip_tint"],42.*paint)
+    # Intact stylized makeup, very even captured skin and low visible eye
+    # support need independently protected skin/eye/neck zones, not a
+    # uniform brightening pass. A broad threshold is measured on the source.
+    pigment=ramp(m.get("existing_pigment",0),.28,.68)
+    cast=ramp(m.get("red",0)-m.get("yellow",0),7.,18.)
+    thin_detail=1.-ramp(m.get("skin_detail_span",99),10.,28.)
+    creative=pigment*max(cast, 1.-max(m.get("eye_visibility_left",1.),m.get("eye_visibility_right",1.)))
+    finish=max(creative,thin_detail*m.get("smooth_surface",0)*pigment)
+    if finish:
+        for name,factor in (("skin_smooth",.38),("skin_uniform",.58),("skin_even",.58),
+                            ("skin_blemish",.48),("skin_red_spots",.45),("skin_dark_spots",.46),
+                            ("skin_shine",.40),("skin_gloss",.25),("skin_brighten",.40),
+                            ("face_fill",.38),("face_highlight",.45),("midface_volume",.35),
+                            ("face_shadow",.40),("jaw_define",.42),("skin_yellow",.45),
+                            ("under_eye",.68),("eye_bags",.64)):
+            value=target.get(name)
+            if value is not None:target[name]=value*(1.-finish*(1.-factor))
+        target["skin_detail"]=max(target["skin_detail"],94*finish+target["skin_detail"]*(1.-finish))
+        for name in ("lip_tint","lip_saturation","skin_rose","blush","eye_shadow","eye_liner",
+                     "skin_sculpt","edge_contour","orbital_depth","nose_light"):
+            if name in p:p[name]*=1.-.67*finish
+    if direction=="adaptive":
+        # No fixed generic look: select the captured surface state. Use
+        # stronger local cleanup only when measurable defects are present.
+        rough=ramp(m.get("uneven",0),.008,.034)
+        spots=ramp(m.get("red_points",0),.004,.020)
+        target["skin_smooth"]*=.54+.46*rough
+        target["skin_even"]*=.61+.39*rough
+        target["skin_blemish"]*=.48+.52*max(rough,spots)
+        target["skin_red_spots"]*=.45+.55*spots
     blocked=m.get("occluded_features") or m.get("cut_eyes")
     eye_visibility=(0. if blocked else max(m.get("eye_visibility_left",1.),m.get("eye_visibility_right",1.)))
     eyes=eye_visibility*(1.-ramp(m.get("hand_eyes",0),.1,.56))*(1.-ramp(m.get("eye_frame_risk",0),.30,.68))
@@ -272,6 +302,11 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         p.update(complexion=(16 if men else 42)*k*local_room,
                  subject_exposure=(.10 if men else .18)*k*local_room,
                  skin_clarity_tone=-12*k*color_room,skin_chroma=-6*k*color_room)
+        if finish:
+            p["complexion"]*=1.-.62*finish
+            p["subject_exposure"]*=1.-.52*finish
+            p["skin_clarity_tone"]*=1.-finish
+            p["skin_chroma"]*=1.-.65*finish
         if direction=="f_polished" and peak>.86:
             p["skin_chroma"]-=18*k*color_room*ramp(peak,.86,.95)
             p["skin_clarity_tone"]-=8*k*color_room*ramp(peak,.86,.95)
@@ -356,7 +391,7 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
     yaw=m.get("yaw_proxy",0.)
     pose=1.-.38*ramp(yaw,.27,.66)
     pose*=1.-.37*ramp(m.get("contour_contact",0.),.12,.70)
-    geometry_gain=ramp(shape,35,76)*confidence
+    geometry_gain=ramp(shape,35,76)*confidence*(1.-.72*finish)
     amount=shape/94.
     for name,value in profile.items():
         mix=geometry_gain

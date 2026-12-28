@@ -121,3 +121,22 @@ def test_neutral_fallback_does_not_reshape_uncertain_presentations():
     assert p["jaw_width"]>=-4 and p["face_slim"]<=12
     assert p["v_face"]<=5 and abs(p["eye_spacing"])<.1 and abs(p["temple_width"])<.1
     assert p["skin_even"]>PATCH["skin_even"]
+
+
+def test_legacy_general_id_is_not_suggested_or_visible():
+    assert "natural_general" not in dict(treatments.CHOICES)
+    assert "neutral" not in dict(treatments.CHOICES)
+    assert "adaptive" in dict(treatments.CHOICES)
+    assert treatments.get("natural_general")==treatments.get("adaptive")==treatments.get("neutral")
+
+
+def test_existing_colored_makeup_preserves_smooth_surface():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05,"existing_pigment":.7,
+       "smooth_surface":.91,"skin_detail_span":8.,"red":25.,"yellow":5.,
+       "eye_visibility_left":.06,"eye_visibility_right":.06}
+    p={**PATCH,"skin_brighten":40.,"face_highlight":30.,"lip_tint":25.}
+    natural_finish.artistic_finish(p,m,"adaptive","signature","vline",100,94,
+                                    makeup="none",include_light=True,include_scene=True)
+    assert p["skin_smooth"]<30 and p["skin_detail"]>88
+    assert p["skin_brighten"]<18 and p["complexion"]<22
+    assert p["lip_tint"]<12

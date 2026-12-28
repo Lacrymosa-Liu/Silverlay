@@ -290,8 +290,8 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
         style_id,form,palette=beauty.resolve(intent,suggestion["id"],face_preset,makeup)
         extras["look"]=style_id
     selected=person_style.treatment(subject,style_id,route,per_photo)
-    if intent=="natural" and selected=="neutral" and subject=="auto":
-        selected="natural_general"
+    if intent=="natural" and selected in ("neutral","natural_general"):
+        selected="adaptive"
     profile=treatments.get(selected)
     fitted=None
     fit_summary={}
@@ -478,7 +478,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
             warnings=[notice for notice in warnings if not notice.endswith("已保留原比例")]
     _protect_gaze(proposal,stats)
     if per_photo and route.get("automatic") and route["family"]=="neutral":
-        warnings.append("人物分型有限，已采用通用处理")
+        warnings.append("人物分型有限，按可见分区自适应修饰")
     if confidence<.22 and include_light:
         warnings.append("缺少可靠中性色，白平衡以原始色调为主")
     if clip>.015:

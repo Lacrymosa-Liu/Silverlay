@@ -146,6 +146,95 @@ def _exclude_covered_hair(raw, probability):
     return raw * keep
 
 
+def _semantic_face_partition(doc, face, raw):
+    """Separate source-verified facial colour coverage from local texture.
+
+    The mesh can end far below the visible hairline, particularly in a
+    turned head. Extend only broad tone into nearby confidently segmented
+    face skin, with a continuous join along the original oval. Keep eyes,
+    lashes, lips and makeup decorations independent from skin texture.
+    """
+    from .segmentation import EDGE, _semantic
+    from .portrait import _OVAL, _LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS
+    src=analysis_image(doc,EDGE)
+    stack,_=_semantic(doc)
+    h,w=src.shape[:2]
+    if stack.shape[:2]!=(h,w):
+        stack=cv2.resize(stack,(w,h),interpolation=cv2.INTER_LINEAR)
+    points=np.asarray(face["landmarks"],np.float32)*[w-1,h-1]
+    span=float(np.linalg.norm(points[234]-points[454]))
+    if span<65.:
+        return raw, None
+    oval=np.zeros((h,w),np.uint8)
+    cv2.fillPoly(oval,[np.rint(points[_OVAL]).astype(np.int32)],1)
+    area=max(1,int(oval.sum()))
+    sem=stack[...,3].astype(np.float32)/255.
+    blocked=np.maximum.reduce([stack[...,1],stack[...,4],stack[...,5]]).astype(np.float32)/255.
+    skin=ramp(sem,.55,.86)*(1.-ramp(blocked,.12,.42))
+    outside=cv2.distanceTransform(1-oval,cv2.DIST_L2,5)
+    inside=cv2.distanceTransform(oval,cv2.DIST_L2,5)
+    # No extension down the neck or across the edge of a different head.
+    top=points[10]; chin=points[152]; down=chin-top
+    length=np.linalg.norm(down)
+    down/=max(1.,length)
+    yy,xx=np.ogrid[:h,:w]
+    below=(xx-chin[0])*down[0]+(yy-chin[1])*down[1]
+    adjacent=(outside<.25*span)&(below<.055*span)
+    reliable=(outside>2)&(skin>.70)&adjacent
+    gap=float(reliable.sum()/area)
+    # A small outline mismatch is normal model noise; only rebuild the
+    # broad tone transition when the visible skin is appreciably larger.
+    broaden=gap>.045 and face.get("face_count",1)==1
+    # The mesh can also overlap opaque hair/clothing. Preserve exactly
+    # the high-confidence non-skin core rather than merely dimming it.
+    non_skin=1.-ramp(blocked,.30,.72)
+    non_skin=cv2.resize(non_skin,(raw.shape[1],raw.shape[0]),interpolation=cv2.INTER_LINEAR)
+    extensions=raw*non_skin
+    feature=np.zeros_like(oval)
+    eye_zone=np.zeros_like(oval)
+    for a,b in ((_LEFT_EYE,_LEFT_BROW),(_RIGHT_EYE,_RIGHT_BROW)):
+        cv2.fillConvexPoly(eye_zone,cv2.convexHull(np.rint(points[a+b]).astype(np.int32)),1)
+    for ids in (_LEFT_EYE,_RIGHT_EYE,_LEFT_BROW,_RIGHT_BROW,_LIPS):
+        cv2.fillConvexPoly(feature,cv2.convexHull(np.rint(points[ids]).astype(np.int32)),1)
+    if broaden:
+        # Join the existing tone mask on the inside of the oval, not at
+        # its mathematical edge. Feather the outer semantic contour and
+        # do not modify a feature or spill onto hair.
+        width=max(2,int(round(span*.017)))
+        kernel=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*width+1,)*2)
+        feature=cv2.dilate(feature,kernel)
+        joined=(1.-ramp(inside,.025*span,.115*span))*(1.-ramp(outside,.14*span,.25*span))
+        joined*=1.-ramp(below,-.018*span,.055*span)
+        added=skin*joined*(1.-broad_blur(feature.astype(np.float32),max(.7,span*.006)))
+        added=broad_blur(added,max(.7,span*.006))*skin
+        added*=1.-feature
+        extensions=np.maximum(extensions,cv2.resize(added,(raw.shape[1],raw.shape[0]),interpolation=cv2.INTER_LINEAR))
+    # Source-driven eye decorations: small bright spots that stand out
+    # from their neighbourhood, with lower chroma than the surrounding
+    # pigment. Inspect an expanded eye/brow zone, not all skin highlights.
+    radius=max(2,int(round(.065*span)))
+    eye_zone=cv2.dilate(eye_zone,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,)*2))
+    lab=cv2.cvtColor(src,cv2.COLOR_RGB2Lab)
+    lum=lab[...,0]
+    near=broad_blur(lum,max(1.5,span*.009))
+    chroma=np.linalg.norm(lab[...,1:],axis=2)
+    normal=broad_blur(chroma,max(1.5,span*.012))
+    bright=(lum-near>4.5)&(lum>55.)&((normal-chroma>1.4)|(lum-near>10.))&(eye_zone>0)&(skin>.40)
+    # Reject broad specular fields, retain tiny isolated highlights.
+    n,labels,stats,_=cv2.connectedComponentsWithStats(bright.astype(np.uint8))
+    keep=np.zeros(n,np.uint8)
+    keep[1:]=((stats[1:,cv2.CC_STAT_AREA]>=1)&(stats[1:,cv2.CC_STAT_AREA]<max(5.,span**2*.0012))).astype(np.uint8)
+    glint=keep[labels]
+    if glint.any():
+        r=max(1,int(round(span*.008)))
+        glint=cv2.dilate(glint,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*r+1,)*2))
+        protect=broad_blur(glint.astype(np.float32),max(.6,span*.003))
+        protect=cv2.resize(protect,(raw.shape[1],raw.shape[0]),interpolation=cv2.INTER_LINEAR)
+    else:
+        protect=None
+    return extensions,protect
+
+
 def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=True):
     """Return (tone, texture) weights without ever changing the supplied mask."""
     guard = float(params.get("skin_guard", 0)) * .01
@@ -166,6 +255,14 @@ def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=Tr
             pass
     if not guard and not freckles:
         return raw, raw
+    detail_raw=raw
+    decoration=None
+    if (protect_hair and face and guard>=.95 and params.get("skin_algorithm_version",2)>=3
+            and len(getattr(doc,"source_hash",""))==64):
+        try:
+            raw,decoration=_semantic_face_partition(doc,face,raw)
+        except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
+            pass
     structure, pattern, broad = _guard_maps(doc, face)
 
     def restrict(mask, barrier, strength):
@@ -205,7 +302,15 @@ def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=Tr
     from . import pixels
     fast=pixels.protect(softness,base,(structure,pattern,broad),guard,freckles)
     if fast is not None:
-        return fast
-    tone = restrict(softness, broad, guard)
-    texture = restrict(restrict(base, structure, guard), pattern, freckles)
-    return tone, texture
+        tone,texture=fast
+    else:
+        tone = restrict(softness, broad, guard)
+        texture = restrict(restrict(base, structure, guard), pattern, freckles)
+    if raw is not detail_raw:
+        # Extension is illumination only; don't erase pore or lip texture
+        # just because the wider semantic region includes it.
+        texture=np.minimum(texture,detail_raw)
+    if decoration is not None:
+        texture=texture*(1.-decoration)
+        tone=tone*(1.-.65*decoration)
+    return tone,texture

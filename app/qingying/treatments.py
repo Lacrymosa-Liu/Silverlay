@@ -20,16 +20,14 @@ class Approach:
 
 
 APPROACHES={
- "auto":Approach("智能分型","逐人推荐女士或男士方案，判断不稳时用通用处理。","auto",
+ "auto":Approach("智能分型","逐人推荐女士或男士方向，判断不稳时按可见分区自适应修饰。","auto",
                  (1,1,1,1,1),(1,1,1,1,1,1,1,1,1)),
  "f_auto":Approach("女士 · 随片推荐","在女士风格中按妆感、用光、比例与表情选择。","auto",
                  (1,1,1,1,1),(1,1,1,1,1,1,1,1,1)),
  "m_auto":Approach("男士 · 随片推荐","在男士风格中按质感、光位、反光与表情选择。","auto",
                  (.64,.53,.63,.36,.64),(1.12,.75,.53,.61,.75,1.,.94,.15,.89)),
- "neutral":Approach("通用 · 不分型","跳过自动分型。按原片光影和肌理处理，默认保留原妆。","auto",
-                 (.66,.44,.50,.38,.63),(1.12,.82,.66,.65,.79,.94,.84,0.,.86),"none"),
- "natural_general":Approach("通用 · 自然上镜","无额外彩妆，兼顾肤质、五官和比例的上镜效果。","signature",
-                 (.92,.70,.79,.53,.88),(1.06,.88,.64,.72,1.02,1.08,1.02,0.,.98),"none"),
+ "adaptive":Approach("自适应 · 原妆保留","按原片的分区光色、妆容、纹理和可见度独立修饰。","auto",
+                 (.25,.18,.22,.18,.35),(1.20,.68,.40,.58,.77,.92,.65,0.,.75),"none"),
  "original":Approach("原生质感","保留肌理、雀斑和妆面，重点修饰临时瑕疵。","signature",
                  (.53,.26,.40,.27,.42),(1.31,.49,.57,.48,.55,.91,.74,0,.82),"none"),
  "f_soft":Approach("女士 · 清透甜美","柔化面中阴影，保留面颊宽度，提亮卧蚕。","petal",
@@ -53,7 +51,11 @@ APPROACHES={
  "m_classic":Approach("男士 · 沉稳熟龄","保留面部比例、胡须和笑纹，适度改善眼下暗沉。","men_soft",
                  (.25,.15,.26,.13,.43),(1.21,.55,.29,.35,.97,.86,.74,0.,.69),"none"),
 }
-CHOICES=tuple((k,v.name) for k,v in APPROACHES.items())
+# Old recipe IDs remain readable, but no longer offer or invoke the old
+# fixed generic look. New automatic and explicit choices use adaptive.
+APPROACHES["natural_general"]=APPROACHES["adaptive"]
+APPROACHES["neutral"]=APPROACHES["adaptive"]
+CHOICES=tuple((k,v.name) for k,v in APPROACHES.items() if k not in ("natural_general","neutral"))
 
 
 def get(key):
@@ -161,7 +163,7 @@ def apply(p,stats,key,*,makeup,emphasis):
 
 def catalog():
     return [dict(id=k,name=t.name,description=t.tip,look=t.suggestion,
-                 preserves_makeup=t.palette=="none") for k,t in APPROACHES.items()]
+                 preserves_makeup=t.palette=="none") for k,t in APPROACHES.items() if k not in ("natural_general","neutral")]
 
 
 def _ramp(v,lo,hi):

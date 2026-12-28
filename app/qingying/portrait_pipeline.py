@@ -114,7 +114,7 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
         rgb = apply_makeup(doc,rgb,face,params,checkpoint)
         checkpoint()
     if wants_body(params):
-        body = body_mask(doc, face, raw_mask, strokes, others)
+        body = body_mask(doc, face, np.maximum(raw_mask,tone), strokes, others)
         checkpoint()
         rgb = apply_body(doc, rgb, face, params, tone, body, checkpoint)
     if marks:

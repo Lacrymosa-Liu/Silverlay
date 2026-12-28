@@ -107,3 +107,28 @@ reference photos 01 and 02 and ordinary-light 03/07/08 remained byte-identical
 after decoding in the same v4/v5 matrix render settings. 83 relevant tests
 passed; prior baseline subprocess exception excluded as before.
 Grok independently handles stray hair, dye edges and detection gaps.
+
+## Semantic face partition and adaptive fallback (Dec 28 evening)
+A3 (strong pink creative makeup) exposed a spatial problem: the old oval
+excluded valid forehead and far-cheek skin, and its texture layer included
+small reflective eye decorations. Tone and texture now use separate masks.
+High-confidence semantic face skin may extend the tone mask within a bounded
+face-relative region; hair/accessory/clothing vetoes, feature holes and
+face/neck separation remain protected. Fine texture is never extended by
+this rule; local bright, isolated low-chroma eye decorations are protected.
+Multi-face scenes avoid semantic expansion without per-face assignment;
+explicit brush masks retain manual control. The source-adaptive finish
+restrains stacked colour paint, smoothing and shaping on already-finished
+creative makeup. The former neutral/general presets are no longer offered
+or executed: legacy identifiers resolve to the adaptive preset, preserving
+recipe loading only. No identity-specific exceptions.
+Cloud CPU validation: 343 partition/related tests passed; 80 relevant
+adaptive regression tests passed after the final alias changes (overlapping
+suites, not additive). Holdout: 14 of 15 source photographs detected, each
+rendered automatic and explicit treatments; one profile remains undetected.
+A3 mask analysis: weighted tone support in high-confidence face regions
+outside the previous oval increased from 2.76 to 37553.53 pixels; mean
+texture support around detected eye decorations decreased from 0.399 to
+0.0508. These are mask statistics, not ground-truth face segmentation scores.
+Comparison images inspected privately; third-party test photos are not
+committed. Physical Windows integration validation remains pending.

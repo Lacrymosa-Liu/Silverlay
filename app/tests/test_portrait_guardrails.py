@@ -182,3 +182,36 @@ def test_manual_fringe_exclusion_is_local_and_preserves_blending():
     assert np.all(out[25:]==1)
     assert np.all(np.diff(out[19:26,40])>=0)
     assert np.all(raw==1)
+
+
+def test_semantic_face_partition_extends_tone_and_protects_eye_decorations(monkeypatch):
+    from qingying import skin_guard,segmentation,engine
+    from tests.test_studio_portrait import _face
+    h=w=400
+    face=_face()
+    points=np.asarray(face["landmarks"],np.float32)*[w-1,h-1]
+    oval=np.zeros((h,w),np.uint8)
+    cv2.fillPoly(oval,[np.rint(points[portrait._OVAL]).astype(np.int32)],1)
+    expanded=cv2.dilate(oval,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(65,65)))
+    raw=portrait.make_skin_mask((h,w),face,[],precise=True)
+    stack=np.zeros((h,w,6),np.uint8)
+    stack[...,0]=255
+    stack[expanded>0]=[0,0,0,255,0,0]
+    # Hair along the upper edge must remain excluded.
+    stack[:40]=[0,255,0,0,0,0]
+    rgb=np.full((h,w,3),(.75,.51,.57),np.float32)
+    eye=np.rint(points[portrait._LEFT_EYE].mean(0)).astype(int)
+    stud=(int(eye[0]-15),int(eye[1]-23))
+    cv2.circle(rgb,stud,2,(.97,.96,.96),-1)
+    doc=engine.Document("semantic-fixture",engine.srgb_to_linear(rgb))
+    monkeypatch.setattr(skin_guard,"analysis_image",lambda *a:rgb)
+    monkeypatch.setattr(segmentation,"_semantic",lambda *a:(stack,None))
+    refined,glints=skin_guard._semantic_face_partition(doc,face,raw)
+    assert np.any((refined>.35)&(oval==0)&(expanded>0))
+    assert np.max(refined[:39])==0.
+    assert refined[eye[1],eye[0]]==raw[eye[1],eye[0]]
+    assert glints is not None and glints[stud[1],stud[0]]>.5
+    # Multiple adjacent people don't get expanded into each other.
+    same,_=skin_guard._semantic_face_partition(doc,{**face,"face_count":2},raw)
+    assert np.all(same<=raw)
+    assert not np.any((same>.35)&(raw<.01))
