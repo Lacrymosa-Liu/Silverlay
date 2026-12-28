@@ -288,3 +288,36 @@ def test_directional_lustre_enhances_sheen_not_uniform_hair_lightening():
     assert np.mean(change[62:89,32:-32])>np.mean(change[135:160,32:-32])+1.0
     assert np.mean(change[135:160,32:-32])<1.3
     assert np.max(np.abs(lab[...,1]-7.))==0.
+
+
+def test_cross_flow_removes_outlying_fibre_not_regular_parallel_hair():
+    from qingying import hair_colour
+    x,y=np.meshgrid(np.arange(240,dtype=np.float32),np.arange(180,dtype=np.float32))
+    clean=32.+3.*np.cos(x*.85)+.6*np.sin(y*.06)
+    fibre=20.*np.exp(-.5*((y-70.-.13*(x-120.))/.75)**2)
+    original=clean+fibre
+    lab=np.stack([original,original*0.+5.,original*0.+5.],axis=-1).astype(np.float32)
+    mask=np.ones_like(original)
+    hair_colour._flow(lab,mask,1.,{"hair_silk":80.,"hair_strand":90.})
+    crossing=(fibre>12.)&(x>20)&(x<220)
+    regular=(fibre<.01)&(x>20)&(x<220)
+    assert np.mean(abs(lab[...,0][crossing]-clean[crossing]))<.60*np.mean(fibre[crossing])
+    assert np.mean(abs(lab[...,0][regular]-clean[regular]))<.25
+    np.testing.assert_array_equal(lab[...,1],5.)
+
+
+def test_cross_flow_rejects_broad_reflection_and_uncertain_edges():
+    from qingying import hair_colour
+    x,y=np.meshgrid(np.arange(240,dtype=np.float32),np.arange(180,dtype=np.float32))
+    clean=32.+3.*np.cos(x*.85)+.6*np.sin(y*.06)
+    mask=np.ones_like(clean)
+    # A broad actual reflection should not count as a transverse strand.
+    broad=clean+24.*np.exp(-.5*((y-85.)/13.)**2)
+    tx,ty,local=hair_colour._luma_guide(broad,1.)
+    _,confidence=hair_colour._cross_flow(broad,mask,1.,tx,ty,local)
+    assert np.max(confidence[70:100,24:-24])<.08
+    thin=clean+20.*np.exp(-.5*((y-85.)/.75)**2)
+    mask[:85,:]=0.
+    tx,ty,local=hair_colour._luma_guide(thin,1.)
+    _,confidence=hair_colour._cross_flow(thin,mask,1.,tx,ty,local)
+    assert np.max(confidence[80:96,24:-24])==0.

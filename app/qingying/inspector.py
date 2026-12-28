@@ -668,7 +668,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         self.film_stock.setToolTip(self.film_backend_text)
         from .film_presets import selected
         preset=selected(self.params)
-        for combo in (getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
+        for combo in (getattr(self,"home_film_presets",None),getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
             if combo is not None:
                 combo.blockSignals(True)
                 combo.setCurrentIndex(max(0,combo.findData(preset)))

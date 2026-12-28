@@ -248,3 +248,28 @@ def test_short_crown_part_with_fringe_not_connected_to_forehead():
     xx,yy=result
     assert np.max(abs(xx-axis[yy,xx]))<12
     assert yy.min()>40 and yy.max()<145
+
+
+
+@pytest.mark.parametrize("mode", ["side-lit", "red-scalp"])
+def test_part_validation_accepts_strong_ridge_with_asymmetric_light_or_red_tint(mode):
+    yy,xx=np.indices((part._H,part._W),dtype=np.float32)
+    y=np.arange(62,221,2,dtype=np.int32)
+    center=325 if mode=="side-lit" else 232
+    x=np.full_like(y,center)
+    # A plausibly exposed strip with two dark, textured donor bands.
+    band=np.exp(-.5*((xx-center)/8.)**2)
+    left=24. if mode=="side-lit" else 37.
+    right=79. if mode=="side-lit" else 48.
+    hair=np.where(xx<center,left,right)+3.*np.sin(yy*.82)
+    gray=np.float32(hair+band*(135.-hair))
+    tint0,tint1=(3.,15.) if mode=="side-lit" else (6.,8.5)
+    warm=np.float32(tint0+band*(tint1-tint0))
+    red=np.float32(3.+band*8.)
+    sem=np.zeros((part._H,part._W,4),np.uint8)
+    sem[...,0]=255
+    sem[223:,:,0]=0;sem[223:,:,1]=255
+    assert part._validate(x,y,55.,gray,warm,red,sem)
+    # Same geometry but a cool specular stripe, rather than scalp.
+    neutral=np.float32(3.-band*4.)
+    assert not part._validate(x,y,55.,gray,neutral,neutral,sem)

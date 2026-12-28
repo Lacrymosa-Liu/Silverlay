@@ -260,6 +260,63 @@ def _luma_guide(y,unit):
     return -np.sin(phi),np.cos(phi),coherence
 
 
+def _cross_flow(y,mask,scale,tx,ty,local):
+    """Recover a strand crossing a coherent bundle, not the bundle itself.
+
+    A bright flyaway can dominate the fine-scale structure tensor and turn
+    the estimated tangent across the surrounding hair. A robust wider
+    tensor reduces the influence of this outlier, then independent donors
+    in both directions must agree before a local repair is permitted.
+    """
+    g=cv2.GaussianBlur(y,(0,0),max(.60,.85*scale))
+    gx=cv2.Sobel(g,-1,1,0)
+    gy=cv2.Sobel(g,-1,0,1)
+    e=gx*gx+gy*gy
+    radius=max(5,int(np.ceil(15.5*scale)))
+    def avg(a):
+        return cv2.boxFilter(a,-1,(radius*2+1,)*2)
+    weight=mask*mask
+    # Winsorise high-energy pixels so one transverse filament cannot
+    # outvote a wide area of real, lower-contrast, parallel hair.
+    cap=avg(e*weight)/np.maximum(avg(weight),.05)
+    robust=weight*np.minimum(1.,(cap*.72+3.)/np.maximum(e,.01))
+    a=avg((gx*gx-gy*gy)*robust)
+    b=avg(2.*gx*gy*robust)
+    coherence=cv2.magnitude(a,b)/np.maximum(avg(e*robust),.12)
+    theta=cv2.phase(a,b)*.5
+    u,v=-np.sin(theta),np.cos(theta)
+    turn=1.-np.abs(u*tx+v*ty)
+    direction=view.smooth((coherence-.22)/.44)
+    direction*=np.maximum(view.smooth((turn-.045)/.36)*view.smooth((local-.02)/.24),
+                          .36*view.smooth((.39-local)/.30))
+    # Uncertain fine-scale direction can also be caused by intersecting
+    # fibres; it is weaker evidence than a distinct perpendicular strand.
+    direction*=view.smooth((avg(weight)-.77)/.20)
+    if np.max(direction)<.001:
+        return np.zeros_like(y),np.zeros_like(y)
+    h,w=y.shape
+    xx=np.arange(w,dtype=np.float32)
+    yy=np.arange(h,dtype=np.float32)[:,None]
+    data=np.dstack((y*mask,mask))
+    def sample(sign,r):
+        return cv2.remap(data,xx+u*(sign*r*scale),yy+v*(sign*r*scale),
+                         cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+    def donor(sign):
+        probes=[sample(sign,r) for r in (2.7,4.8,7.2)]
+        mass=np.minimum.reduce([p[...,1] for p in probes])
+        values=[p[...,0]/np.maximum(p[...,1],.12) for p in probes]
+        median=np.median(np.stack(values),axis=0)
+        spread=np.maximum.reduce(values)-np.minimum.reduce(values)
+        return median-y,mass,spread
+    l,ml,sl=donor(-1)
+    r,mr,sr=donor(1)
+    both=view.smooth((np.minimum(abs(l),abs(r))-1.0)/4.3)*(l*r>0.)
+    both*=view.smooth((np.minimum(ml,mr)-.70)/.27)
+    both*=direction/(1.+np.square((l-r)/6.0)+np.square((sl+sr)/13.))
+    target=(l+r)*.5
+    return np.clip(target,-22.,22.),np.clip(both,0.,1.)
+
+
 def _flow(lab,mask,scale,values):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
@@ -313,6 +370,8 @@ def _flow(lab,mask,scale,values):
             both*=confidence/(1.+np.square((l-r)/12.))
             target=(l+r)*.5
             delta+=stray*both*(target-delta)*.93
+            cross,cross_conf=_cross_flow(y,mask,scale,tx,ty,raw_coherence)
+            delta+=min(1.,stray*1.38+silk*.16)*cross_conf*(cross-delta)
     if gloss:
         r=max(5,round(19*scale))
         def average(a):
@@ -375,7 +434,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     if not m.any():
         return rgb
     out=rgb.copy()
-    pad=round(scale*(42 if values.get("hair_lustre") else 13))+4
+    pad=round(scale*(42 if values.get("hair_lustre") else 22))+4
     # Broad boxes with fixed halos keep memory independent of frame height.
     for row in range(0,h,416):
         checkpoint()

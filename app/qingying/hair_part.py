@@ -132,19 +132,37 @@ def _validate(x, y, peak, gray, warm, red, sem):
     tint = np.median(warm[y, x])
     d_col = np.median(warm[y, x]-np.median(warm[rows, cols], axis=1))
     d_red = np.median(red[y, x]-np.median(red[rows, cols], axis=1))
-    if not (2. < tint < 55. and 4.5 < d_col < 34. and d_red > 2. and np.median(red[y, x]) > 2.):
+    # A warm scalp may be red relative to both neighbouring hair masses
+    # without being much warmer in R-B (for example tinted violet hair).
+    # Never extend this exemption to brightly illuminated or grey fibres.
+    strong = np.mean(center-high > np.maximum(6., .11*center))
+    asymmetry = np.median(np.abs(left-right))
+    k = np.polyfit(y, x, 1)[0]
+    scatter = np.std(x-y*k)
+    strict_colour = (2. < tint < 55. and 4.5 < d_col < 34. and d_red > 2.
+                     and np.median(red[y, x]) > 2.)
+    red_scalp = (peak > 35. and len(y) >= 30 and contrast > 28.
+                 and strong > .80 and scatter < 7. and np.median(high) < 97.
+                 and 3. < tint < 45. and 1.0 < d_col < 34. and d_red > 4.5
+                 and np.median(red[y, x]) > 7.)
+    side_light = (peak > 32. and len(y) >= 30 and contrast > 28. and strong > .76
+                  and scatter < 6.5 and np.median(high) < 97.
+                  and 4. < tint < 43. and 6. < d_col < 34. and d_red > 3.
+                  and np.median(red[y,x]) > .5 and abs(last-_CX) > 56.)
+    if not (strict_colour or red_scalp or side_light):
         return False
     # Require a plausible scalp-coloured continuation at the forehead.
     # Otherwise a disconnected highlight can accrue enough evidence on
     # top and follow a random flyaway the rest of the way.
     local = warm[y, x]-.5*(warm[y, x-30]+warm[y, x+30])
-    if not np.any((y >= y[-1]-16) & (center-high > 7.) & (local > 3.)):
+    root_red = red[y,x]-.5*(red[y,x-30]+red[y,x+30])
+    root_colour = (local > 3.) | (red_scalp & (root_red > 3.5))
+    if not np.any((y >= y[-1]-16) & (center-high > 7.) & root_colour):
         return False
-    strong = np.mean(center-high > np.maximum(6., .11*center))
-    asymmetry = np.median(np.abs(left-right))
-    k = np.polyfit(y, x, 1)[0]
-    scatter = np.std(x-y*k)
-    if scatter >= 12. or asymmetry >= 26.:
+    # A genuine off-centre part may have one hair mass lit brightly by
+    # directional daylight while the other is in shadow. Still demand a
+    # ridge brighter than both flanks, long and strongly connected to skin.
+    if scatter >= 12. or asymmetry >= (61. if side_light else 26.):
         return False
     # On the flanks, a bright strand parallel to the proposed part produces
     # a much stronger cross-gradient than a pair of radiating hair masses.

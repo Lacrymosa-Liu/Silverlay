@@ -202,3 +202,32 @@ def test_effective_sliders_materialize_once_and_undo_restores_style(app,window,m
     assert window.controls["eye_size"].number.value()==round(ui.resolve_style_params(window.params)["eye_size"])
     window._hsl("s",0);window.commit();window.refine_timer.stop()
     assert window.params["portrait_style"]=="none" and window.params["hsl"]["red"]["s"]==0
+
+
+def test_film_presets_are_visible_on_default_editor_and_previews_use_exact_recipe(app,window,monkeypatch):
+    from qingying import film_presets
+    calls=[];mock_renderer(monkeypatch,calls)
+    window.film_available=True
+    window._sync_controls()
+    assert window.direction_tab=="full" and window.film_quick.isVisible()
+    assert window.home_film_presets.count()==7
+    window.dir_actions["film"].click()
+    app.processEvents()
+    assert window.direction_tab=="film" and window.film_presets_box.isVisible()
+    assert not window.film_quick.isVisible()
+    cards=window.card_lists["film"]
+    assert cards.count()==6
+    wait_for(app,lambda:all(cards.item(i).data(Qt.ItemDataRole.UserRole+1) for i in range(6)),timeout=15)
+    requests=[r for r in window.thumbnail_requests if r[0]=="film"]
+    assert len(requests)==6
+    for kind,k,_,p,_ in requests:
+        assert all(p[key]==value for key,value in film_presets.patch(k).items())
+    window.params["skin_smooth"]=28.
+    window.params["exposure"]=.3
+    window._select_style("film","portrait_portra")
+    assert film_presets.selected(window.params)=="portrait_portra"
+    assert window.home_film_presets.currentData()=="portrait_portra"
+    assert window.params["skin_smooth"]==28. and window.params["exposure"]==.3
+    window.dir_actions["full"].click()
+    app.processEvents()
+    assert window.film_quick.isVisible() and not window.film_presets_box.isVisible()

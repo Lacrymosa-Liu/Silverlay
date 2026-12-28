@@ -334,9 +334,15 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.style_effects=QLabel("选择方案后，这里显示实际叠加的肤质与五官调整。");self.style_effects.setWordWrap(True);styles.addWidget(self.style_effects)
         self._add_control(styles,"portrait_style_amount","整套美颜强度",0,100)
         styles.addWidget(self._button("关闭一键美颜",lambda:self._select_style("portrait","none")))
+        film_page=self.film_presets_layout
+        self._section(film_page,"真实胶片 · 即时预览")
+        hint=QLabel("六套胶卷与相纸的真实响应。点击照片直接试用，保留人像精修和手动调色。")
+        hint.setWordWrap(True);hint.setObjectName("muted");film_page.addWidget(hint)
+        self._style_cards(film_page,"film",self._style_catalog("film"))
+        self.smart_film_presets=self._film_preset_combo(film_page)
+        film_page.addWidget(self._button("调整胶片参数",lambda:self.tabs.setCurrentIndex(7)))
+        film_page.addWidget(self._button("关闭胶片",lambda:self._choice_param("film_enabled",False)))
         styles=filters
-        self._section(styles,"真实胶片预设")
-        self.smart_film_presets=self._film_preset_combo(styles)
         self._section(styles,"数字创意滤镜")
         self.filter_category=ScrollComboBox();self.filter_category.addItem("全部滤镜")
         self.filter_category.addItems(list(dict.fromkeys(v["category"] for k,v in FILTER_STYLES.items() if k!="none")))
@@ -556,6 +562,14 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
     def _finish_hair_tool(self):
         self.brush_mode.setCurrentIndex(0);self.hair_show.setChecked(False)
 
+    @staticmethod
+    def _style_catalog(kind):
+        if kind=="portrait":return PORTRAIT_STYLES
+        if kind=="filter":return FILTER_STYLES
+        from .film_presets import catalog
+        return {v["id"]:{"name":v["name"].split(" · ")[-1],
+                         "description":v["name"]+"\n"+v["description"]} for v in catalog()}
+
     def _style_cards(self,layout,kind,catalog):
         cards=style_cards.StyleCards(kind)
         for identifier,info in catalog.items():
@@ -602,6 +616,10 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._sync_controls();self.commit();self.request_render()
 
     def _params_for_style(self,kind,identifier):
+        if kind=="film":
+            from .film_presets import patch
+            from .recipe import validate_params
+            return validate_params({**self.params,**patch(identifier)})
         replace=kind=="portrait" and identifier!="none" and self._auto_current() and self._auto_origin
         params=copy.deepcopy(self._auto_origin[0] if replace else self.params)
         key="portrait_style" if kind=="portrait" else "filter_style"
@@ -613,6 +631,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _select_style(self,kind,identifier):
         if self.doc is None or self.locked():return
+        if kind=="film":
+            self._apply_film_preset(identifier)
+            return
         if kind=="portrait" and identifier!="none" and not self.portrait.get("face"):
             self.detect_portrait(after=lambda:self._select_style(kind,identifier),show_mask=False);return
         self.params=self._params_for_style(kind,identifier)
@@ -694,12 +715,18 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             self.thumbnail_timer.stop()
             return
         source=self._thumbnail_source()
-        context=self._thumbnail_digest((source,self.params,self.portrait))
+        context=self._thumbnail_digest((source,self.params,self.portrait,self.direction_tab=="film"))
         if context!=self.thumbnail_context:
             self.thumbnail_context=context;self.thumbnail_generation+=1;self.thumbnail_requests=[]
             self.thumbnail_eligible=time.monotonic()+.17
             state_digest=self._thumbnail_digest((source,self.portrait))
             for kind,cards in self.card_lists.items():
+                # Film previews run only on the visible film page. A
+                # separate quick selector never stalls portrait rendering.
+                if kind=="film" and (self.direction_tab!="film" or not self.film_available):
+                    continue
+                if self.direction_tab=="film" and kind!="film":
+                    continue
                 for i in range(cards.count()):
                     item=cards.item(i);identifier=item.data(Qt.ItemDataRole.UserRole)
                     params=self._params_for_style(kind,identifier)
@@ -716,12 +743,12 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _apply_thumbnail_cache(self):
         ready=failed=count=0
-        page={"classic":"portrait","filter":"filter"}.get(self.direction_tab)
+        page={"classic":"portrait","filter":"filter","film":"film"}.get(self.direction_tab)
         profile=self.display_profile
         for kind,identifier,key,params,available in self.thumbnail_requests:
             cards=self.card_lists[kind]
             item=next(cards.item(i) for i in range(cards.count()) if cards.item(i).data(Qt.ItemDataRole.UserRole)==identifier)
-            info=(PORTRAIT_STYLES if kind=="portrait" else FILTER_STYLES)[identifier]
+            info=self._style_catalog(kind)[identifier]
             note="" if available else "\n未检测到可靠人脸；此图仅展示当前整张照片，未应用美颜。"
             shown=(kind==page and not item.isHidden())
             count+=int(shown)
@@ -740,7 +767,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             else:item.setToolTip(info.get("description","")+note+"\n整图预览待更新")
         if hasattr(self,"thumbnail_status"):
             suffix=f" · {failed} 项暂不可预览" if failed else ""
-            text="整图预览" if page=="filter" else "经典美颜"
+            text="胶片预览" if page=="film" else "整图预览" if page=="filter" else "经典美颜"
             self.thumbnail_status.setText(f"{text}   {ready} / {count}"+suffix)
 
     def _schedule_thumbnails(self,*_):
@@ -772,7 +799,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             shown=mapped.intersected(outer.rect())
             visible=(cards.isVisibleTo(outer) and in_list and not shown.isEmpty()
                      and shown.height()*3>=max(1,cards.visualItemRect(item).height()))
-            page={"classic":"portrait","filter":"filter"}.get(self.direction_tab)
+            page={"classic":"portrait","filter":"filter","film":"film"}.get(self.direction_tab)
             if page:
                 priority=0 if visible else 1 if kind==page else 2
             else:
@@ -1071,7 +1098,11 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             b.setChecked(sid==lip);b.setIcon(theme.swatch_icon(None if sid=="original" else theme.LIP_CHIPS[sid],sid==lip))
         names=dict([("original","原唇色"),*LIP_SHADES]);self.lip_shade_name.setText(f"当前：{names.get(lip,'旧版 / 自定义')}")
         for kind,cards in self.card_lists.items():
-            selected=self.params.get("portrait_style" if kind=="portrait" else "filter_style","none")
+            if kind=="film":
+                from .film_presets import selected as selected_film
+                selected=selected_film(self.params)
+            else:
+                selected=self.params.get("portrait_style" if kind=="portrait" else "filter_style","none")
             cards.blockSignals(True);cards.clearSelection()
             for i in range(cards.count()):
                 item=cards.item(i)

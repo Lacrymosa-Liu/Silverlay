@@ -1,0 +1,3 @@
+# Film preset discovery
+
+The default portrait panel now exposes a direct film preset selector, and the adjacent Film tab provides all six full-image, current-photo previews. Each thumbnail runs the same canonical film response recipe as the selected preset. The Film tab queues only film previews, and the main portrait panel does not start hidden film work. Choosing a film look preserves existing portrait and manual colour parameters, replacing only the digital creative filter and film parameters. The full optical and film controls remain available through the settings shortcut or the original Film rail.

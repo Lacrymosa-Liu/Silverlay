@@ -19,10 +19,11 @@ from .dialogs import choice
 from .preview_cache import PreviewCache
 from .shell import box,button,label,tool,hline
 
-TABS={"full":"风格","shape":"脸型","makeup":"妆容","filter":"滤镜","classic":"经典"}
+TABS={"full":"人像","film":"胶片","shape":"脸型","makeup":"妆容","filter":"滤镜","classic":"经典"}
 NAMES={"full":"人像风格","shape":"独立脸型","makeup":"独立妆容"}
 TIPS={
     "full":"一键调整肤质、五官、妆容和选定的光色范围",
+    "film":"六套真实胶卷与冲印风格，直接查看本张照片的预览",
     "shape":"只调整当前人物的脸型和五官比例",
     "makeup":"独立调整唇色、腮红与眉眼妆感",
     "filter":"独立调整整张照片的色彩风格",
@@ -205,6 +206,15 @@ class Directions:
 
     def build_auto(self,layout):
         from .ui import Adjustment,CardColumn
+        self.film_quick,film_quick_col=box("directionBody",True,(5,5,5,5),4)
+        film_head,film_row=box("panelbar",gap=5)
+        film_row.addWidget(label("胶片预设","fileInfo"),1)
+        film_row.addWidget(button("查看全部 →",lambda:self.change_direction_tab("film"),style="quiet",
+                                  tip="六款胶片的本张照片即时预览"))
+        film_quick_col.addWidget(film_head)
+        self.home_film_presets=self._film_preset_combo(film_quick_col)
+        self.home_film_presets.setAccessibleName("首页胶片预设")
+        layout.addWidget(self.film_quick)
         self.direction_area,content=box("directionBody",True,(2,2,2,2),6)
         layout.addWidget(self.direction_area)
         head,row=box("panelbar",gap=5)
@@ -361,9 +371,12 @@ class Directions:
         self.auto_makeup.activated.connect(self._palette_changed)
         self.legacy_box=QWidget()
         self.filters_box=QWidget()
+        self.film_presets_box=QWidget()
         self.legacy_layout=CardColumn(self.legacy_box)
         self.filters_layout=CardColumn(self.filters_box)
-        for widget,col in ((self.legacy_box,self.legacy_layout),(self.filters_box,self.filters_layout)):
+        self.film_presets_layout=CardColumn(self.film_presets_box)
+        for widget,col in ((self.legacy_box,self.legacy_layout),(self.filters_box,self.filters_layout),
+                           (self.film_presets_box,self.film_presets_layout)):
             col.setContentsMargins(0,0,0,0)
             col.setSpacing(6)
             layout.addWidget(widget)
@@ -474,9 +487,11 @@ class Directions:
         self.direction_tab=key
         self.dir_actions[key].setChecked(True)
         self.direction_area.setVisible(key in NAMES)
+        self.film_quick.setVisible(key=="full")
+        self.film_presets_box.setVisible(key=="film")
         self.filters_box.setVisible(key=="filter")
         self.legacy_box.setVisible(key=="classic")
-        self.thumbnail_status.setVisible(key in ("filter","classic"))
+        self.thumbnail_status.setVisible(key in ("film","filter","classic"))
         self.tabs.widget(2).verticalScrollBar().setValue(0)
         self._set_tile_names()
         self._auto_configure()

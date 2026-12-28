@@ -66,7 +66,7 @@ class StyleCards(QListWidget):
         super().__init__(parent)
         self.kind=kind
         self.setObjectName("styleCards")
-        self.setAccessibleName("全图滤镜" if kind=="filter" else "经典美颜")
+        self.setAccessibleName("胶片即时预览" if kind=="film" else "全图滤镜" if kind=="filter" else "经典美颜")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setViewMode(self.ViewMode.IconMode)
         self.setResizeMode(self.ResizeMode.Adjust)
@@ -90,7 +90,7 @@ class StyleCards(QListWidget):
         n=3 if w<400 else 4
         compact=self.window().height()<850
         h=94 if compact else 110
-        rows=3 if compact or self.kind=="portrait" else 4
+        rows=2 if self.kind=="film" else 3 if compact or self.kind=="portrait" else 4
         requested=QSize((w-1)//n,h)
         if self.gridSize()!=requested:
             self.setGridSize(requested)
