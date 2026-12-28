@@ -10,6 +10,14 @@
 
 *窗边人像，摄影：[Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo)。同一原片的开发版实际输出，没有额外生图或手工 Photoshop 修饰。[实图参数与素材说明](docs/media/portrait-finishing.md)。*
 
+## 六款胶片，一键切换
+
+Portra 400、Pro 400H、Gold 200、Vision3 250D / 500T 与 Provia 100F。不是简单叠加色彩滤镜，而是独立胶卷响应及冲印方案。打开精修主界面即可选择，也可点击「胶片」直接看当前照片的六款即时预览，之后继续调整胶卷、相纸、颗粒与光晕。
+
+![同一张原片的六套胶片实际输出](docs/media/film-six-looks.jpg)
+
+*摄影：[Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo)。六张都是软件实际渲染，同一原片未额外精修。[实测说明](docs/validation/film-home-entry.md)。*
+
 ## 一键精修，而不只是磨皮
 
 从清爽、精致到更鲜明的妆容和轮廓，选择自己想要的方向。精修和塑形力度可以分别调整；系统会结合照片本身的肤质、妆容、光线和脸部特征，而不是给所有人套用同一组参数。

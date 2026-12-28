@@ -10,6 +10,14 @@ Silverlay is a free, open-source desktop photo editor built around portrait reto
 
 *Window-light portrait · photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). Actual Silverlay development-build output; no external image generation or manual Photoshop retouch. [Render notes and image credit](docs/media/portrait-finishing.md).*
 
+## Six film looks. One click away.
+
+Portra 400, Pro 400H, Gold 200, Vision3 250D and 500T, and Provia 100F. These editable film looks use actual film-response simulation and corresponding print profiles, not just colour filters. Choose one directly from the main editor, or open the Film tab for six live previews of your current photograph.
+
+![Six film presets on the same photograph](docs/media/film-six-looks.jpg)
+
+*Actual output on the same photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). The portrait, exposure, and composition are unchanged outside the preset's own film response. [Film preview validation](docs/validation/film-home-entry.md).*
+
 ## A first pass that you can actually use
 
 Choose a direction, from a refined everyday portrait to a more expressive look. Set the overall intensity and facial shaping independently, see the changes immediately, then adjust individual controls. The automatic edit considers the original lighting, skin, makeup and face rather than applying identical adjustments to every image.
