@@ -35,6 +35,7 @@ TILES={
               for k,v in beauty.PALETTES.items()},
 }
 DETAIL={"cover":"提亮人物，协调脸颈与背景。",
+        "natural":"原光色与背景优先。肤质、五官与比例可充分精修，塑形程度单独控制。",
         "bridal":"提净白衣，柔化高光与肤色过渡。",
         "campaign":"背景偏冷，强调轮廓与明暗。",
         "balance":"测量亮度与中性色，保留高低调。",
@@ -645,7 +646,7 @@ class Directions:
         self.dir_empty.setVisible(not available)
         self.dir_empty.setText("导入后自动定位人物" if not self.doc else
                                "未定位可靠人脸，仍可调整全图光色" if not face else
-                               "已选择单独处理方案。切回商业精修、高调柔光或时尚大片即可搭配人像风格。")
+                               "已选择单独处理方案。切回自然上镜、商业精修、高调柔光或时尚大片即可搭配人像风格。")
         self.tiles_area.setVisible(available)
         self.dir_description.setVisible(available)
         self.enlarge.setVisible(available)
@@ -668,7 +669,7 @@ class Directions:
         self.auto_group.setVisible(full and self.more_options.isChecked())
         self.auto_checks["include_face"].setEnabled(portrait and not wants)
         self.auto_checks["include_hair"].setEnabled(portrait and not wants)
-        self.auto_checks["include_scene"].setEnabled(studio and not wants)
+        self.auto_checks["include_scene"].setEnabled(studio and not wants and intent!="natural")
         self.auto_checks["include_light"].setEnabled(not wants)
         self.auto_checks["include_detail"].setEnabled(not wants)
         for key,control in self.auto_checks.items():

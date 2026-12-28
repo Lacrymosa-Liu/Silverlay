@@ -96,8 +96,9 @@ def shutdown(app,window):
     window.revision+=1
     window.needs_render=False
     for timer in (window.timer,window.refine_timer,window.thumbnail_timer,window.recovery_timer,
-                  window._dir_timer,window._auto_timer,window._hair_timer):
-        timer.stop()
+                  window._dir_timer,window._auto_timer,getattr(window,"_hair_timer",None)):
+        if timer is not None:
+            timer.stop()
     if window.batch_dialog and window.batch_dialog.running:
         window.batch_dialog.stop_event.set()
     window.thumbs.stop()

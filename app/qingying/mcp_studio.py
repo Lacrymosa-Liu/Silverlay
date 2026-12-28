@@ -106,7 +106,7 @@ def register(server,state,errors,read,edit,write):
                       look:str="auto",face_preset:str="follow",makeup_strength:Strength=100.,
                       scope:str="full",subject:str="stored") -> dict[str,Any]:
         """Measure this unedited photo and propose an editable patch without changing state.
-        For stronger studio edits choose cover, bridal or campaign. Optional makeup:
+        For stronger studio edits choose natural, cover, bridal or campaign. Optional makeup:
         none, soft, defined or a palette id from get_capabilities.portrait_directions.
         Use look=per_photo to fit the active person. Subject defaults to stored or an ID
         from get_capabilities.subject_treatments. Automatic matching is local and can be overridden.
@@ -142,8 +142,8 @@ def register(server,state,errors,read,edit,write):
                    include_scene:bool=True,makeup:str="defined",look:str="auto",face_preset:str="follow",
                    makeup_strength:Strength=100.,scope:str="full",subject:str="stored") -> dict[str,Any]:
         """Run local adaptive adjustments in one undo step. Intents: balance, portrait,
-        studio, glow, editorial, cover, bridal, campaign. The last three support scene adjustments
-        and makeup. Get six looks, face presets and palettes from get_capabilities.
+        studio, glow, editorial, natural, cover, bridal, campaign. Natural is a polished portrait
+        treatment without a stylized background grade; the last three support scene adjustments and makeup. Get six looks, face presets and palettes from get_capabilities.
         Use look=per_photo for individual recommendations. For commercial intents, subject
         accepts stored or an ID from get_capabilities.subject_treatments for the active person.
         Scope full, shape, outline (lower jaw and chin only) or makeup. A missing face skips face-specific edits. Shape 0 is neutral."""

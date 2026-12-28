@@ -13,7 +13,7 @@ import numpy as np
 
 from .segmentation import _semantic
 
-INTENTS={"cover":"商业精修","bridal":"高调柔光","campaign":"时尚大片"}
+INTENTS={"cover":"商业精修","natural":"自然上镜","bridal":"高调柔光","campaign":"时尚大片"}
 
 
 from .beauty import personalize,MAKEUP_CHOICES
@@ -69,9 +69,10 @@ def scene_stats(doc):
 def plan(doc,stats,frame,*,intent,strength,shape,include_light,include_face,include_detail,include_hair,
          include_scene,makeup,look="auto",face_preset="follow",makeup_strength=100.):
     s=strength*.01
+    natural=intent=="natural"
     wedding=intent=="bridal"
     editorial=intent=="campaign"
-    scene=scene_stats(doc) if include_scene or include_hair else {}
+    scene=scene_stats(doc) if (include_scene and not natural) or include_hair else {}
     p={}
     low_key=frame["median"]<.23
     face_y=stats["skin"] if stats else scene.get("skin_median",.52)
@@ -89,7 +90,7 @@ def plan(doc,stats,frame,*,intent,strength,shape,include_light,include_face,incl
     light_cast=sat(1.+frame.get("temperature",0.)*.018)
     cool_skin=(.48+.48*amber)*light_cast*(1.-.42*rose)
     density=1.-.55*sat((.36-face_y)/.22)*wide
-    if include_light:
+    if include_light and not natural:
         # Lift medium tones for white-studio work. A campaign edit deepens the
         # shadows with a cool split, reserving density for the skintones.
         cool=editorial or not wedding
@@ -109,11 +110,11 @@ def plan(doc,stats,frame,*,intent,strength,shape,include_light,include_face,incl
             p["exposure"]=min(.50,frame["exposure"]+.13*room)*s
         if face_y>.70:
             p["highlights"]=-s*(8.+12.*sat((hot-.77)*6.))
-    if include_detail:
+    if include_detail and not natural:
         p.update(clarity=(12. if editorial else -9. if wedding else 3.)*s,
                  sharpness=(27. if editorial else 19.)*s,
                  sharp_mask=(64. if editorial else 72.))
-    if include_scene:
+    if include_scene and not natural:
         # The photographer opts into a distinct per-area look. Use neutral
         # defaults when light or dark clothing is absent.
         bg=scene.get("bg_median",frame["median"])

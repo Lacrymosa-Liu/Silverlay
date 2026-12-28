@@ -39,7 +39,7 @@ MENS_LOOKS={
     "men_soft":Look("温润肖像","oval","groom_soft","减轻眼下阴影与深纹，保留笑容、面颊和原有比例。"),
 }
 LOOKS.update(MENS_LOOKS)
-AUTO_BY_SCENE={"cover":"signature","campaign":"hero","bridal":"veil"}
+AUTO_BY_SCENE={"cover":"signature","natural":"signature","campaign":"hero","bridal":"veil"}
 SHAPES={
     "vline":("精致","收下颌与下巴宽度，轻提面颊。"),
     "round":("幼态","下庭略短，眼形更圆，保留面颊宽度。"),

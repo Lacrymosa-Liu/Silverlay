@@ -290,6 +290,8 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
         style_id,form,palette=beauty.resolve(intent,suggestion["id"],face_preset,makeup)
         extras["look"]=style_id
     selected=person_style.treatment(subject,style_id,route,per_photo)
+    if intent=="natural" and selected=="neutral" and subject=="auto":
+        selected="natural_general"
     profile=treatments.get(selected)
     fitted=None
     fit_summary={}
@@ -445,6 +447,10 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 warnings.append("嘴部被遮挡，已跳过唇部妆感")
             elif stats.get("colour_lighting",0.)>.67:
                 warnings.append("彩色或分区光线较强，已减弱自动改色")
+    if intent=="natural" and include_light:
+        for name in ("temperature","tint","vibrance","contrast","blacks","whites","shadows"):
+            if name in proposal:
+                proposal[name]*=.45
     if strength and intent!="balance":
         from .portrait_meter import respect_source
         respect_source(proposal,stats,scene_data,intent=intent,median=med,bright=bright,
@@ -456,6 +462,9 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 balance(proposal,stats,style_id,makeup,selected)
         if stats and include_face and stats.get("mark_candidates"):
             proposal["mark_guard"]=98.
+    if intent=="natural" and strength and stats and include_face:
+        from .natural_finish import polish
+        polish(proposal,stats,selected,strength,makeup)
     _protect_gaze(proposal,stats)
     if per_photo and route.get("automatic") and route["family"]=="neutral":
         warnings.append("人物分型有限，已采用通用处理")
