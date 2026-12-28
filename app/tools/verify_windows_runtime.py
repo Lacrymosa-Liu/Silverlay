@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -10,6 +11,7 @@ import struct
 import sys
 import tempfile
 import traceback
+from zipfile import ZipFile
 
 
 def require(condition, message):
@@ -56,6 +58,82 @@ def checked_manifest(runtime):
     require(installed.is_file() and installed.read_bytes() == expected,
             "运行时清单与本版不匹配，请保留原目录并在新的空目录安装。")
     return json.loads(expected)
+
+
+def check_film_archive(data_dir):
+    """Verify every packaged response, not just the selected default stock."""
+    root = Path(data_dir)
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    films, papers = (manifest["profile_catalog"][key] for key in ("films", "papers"))
+    pairs = {f["id"] + "__" + ("direct" if f["type"] == "positive" else p["id"])
+             for f in films for p in papers}
+    require((len(films), len(papers), len(pairs)) == (20, 8, 132)
+            and pairs == set(manifest["tables"]), "胶片响应目录不完整")
+    grid = manifest["grid"]
+    require((manifest["version"], grid["side"], grid["log_scale"], grid["max_light"])
+            == (1, 49, 32., 8.), "胶片响应版本不匹配")
+    expected_size = grid["side"] ** 3 * 3 * 2
+    notices = {"manifest.json", "SPEKTRAFILM_LICENSE.txt", "CHANGELOG.txt"}
+    expected = {name + ".bin" for name in pairs} | notices
+    with ZipFile(root / "responses.zip") as archive:
+        listed = archive.namelist()
+        require(len(listed) == len(set(listed)) and set(listed) == expected,
+                "胶片响应包缺失、重复或含未知文件")
+        for name in sorted(pairs):
+            member = name + ".bin"
+            require(archive.getinfo(member).file_size == expected_size,
+                    f"胶片响应大小不符：{name}")
+            require(hashlib.sha256(archive.read(member)).hexdigest() == manifest["tables"][name],
+                    f"胶片响应校验失败：{name}")
+        for name in notices:
+            require(archive.read(name) == (root / name).read_bytes(), f"胶片声明不一致：{name}")
+    return len(pairs)
+
+
+def check_film_presets(engine, directory, presets):
+    """Render each preset and verify the tagged image exported by the editor."""
+    import numpy as np
+    from PIL import Image
+    from qingying import recipe, film_presets
+
+    directory = Path(directory)
+    # Use a real colour chart generated locally: no external photos or accounts.
+    y, x = np.mgrid[:144, :224].astype(np.float32)
+    r, g = x / 223., y / 143.
+    rgb = np.stack((.04 + .91*r, .03 + .92*g, .10 + .82*(1-r)*g), axis=-1)
+    source = directory / "Silverlay 胶片色卡.png"
+    Image.fromarray(np.rint(rgb*255).astype(np.uint8)).save(source)
+    original = hashlib.sha256(source.read_bytes()).hexdigest()
+    doc = engine.load_document(source)
+    base_params = recipe.validate_params({"exposure": .15})
+    base = engine.render(doc, base_params)
+    results, seen = [], set()
+    for row in presets:
+        identifier = row["id"]
+        params = recipe.validate_params({**base_params, **row["parameters"]})
+        require(film_presets.selected(params) == identifier and params["exposure"] == .15,
+                f"胶片预设不能独立编辑：{identifier}")
+        rendered = engine.render(doc, params)
+        require(rendered.shape == base.shape and np.isfinite(rendered).all(),
+                f"胶片预设渲染失败：{identifier}")
+        change = float(np.abs(rendered-base).mean())
+        require(change > .001, f"胶片预设未改变色卡：{identifier}")
+        target = directory / f"Silverlay {identifier}.png"
+        engine.export_document(doc, params, target, depth=8, profile="srgb", overwrite=False)
+        with Image.open(target) as decoded:
+            require(bool(decoded.info.get("icc_profile")), f"缺失导出 ICC：{identifier}")
+            actual = np.asarray(decoded.convert("RGB"))
+        target_pixels = np.rint(np.clip(rendered, 0., 1.)*255).astype(np.uint8)
+        require(actual.shape == target_pixels.shape and
+                int(np.max(np.abs(actual.astype(np.int16)-target_pixels))) <= 1,
+                f"胶片预览与导出不一致：{identifier}")
+        fingerprint = hashlib.sha256(actual.tobytes()).hexdigest()
+        require(fingerprint not in seen, f"两个胶片预设导出完全相同：{identifier}")
+        seen.add(fingerprint)
+        results.append({"id": identifier, "mean_difference": round(change, 6),
+                        "pixels_sha256": fingerprint})
+    require(hashlib.sha256(source.read_bytes()).hexdigest() == original, "胶片检查修改了原图")
+    return results
 
 
 def verify(report, require_gpu):
@@ -164,6 +242,22 @@ def verify(report, require_gpu):
              "clarity": 16, "dehaze": 20, "film_enabled": True, "film_amount": 60}
         with tempfile.TemporaryDirectory(prefix="Silverlay-") as directory:
             check_raw_chart(engine, directory, report)
+            # The bundled CPU film data is mandatory even if the user has
+            # separately configured the optional native adapter.
+            from qingying import film_cpu, film_presets
+            report["film_tables_verified"] = check_film_archive(film_cpu.DATA)
+            previous = os.environ.get("QINGYING_FILM_BACKEND")
+            try:
+                os.environ["QINGYING_FILM_BACKEND"] = "cpu"
+                presets = film_presets.catalog()
+                require(len(presets) == 6, "首页六种胶片预设不完整")
+                report["film_preset_exports"] = check_film_presets(engine, directory, presets)
+            finally:
+                if previous is None:
+                    os.environ.pop("QINGYING_FILM_BACKEND", None)
+                else:
+                    os.environ["QINGYING_FILM_BACKEND"] = previous
+            print("通过  132 个胶片响应校验及六种首页预设的真实 PNG 导出回读", flush=True)
             icc = Path(directory) / "显示测试.icc"
             icc.write_bytes(imagecodecs.cms_profile("displayp3"))
             monitor = display_color.resolve("manual", icc)
