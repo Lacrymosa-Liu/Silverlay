@@ -32,3 +32,48 @@ def test_natural_does_not_add_makeup_or_geometry():
     natural_finish.polish(p,STATS,"natural_general",100,"none")
     assert set(p)=={"skin_detail","skin_smooth"}
     assert treatments.get("natural_general").palette=="none"
+
+
+def test_artistic_high_strength_makes_deliberate_shape_but_light_stays_separate():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.10}
+    p=deepcopy(PATCH)
+    assert natural_finish.artistic_finish(p,m,"f_polished","signature","vline",98,92,
+                                          makeup="soft",include_light=False,include_scene=False)
+    assert p["face_slim"]>45 and p["eye_size"]>30
+    assert p["skin_even"]>65
+    assert p["exposure"]==PATCH["exposure"] and p["bg_temperature"]==PATCH["bg_temperature"]
+    assert "complexion" not in p
+
+
+def test_artistic_shape_zero_and_contacts_are_respected():
+    m={**STATS,"yaw_proxy":.13,"roll_proxy":.06}
+    for shape,stats in ((0,m),(92,{**m,"hand_jaw":.7}),(92,{**m,"cut_eyes":True})):
+        p=deepcopy(PATCH)
+        did=natural_finish.artistic_finish(p,stats,"f_polished","signature","vline",98,shape,
+                                           makeup="none",include_light=True,include_scene=True)
+        assert not did and p["eye_size"]==PATCH["eye_size"]
+        assert "face_slim" not in p
+
+
+def test_artistic_profiles_different_and_group_color_independent():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05,"multiple_faces":True}
+    fp=deepcopy(PATCH);mp=deepcopy(PATCH)
+    for p,subject,look in ((fp,"f_polished","signature"),(mp,"m_pop","men_warm")):
+        assert natural_finish.artistic_finish(p,m,subject,look,"vline",100,94,
+                                              makeup="soft",include_light=True,include_scene=True)
+        assert "complexion" not in p and p["exposure"]==PATCH["exposure"]
+    assert fp["v_face"]>mp["v_face"] and fp["jaw_width"]<mp["jaw_width"]
+
+
+def test_strong_makeup_respects_zero_and_global_directions_are_distinct():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05}
+    bare={**PATCH,"lip_tint":0.,"lip_saturation":0.}
+    natural_finish.artistic_finish(bare,m,"f_glam","velvet","vline",100,94,
+                                    makeup="defined",makeup_strength=0,include_light=False,include_scene=False)
+    assert bare["lip_tint"]==bare["lip_saturation"]==0
+    soft=deepcopy(PATCH);glam=deepcopy(PATCH)
+    for p,subject,look in ((soft,"f_soft","petal"),(glam,"f_glam","velvet")):
+        natural_finish.artistic_finish(p,m,subject,look,"vline",100,94,
+                                        makeup="defined",include_light=True,include_scene=True)
+    assert soft["contrast"]<0<glam["contrast"]
+    assert soft["saturation"]<glam["saturation"]

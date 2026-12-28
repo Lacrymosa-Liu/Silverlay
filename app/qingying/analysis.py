@@ -463,8 +463,19 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
         if stats and include_face and stats.get("mark_candidates"):
             proposal["mark_guard"]=98.
     if intent=="natural" and strength and stats and include_face:
-        from .natural_finish import polish
+        from .natural_finish import polish,artistic_finish
         polish(proposal,stats,selected,strength,makeup)
+        shaped=artistic_finish(proposal,stats,selected,style_id,form,strength,shape,
+                               makeup=makeup,include_light=include_light,include_scene=include_scene,
+                               makeup_strength=makeup_strength)
+        if shaped:
+            stats["shape_ok"]=True
+            from .fit_face import predicted
+            measured=predicted(face,proxy.width,proxy.height,{},proposal)
+            fit_summary={"applied":True,"reason":"按上镜方向精细塑形","artistic":True}
+            if measured is not None:
+                fit_summary["predicted_delta_pct"]=measured
+            warnings=[notice for notice in warnings if not notice.endswith("已保留原比例")]
     _protect_gaze(proposal,stats)
     if per_photo and route.get("automatic") and route["family"]=="neutral":
         warnings.append("人物分型有限，已采用通用处理")

@@ -366,7 +366,8 @@ def create_server(session: EditorSession | None = None) -> MCPServer:
     def list_film_profiles() -> dict[str, Any]:
         """List installed film/paper profiles from the local film module."""
         module = importlib.import_module("qingying.film")
-        return module.list_profiles()
+        from .film_presets import catalog
+        return {**module.list_profiles(), "presets":catalog()}
 
     @server.tool(annotations=READ)
     @_tool_errors

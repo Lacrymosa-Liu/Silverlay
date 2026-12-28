@@ -666,6 +666,14 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         self.film_stock.setEnabled(self.film_available)
         self.film_auto_exposure.setEnabled(self.film_available)
         self.film_stock.setToolTip(self.film_backend_text)
+        from .film_presets import selected
+        preset=selected(self.params)
+        for combo in (getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
+            if combo is not None:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(max(0,combo.findData(preset)))
+                combo.setEnabled(self.film_available and self.doc is not None)
+                combo.blockSignals(False)
 
     def _display_tools(self):
         i=self.tabs.currentIndex()

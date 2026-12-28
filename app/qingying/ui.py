@@ -335,7 +335,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._add_control(styles,"portrait_style_amount","整套美颜强度",0,100)
         styles.addWidget(self._button("关闭一键美颜",lambda:self._select_style("portrait","none")))
         styles=filters
-        self._section(styles,"全图滤镜")
+        self._section(styles,"真实胶片预设")
+        self.smart_film_presets=self._film_preset_combo(styles)
+        self._section(styles,"数字创意滤镜")
         self.filter_category=ScrollComboBox();self.filter_category.addItem("全部滤镜")
         self.filter_category.addItems(list(dict.fromkeys(v["category"] for k,v in FILTER_STYLES.items() if k!="none")))
         self.filter_category.currentTextChanged.connect(self._filter_cards);styles.addWidget(self.filter_category)
@@ -808,6 +810,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _build_film_ui(self,layout):
         self._region_cards(layout,with_background=False)
+        self._section(layout,"胶片预设")
+        self.film_presets_combo=self._film_preset_combo(layout)
         self._section(layout,"胶卷")
         self.film_available=False
         self.direct_stocks=set()
@@ -866,6 +870,29 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         layout.addWidget(box)
         self.film_date=QCheckBox("拍摄日期戳（缺失时取文件时间）");self.film_date.clicked.connect(lambda value:self._choice_param("film_date",bool(value)));layout.addWidget(self.film_date)
         note=QLabel("胶片、相纸与光学效果都在本机处理。边框与日期画在画面内，不改变照片尺寸。");note.setWordWrap(True);note.setObjectName("muted");layout.addWidget(note);layout.addStretch()
+
+    def _film_preset_combo(self,layout):
+        from .film_presets import catalog
+        combo=ScrollComboBox()
+        combo.addItem("选择一套真实胶片冲印方案",None)
+        for item in catalog():
+            combo.addItem(item["name"],item["id"])
+            combo.setItemData(combo.count()-1,item["description"],Qt.ItemDataRole.ToolTipRole)
+        combo.setToolTip("调用真实胶片响应；替换数字滤镜，保留原有手动调色与人像精修。")
+        combo.activated.connect(lambda _:self._apply_film_preset(combo.currentData()))
+        layout.addWidget(combo)
+        return combo
+
+    def _apply_film_preset(self,identifier):
+        if not identifier or not self.film_available or not self.doc or self.locked():
+            return
+        from .film_presets import patch
+        from .recipe import validate_params
+        self.commit()
+        self.params=validate_params({**self.params,**patch(identifier)})
+        self._sync_controls()
+        self.commit()
+        self.request_render()
 
     def _film_selected(self):
         if self.locked() or not self.film_stock.currentData():return
