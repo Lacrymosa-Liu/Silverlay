@@ -79,9 +79,9 @@ _SCULPT={
     "masculine":{"face_slim":13,"face_width":-3,"jaw_width":-3,"v_face":7,"chin_width":0,
                  "chin_length":-3,"eye_size":10,"eye_width":6,"eye_height":4,"nose_width":-8,
                  "nose_bridge":10,"facial_lift":15,"cheekbone_width":0},
-    "neutral":{"face_slim":36,"face_width":-15,"jaw_width":-22,"v_face":26,"chin_width":-10,
-               "chin_length":-12,"face_length":-10,"eye_size":27,"eye_width":10,"eye_height":10,
-               "nose_width":-19,"nose_bridge":12,"facial_lift":20,"cheekbone_width":-8},
+    "neutral":{"face_slim":8,"face_width":0,"jaw_width":-1,"v_face":2,"chin_width":0,
+               "chin_length":-2,"face_length":0,"eye_size":5,"eye_width":3,"eye_height":2,
+               "nose_width":-5,"nose_bridge":7,"facial_lift":11,"cheekbone_width":0},
 }
 
 def _family(subject,look):
@@ -220,7 +220,15 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
     # secondary color look in portrait-only mode; do not alter group-wide
     # exposure based on the selected person.
     if include_light and not m.get("multiple_faces"):
-        global_mix=k*color_room
+        # Global color is requested separately from local retouching.
+        # The size of a distant face should not turn off the photo's
+        # illumination correction; its local geometry still obeys confidence.
+        global_mix=max(k,.42*ramp(strength,48,96))*color_room
+        scene_median=m.get("median",.5)
+        face_light_confidence=ramp(m.get("width_proxy",0),70,155)*occlusion
+        subject_mid=mid*face_light_confidence+scene_median*(1.-face_light_confidence)
+        low_subject=1.-ramp(subject_mid,.40,.58)
+        deep_subject=(1.-ramp(subject_mid,.27,.48))*headroom
         goals={"exposure":max(0.,min(.15,(.69-mid)*.75)),
                "highlights":-(9+22*ramp(peak,.76,.95)),
                "shadows":12.,"contrast":5.,"vibrance":9.,
@@ -235,10 +243,10 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
                       "exposure":.035*bright_room,"temperature":-2.},
             "f_business":{"contrast":9.,"black":-3.,"shadows":6.,"vibrance":3.,"saturation":-14.,
                           "exposure":.09*bright_room,"temperature":-5.},
-            "m_fresh":{"contrast":4.,"shadows":20.,"vibrance":8.,"saturation":-4.,"temperature":-4.,
-                       "exposure":.26*bright_room*(1.-ramp(mid,.65,.80))},
+            "m_fresh":{"contrast":4.,"shadows":20.+12.*low_subject,"vibrance":8.,"saturation":-4.,"temperature":-4.,
+                       "exposure":(.26+.51*low_subject)*bright_room*(1.-ramp(mid,.65,.80))},
             "m_pop":{"contrast":4.,"black":-1.,"shadows":17.,"vibrance":5.,"saturation":-3.,
-                     "exposure":.15*bright_room*(1.-ramp(mid,.65,.79)),
+                     "exposure":(.15+.45*low_subject)*bright_room*(1.-ramp(mid,.65,.79)),
                      "temperature":-2.5-6.*ramp(m.get("yellow",0),15,38)},
             "m_business":{"contrast":8.-4.*(1.-ramp(mid,.46,.63)),
                           "black":-2.,"shadows":8.+25.*(1.-ramp(mid,.46,.63)),
@@ -249,6 +257,11 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
                          "exposure":0.,"temperature":-4.,"clarity":8.},
         }
         goals.update(color_goals.get(direction,{}))
+        if direction=="f_polished":
+            # A dark subject with isolated highlights needs a modest
+            # shadow lift rather than arbitrary whitening of the background.
+            goals["exposure"]+=.27*deep_subject
+            goals["shadows"]+=15.*deep_subject
         if "black" in goals:goals["blacks"]=goals.pop("black")
         for name,value in goals.items():
             p[name]=p.get(name,0.)+global_mix*(value-p.get(name,0.))
@@ -280,7 +293,7 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
     if not eligible:
         return False
     profile=_SCULPT[gender].copy()
-    if men:
+    if men or gender=="neutral":
         # Do not inherit unlisted stylized face geometry from an earlier
         # beauty preset. In particular, widening the eye distance makes the
         # whole face appear narrower even if jaw width is unchanged.

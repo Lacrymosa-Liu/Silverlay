@@ -68,3 +68,42 @@ m06 87.3 / 88.3, m12 86.1 / 86.8, m13 78.2 / 81.5. Do not claim pixel
 parity with the reference application. Nine real image renders complete;
 38 relevant regression tests passed, including a new masculine-default test.
 The two previously approved female photos remain unchanged.
+
+## Cross-image validation and confidence fallback
+
+The fixed recipe was evaluated using 12 photos from the same reference matrix,
+six independent directions (texture, soft, natural, simple portrait, Pro 400H,
+Portra 400), **72 actual Silverlay exported renders**. Two real pre-existing
+response tables were copied from the user's installed Silverlay and independently
+matched the repository manifest SHA-256. A QA-only harness used those two
+tables (not a full packaged installation); the production film decoder and
+table checks remained unchanged. The fogged/obscured photo was not detected
+as a face; only global adjustments were rendered where appropriate.
+
+An additional 15 photos, not used to fit the earlier masculine adjustments,
+were tested with automatic routing and manually chosen style, 14/15 with a face
+detected, 17 detected faces, 12 decisive presentation suggestions (8 feminine,
+4 masculine), 5 neutral fallbacks. One neon profile was missed, explicitly
+included as a failure. 28 actual headless exports completed. Includes
+overcast/low-key, strongly colored light, backlight, small faces, varied
+facial proportions, an older sitter, and three two-person samples.
+The fallback was itself a real defect: on Grok A5, automatic routing returned
+neutral yet applied a strongly tapered shape. Relative to the original image
+coordinate system (not eye-distance normalisation), estimated jaw width went
+from -4.04% in old automatic processing to -0.61% in revised neutral automatic
+processing; explicitly selected masculine direction -0.48%. These are estimates
+from landmark detection, not exact geometric ground truth. No per-photo
+exceptions were coded; any neutral route uses the same shape limits.
+For m12 raw image-coordinate width estimates, jaw -7.54% to +0.03%, eye
+distance -3.59% to +0.01%. Both measures are reported separately to avoid
+confounding eye spacing with jaw movement.
+
+The global light correction is now independent of the face-size veto for
+local shaping (only if light correction is selected), using measured scene
+and subject brightness. Darker faces receive extra lift while bright faces
+retain highlight headroom. Natural masculine side light defaults to clear
+rather than an explicitly stylized high-contrast recipe. The approved
+reference photos 01 and 02 and ordinary-light 03/07/08 remained byte-identical
+after decoding in the same v4/v5 matrix render settings. 83 relevant tests
+passed; prior baseline subprocess exception excluded as before.
+Grok independently handles stray hair, dye edges and detection gaps.

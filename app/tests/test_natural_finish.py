@@ -89,3 +89,35 @@ def test_masculine_defaults_keep_the_observed_bone_structure():
         assert p["face_width"]>=-5 and p["v_face"]<=9
         assert p["lip_tint"] < 8 and p["blush"] < 7
         assert abs(p["eye_spacing"])<.1 and abs(p["temple_width"])<.1 and p["eye_liner"]<5
+
+
+def test_global_light_independent_of_face_size_and_dark_subject_lift():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05,"skin":.46,"skin_peak":.68,"median":.23}
+    dark=deepcopy(PATCH); bright=deepcopy(PATCH); small=deepcopy(PATCH); local=deepcopy(PATCH)
+    def run(p,stats,light):
+        return natural_finish.artistic_finish(p,stats,"m_fresh","men_clear","vline",100,94,
+                                        makeup="none",include_light=light,include_scene=False)
+    run(dark,m,True)
+    run(bright,{**m,"skin":.69,"skin_peak":.88,"median":.50},True)
+    assert dark["exposure"]>bright["exposure"]+.22
+    assert not run(small,{**m,"width_proxy":65.},True)
+    assert small["exposure"]>PATCH["exposure"] and small["jaw_width"]==PATCH["jaw_width"]
+    assert not run(local,{**m,"width_proxy":65.},False)
+    assert local["exposure"]==PATCH["exposure"]
+
+
+def test_natural_male_side_light_prefers_clear_not_stylized():
+    from qingying.person_style import recommend_mens
+    m={**STATS,"hard_side_light":.85}
+    assert recommend_mens("natural",m)["id"]=="men_clear"
+    assert recommend_mens("cover",m)["id"]=="men_slate"
+
+
+def test_neutral_fallback_does_not_reshape_uncertain_presentations():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05,"jaw_ratio":.84}
+    p={**PATCH,"eye_spacing":20.,"eye_liner":0.,"temple_width":10.}
+    assert natural_finish.artistic_finish(p,m,"natural_general","per_photo","vline",100,94,
+                                        makeup="none",include_light=True,include_scene=True)
+    assert p["jaw_width"]>=-4 and p["face_slim"]<=12
+    assert p["v_face"]<=5 and abs(p["eye_spacing"])<.1 and abs(p["temple_width"])<.1
+    assert p["skin_even"]>PATCH["skin_even"]

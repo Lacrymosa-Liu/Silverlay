@@ -33,6 +33,8 @@ def recommend_mens(intent,m):
         return pick("men_business","镜框附近保留比例，重点控制反光和眼袋。")
     if m.get("hard_side_light",0.)>.5 or (abs(m.get("key_difference",0.))>17.
                                                 and m.get("skin_detail_span",0.)>17):
+        if intent=="natural":
+            return pick("men_clear","侧光下以清爽肤色与阴影整理为主，保留原骨相。")
         return pick("men_slate","侧光明确，保留主光、肤面颗粒与下颌角。")
     if m.get("red_points",0.)>.018 or m.get("uneven",0.)>.046:
         return pick("men_clear","处理泛红和临时瑕疵，保留原唇与眉毛。")
