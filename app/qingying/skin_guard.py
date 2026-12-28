@@ -132,10 +132,38 @@ def _guard_maps(doc, face):
     return masks
 
 
-def protected_masks(doc, params: dict, face, raw: np.ndarray):
+def _exclude_covered_hair(raw, probability):
+    """An opaque fringe is not skin; protect its core and feather its edge."""
+    if probability.shape != raw.shape:
+        probability = cv2.resize(probability, (raw.shape[1], raw.shape[0]),
+                                 interpolation=cv2.INTER_LINEAR)
+    coverage = np.sum(raw * (probability > .65)) / max(1., float(raw.sum()))
+    if coverage < .025:
+        return raw
+    # Feather the probability itself. High-confidence hair stays exactly
+    # unchanged; mixed pixels retain a continuous transition.
+    keep = 1. - ramp(probability, .26, .65)
+    return raw * keep
+
+
+def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=True):
     """Return (tone, texture) weights without ever changing the supplied mask."""
     guard = float(params.get("skin_guard", 0)) * .01
     freckles = float(params.get("freckle_guard", 0)) * .01
+    # Manual retouch often has no explicit structure guard. The landmark
+    # oval alone would smooth bangs over the forehead. Use semantic hair
+    # protection even at zero optional guard, without changing established
+    # high-guard studio recipes or overriding a user-drawn skin mask.
+    if (protect_hair and face and guard < .95 and params.get("skin_smooth", 0) and
+            params.get("skin_algorithm_version", 2) >= 2 and
+            len(getattr(doc, "source_hash", "")) == 64):
+        try:
+            from .segmentation import _semantic
+            stack, _ = _semantic(doc)
+            hair = stack[..., 1].astype(np.float32) / 255.
+            raw = _exclude_covered_hair(raw, hair)
+        except (ImportError, OSError, RuntimeError, ValueError, cv2.error):
+            pass
     if not guard and not freckles:
         return raw, raw
     structure, pattern, broad = _guard_maps(doc, face)

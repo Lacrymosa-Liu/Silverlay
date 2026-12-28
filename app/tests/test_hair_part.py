@@ -222,3 +222,29 @@ def test_independent_people_recipe_and_surface_restore(monkeypatch, tmp_path):
     np.testing.assert_array_equal(replay[y, x], base[y, x])
     assert np.max(np.abs(replay-base)) > .10
     assert len(calls) == 1
+
+
+def test_short_crown_part_with_fringe_not_connected_to_forehead():
+    """Two textured hair masses around a warm scalp ridge on the crown."""
+    y,x=np.indices((part._H,part._W),np.float32)
+    axis=228.+.0035*(y-88.)**2
+    dx=x-axis
+    hair=((y>38.+.0017*(x-part._CX)**2)&(y<300)&(abs(x-part._CX)<170))
+    left_texture=3.0*np.sin(x*.48+y*.41)+2.2*np.cos(y*.65+x*.27)
+    right_texture=3.8*np.sin(x*.43-y*.45)+1.8*np.cos(y*.55-x*.19)
+    texture=np.where(dx<0,left_texture,right_texture)
+    gray=27.+texture
+    # Localized part; its lower endpoint is entirely inside the fringe.
+    band=np.exp(-.5*(dx/8.5)**2)*np.exp(-.5*((y-93.)/17.)**2)*hair
+    gray+=58.*band
+    warm=3.+22.*band
+    red=1.+9.*band
+    sem=np.zeros((part._H,part._W,4),np.uint8)
+    sem[...,3]=255
+    sem[hair]=[255,0,0,0]
+    ridge=part._ridge(gray,warm,sem)
+    result=part._crown_path(gray,warm,red,sem,ridge)
+    assert result is not None
+    xx,yy=result
+    assert np.max(abs(xx-axis[yy,xx]))<12
+    assert yy.min()>40 and yy.max()<145

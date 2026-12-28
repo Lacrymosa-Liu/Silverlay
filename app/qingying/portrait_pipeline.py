@@ -76,7 +76,7 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
         from . import beauty_marks
         marks=beauty_marks.references(doc,face,rgb,raw_mask)
         checkpoint()
-    tone, texture = protected_masks(doc, params, face, raw_mask)
+    tone, texture = protected_masks(doc, params, face, raw_mask, protect_hair=not bool(strokes))
     checkpoint()
     if precise:
         from .portrait_scale import bounded_edit, skin_layers

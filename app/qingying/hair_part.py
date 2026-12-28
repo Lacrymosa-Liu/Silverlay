@@ -227,17 +227,83 @@ def _field(gray, warm, sem, x, y):
     return _Part("ok", "已定位发缝，将借用两侧发束", field, x0, y0, shift, width)
 
 
+def _crown_path(gray, warm, red, sem, ridge):
+    """Follow a short crown scalp part even when fringe hides its lower end.
+
+    Require dark hair on both flanks and a warm narrow ridge starting at
+    the photographed crown. A specular streak on a long lock is not scalp.
+    """
+    hair = sem[..., 0]
+    top = np.argmax(hair > 125, axis=0)
+    y, x = np.ogrid[:_H, :_W]
+    flank_l = _blur(gray, 3.5)
+    l, r = np.roll(flank_l, 32, 1), np.roll(flank_l, -32, 1)
+    warmth = warm - .5*(np.roll(warm, 32, 1)+np.roll(warm, -32, 1))
+    redness = red - .5*(np.roll(red, 32, 1)+np.roll(red, -32, 1))
+    score = ridge * smooth((gray-np.maximum(l,r)-6.)/15.)
+    score *= smooth((warmth-2.)/9.)*smooth((redness-.8)/5.)
+    score *= ((y-top[None,:] > 8) & (y-top[None,:] < 105)
+              & (y < 160) & (abs(x-_CX) < 90) & (np.maximum(l,r) < 100))
+    # Search local contiguous ridges rather than following a fringe highlight
+    # all the way down to the forehead.
+    valid = np.uint8(score > .23)
+    valid = cv2.morphologyEx(valid, cv2.MORPH_CLOSE, np.ones((5,3),np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(valid)
+    paths = []
+    for i in range(1,n):
+        a,b,w,h,area = stats[i]
+        if h < 25 or h > 97 or w > 65 or area < 70:
+            continue
+        ys, xs = [], []
+        for row in range(b,b+h):
+            weights=score[row]* (labels[row] == i)
+            if weights.max() < .22:
+                continue
+            ys.append(row); xs.append(int(np.argmax(weights)))
+        if len(ys)<25 or len(ys)<.73*h:
+            continue
+        yy=np.asarray(ys); xx=np.asarray(xs)
+        if float(np.median(yy[:8]-top[xx[:8]])) > 55 or top[xx[0]] < 12:
+            continue
+        if np.median(gray[yy,xx]) > 125 or np.median(warmth[yy,xx]) < 5.:
+            continue
+        # Radiating crown hairs have changing local directions. Uniform
+        # parallel reflective ribbons fail this check.
+        gy,gx=np.gradient(_blur(gray, .75))
+        left_cols=xx[:,None]+np.arange(-39,-18)[None,:]
+        right_cols=xx[:,None]+np.arange(18,39)[None,:]
+        if np.mean(hair[yy[:,None],left_cols]>120)<.9 or np.mean(hair[yy[:,None],right_cols]>120)<.9:
+            continue
+        ratio=[]
+        for cols in (left_cols,right_cols):
+            dx,dy=gx[yy[:,None],cols],gy[yy[:,None],cols]
+            ratio.append(np.mean(dx**2)/(np.mean(dy**2)+.1))
+        if min(ratio)<.16 or max(ratio)>6.:
+            continue
+        if np.std(np.diff(xx.astype(np.float32))) > 5.:
+            continue
+        if np.mean(gray[yy,xx]-np.maximum(l[yy,xx],r[yy,xx])>9.) < .65:
+            continue
+        paths.append((float(score[yy,xx].sum()),xx,yy))
+    if not paths:
+        return None
+    _,xx,yy=max(paths,key=lambda p:p[0])
+    return xx,yy
+
+
 def _fit(rgb, sem):
     a = np.float32(rgb)
     gray = _blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
     warm = _blur(a[..., 0]-a[..., 2], 1.85)
     red = _blur(a[..., 0]-a[..., 1], 1.5)
     path = _path(_ridge(gray, warm, sem)[::2], sem[..., 1])
-    if path is None:
-        return _Part("no_part", "没有可确认的透亮发缝，已保留原图")
-    if not _validate(*path, gray, warm, red, sem):
-        return _Part("uncertain", "发缝与亮发束难以区分，已保留原图")
-    layer = _field(gray, warm, sem, *path[:2])
+    if path is not None and _validate(*path, gray, warm, red, sem):
+        layer = _field(gray, warm, sem, *path[:2])
+    else:
+        crown = _crown_path(gray, warm, red, sem, _ridge(gray, warm, sem))
+        if crown is None:
+            return _Part("uncertain" if path is not None else "no_part", "发缝与亮发束难以区分，已保留原图")
+        layer = _field(gray, warm, sem, *crown)
     if layer.field is not None:
         # A row of narrow silver strands can simulate exposed scalp in a
         # low-resolution map. Reject fields dominated by such aligned ridges.

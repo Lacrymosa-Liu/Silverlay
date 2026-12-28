@@ -481,7 +481,7 @@ def preview_skin_mask(doc, params: dict, state: dict, mask):
     from .portrait_specs import EXTRA_BODY
     from .skin_guard import protected_masks
     face = state.get("face")
-    _, shown = protected_masks(doc, params, face, mask)
+    _, shown = protected_masks(doc, params, face, mask, protect_hair=not bool(state.get("strokes")))
     if face and (params.get("body_skin_sync") or any(params.get(k) for k in EXTRA_BODY)):
         from .body_retouch import body_mask
         body = body_mask(doc, face, mask, state.get("strokes", []),

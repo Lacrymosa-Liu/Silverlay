@@ -135,6 +135,32 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
                       skin_gloss=3,skin_texture=24,skin_brighten=12*local_room,
                       face_fill=40*local_room,face_shadow=49,jaw_define=60,
                       face_highlight=46*local_room,brow_define=66)
+    if direction=="m_pop":
+        # East-Asian contemporary studio/youth presentation is an explicit
+        # creative direction, not an ethnicity classifier. Avoid imposing
+        # heavy beard/brow modelling or uniformly whitening skin. Smooth the
+        # transitions and refine the silhouette, retain lips and eye definition.
+        pale=ramp(mid,.69,.79)
+        target.update(skin_detail=87+7*pale,skin_smooth=60-25*pale,
+                      skin_even=77,skin_uniform=63-13*pale,skin_texture=14+7*pale,
+                      skin_gloss=7-4*pale,skin_shine=47,
+                      skin_brighten=18*local_room*(1.-pale),
+                      face_fill=55*local_room*(1.-.60*pale),midface_volume=65*local_room,
+                      face_shadow=25,jaw_define=36,face_highlight=34*local_room,
+                      under_eye=84,eye_bags=76,brow_define=47,eye_detail=48,
+                      eye_brighten=36,skin_yellow=(8+32*ramp(m.get("yellow",0),14,36))*color_room)
+    if direction=="f_polished" and peak>.86:
+        # Bright outdoor portraits need selective definition, not more global
+        # whitening. Keep the existing accepted normal-light portraits intact.
+        vivid_high=ramp(peak,.86,.95)
+        target["skin_even"]+=6*vivid_high
+        target["skin_uniform"]+=5*vivid_high
+        target["skin_yellow"]+=22*vivid_high
+        target["under_eye"]+=7*vivid_high
+        target["skin_red_spots"]+=6*vivid_high
+        target["face_shadow"]+=11*vivid_high
+        target["jaw_define"]+=12*vivid_high
+        target["eye_detail"]+=9*vivid_high
     if direction=="f_soft":
         target.update(skin_smooth=64,skin_detail=82,skin_gloss=16,
                       face_shadow=17,midface_volume=78*local_room,eye_brighten=43,eye_detail=34,
@@ -151,11 +177,13 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         target.update(skin_detail=98,skin_smooth=30,skin_texture=38,face_shadow=62,jaw_define=74,
                       skin_brighten=5*local_room,face_fill=25*local_room,brow_define=73)
     elif direction=="m_business":
-        target.update(skin_detail=96,skin_smooth=38,skin_shine=63,skin_texture=28,eye_bags=83,
-                      face_fill=45*local_room,brow_define=63,jaw_define=61,skin_gloss=1)
+        target.update(skin_detail=93,skin_smooth=44,skin_shine=63,skin_texture=24,eye_bags=84,
+                      face_fill=40*local_room,brow_define=53,jaw_define=44,face_shadow=36,
+                      skin_gloss=1,skin_yellow=(10+18*ramp(m.get("yellow",0),16,32))*color_room)
     elif direction=="m_fresh":
-        target.update(skin_detail=92,skin_smooth=49,skin_red_spots=95,skin_even=73,
-                      face_shadow=34,jaw_define=42,brow_define=52)
+        target.update(skin_detail=90,skin_smooth=53,skin_red_spots=95,skin_even=76,
+                      skin_uniform=65,face_shadow=27,jaw_define=34,brow_define=48,
+                      skin_brighten=17*local_room*(1.-ramp(mid,.69,.79)))
     if mature:
         target.update(skin_smooth=56,skin_even=72,skin_wrinkles=74,eye_bags=90,
                       under_eye=89,nasolabial=62,forehead_lines=62,eye_lines=62,
@@ -198,11 +226,16 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
                       "exposure":.035*bright_room,"temperature":-2.},
             "f_business":{"contrast":9.,"black":-3.,"shadows":6.,"vibrance":3.,"saturation":-14.,
                           "exposure":.09*bright_room,"temperature":-5.},
-            "m_fresh":{"contrast":3.,"shadows":15.,"vibrance":10.,"saturation":2.,"temperature":-4.},
-            "m_pop":{"contrast":-3.,"black":2.,"shadows":16.,"vibrance":3.,"saturation":-7.,
-                     "exposure":.16*bright_room,"temperature":-6.},
-            "m_business":{"contrast":13.,"black":-5.,"shadows":5.,"vibrance":3.,"saturation":-13.,
-                          "exposure":.06*bright_room,"temperature":-1.},
+            "m_fresh":{"contrast":4.,"shadows":20.,"vibrance":8.,"saturation":-4.,"temperature":-4.,
+                       "exposure":.26*bright_room*(1.-ramp(mid,.65,.80))},
+            "m_pop":{"contrast":4.,"black":-1.,"shadows":17.,"vibrance":5.,"saturation":-3.,
+                     "exposure":.15*bright_room*(1.-ramp(mid,.65,.79)),
+                     "temperature":-2.5-6.*ramp(m.get("yellow",0),15,38)},
+            "m_business":{"contrast":8.-4.*(1.-ramp(mid,.46,.63)),
+                          "black":-2.,"shadows":8.+18.*(1.-ramp(mid,.46,.63)),
+                          "vibrance":3.,"saturation":-8.,
+                          "exposure":(.04+.38*(1.-ramp(mid,.46,.63)))*bright_room,
+                          "temperature":-1.},
             "m_defined":{"contrast":18.,"black":-7.,"shadows":-2.,"vibrance":2.,"saturation":-16.,
                          "exposure":0.,"temperature":-4.,"clarity":8.},
         }
@@ -217,6 +250,17 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         p.update(complexion=(16 if men else 42)*k*local_room,
                  subject_exposure=(.10 if men else .18)*k*local_room,
                  skin_clarity_tone=-12*k*color_room,skin_chroma=-6*k*color_room)
+        if direction=="f_polished" and peak>.86:
+            p["skin_chroma"]-=18*k*color_room*ramp(peak,.86,.95)
+            p["skin_clarity_tone"]-=8*k*color_room*ramp(peak,.86,.95)
+        if direction=="m_pop":
+            pale=ramp(mid,.69,.79)
+            p.update(complexion=24*k*local_room*(1.-pale),
+                     subject_exposure=.055*k*local_room*(1.-pale),
+                     skin_clarity_tone=-5*k*color_room,skin_chroma=-3*k*color_room)
+        elif direction in ("m_fresh","m_business"):
+            p.update(complexion=14*k*local_room,subject_exposure=.055*k*local_room,
+                     skin_clarity_tone=-7*k*color_room,skin_chroma=-3*k*color_room)
     # Test observed profile geometry rather than treating any yaw as a hard
     # stop. On partial/cropped geometry, use the existing low-impact solution.
     eligible=(form!="none" and shape>35 and m.get("width_proxy",0)>=105
@@ -247,13 +291,37 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
     elif direction=="f_business":
         profile["eye_size"]*=.69;profile["eye_height"]*=.54
         profile["v_face"]*=.74;profile["nose_width"]*=.75
-    elif direction in ("m_defined","m_business"):
+    elif direction=="m_pop":
+        # Face shape is a user-selected stylistic choice; scale the taper
+        # where the measured jaw leaves room, not by race or assumed identity.
+        jaw=ramp(m.get("jaw_ratio",.77),.72,.86)
+        slender=1.-ramp(m.get("face_ratio",1.2),1.27,1.51)
+        profile.update(face_slim=(48+13*jaw)*slender,face_width=-18*slender,
+                       jaw_width=-(23+17*jaw)*slender,v_face=(33+15*jaw)*slender,
+                       chin_width=-11*slender,chin_length=-13,
+                       face_length=-10,eye_size=35,eye_width=19,eye_height=12,
+                       nose_width=-24,nose_bridge=14,facial_lift=29,cheekbone_width=-10)
+        if m.get("yaw_proxy",0)>.50:
+            # The visible side still supports a pose-aligned local edit.
+            profile["nose_width"]*=.88
+            profile["mouth_width"]=5
+    elif direction=="m_defined":
         profile["jaw_width"]=max(0.,profile["jaw_width"])
         profile["v_face"]*=.44;profile["eye_size"]*=.62
         profile["eye_width"]*=1.12
+    elif direction=="m_business":
+        profile.update(face_slim=42,face_width=-16,jaw_width=-12,v_face=22,
+                       chin_length=-9,face_length=-5,facial_lift=25,
+                       eye_size=19,eye_width=14,eye_height=7,nose_width=-16)
     elif direction=="m_fresh":
-        profile["v_face"]*=.81;profile["eye_size"]*=.90
-        profile["face_slim"]*=.82
+        profile.update(face_slim=43,face_width=-15,jaw_width=-22,v_face=28,
+                       eye_size=27,eye_width=14,eye_height=10,facial_lift=25)
+    if direction=="f_polished" and peak>.86:
+        high=ramp(peak,.86,.95)
+        profile["face_slim"]*=1.+.22*high
+        profile["jaw_width"]*=1.+.25*high
+        profile["v_face"]*=1.+.19*high
+        profile["eye_size"]*=1.+.15*high
     if mature:
         profile={a:v*.78 for a,v in profile.items()}
     yaw=m.get("yaw_proxy",0.)

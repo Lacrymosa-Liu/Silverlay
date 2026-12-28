@@ -169,3 +169,16 @@ def test_dense_pigment_blends_less_with_higher_freckle_protection():
         result = portrait_precision.repair_spots(photo, skin, face, p, tone=skin)
         return float(np.abs(result-photo).sum())
     assert difference(0) > difference(65) > difference(100)
+
+
+def test_manual_fringe_exclusion_is_local_and_preserves_blending():
+    from qingying.skin_guard import _exclude_covered_hair
+    raw=np.ones((80,80),np.float32)
+    hair=np.zeros_like(raw)
+    hair[:20]=.96
+    hair[20:25]=np.linspace(.64,.28,5)[:,None]
+    out=_exclude_covered_hair(raw,hair)
+    assert np.all(out[:20]==0)
+    assert np.all(out[25:]==1)
+    assert np.all(np.diff(out[19:26,40])>=0)
+    assert np.all(raw==1)
