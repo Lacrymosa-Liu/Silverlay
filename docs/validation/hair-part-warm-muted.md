@@ -1,0 +1,7 @@
+# Scalp-part recovery under strongly warm or muted lighting
+
+A fixed scalp-colour limit rejected a genuine exposed part in warm window light, and a genuine low-chroma part in an independently photographed group. The detector now considers the adjacent visible forehead's colour and brightness. A neutral-looking part requires a strong narrow ridge from the photographed crown to the forehead, two darker adjacent hair masses with differing directions, and a connected root. It does not relax the existing specular-light, blonde-hair, hand, overlap, alpha, or edge checks.
+
+On the same 48 photographs (44 usable face detections), the previous four eligible first-face parts remained eligible and two more were recovered; no other status changed at JPEG quality 93. Both newly eligible parts and the previous two directional/tinted cases remained eligible at quality 88, 93, 96 and on the unresized native source; the two rejected reflection/blond test cases remained rejected. Two additional new-positive automated recipes enabled actual part fill. At strength 72 on native images, the warm 3000×4500 source had 50,043 pixels changed above one 8-bit level and the muted 3000×1688 source 3,161. Previously supported 3000×4500 and 3000×2000 parts also rendered. Numbers are effect coverage, not overall aesthetic metrics. Native crop comparisons were inspected. No benchmark originals or outputs are added to the repository.
+
+This is still a photo-conditioned local repair. A difficult broad hair highlight or an ambiguous/occluded part may be left unchanged rather than guessed.

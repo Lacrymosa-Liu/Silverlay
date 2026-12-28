@@ -149,7 +149,41 @@ def _validate(x, y, peak, gray, warm, red, sem):
                   and scatter < 6.5 and np.median(high) < 97.
                   and 4. < tint < 43. and 6. < d_col < 34. and d_red > 3.
                   and np.median(red[y,x]) > .5 and abs(last-_CX) > 56.)
-    if not (strict_colour or red_scalp or side_light):
+    # Compare to the nearby visible forehead, rather than assuming a
+    # fixed white balance for scalp. Amber window light can make both
+    # scalp and skin exceed the absolute warm-colour threshold.
+    root=np.s_[y[-1]:min(_H,y[-1]+40),max(0,last-25):min(_W,last+26)]
+    reference=sem[root][...,1]>140
+    warm_light=muted_scalp=False
+    if not (strict_colour or red_scalp or side_light) and np.count_nonzero(reference)>=50:
+        skin_l,skin_w,skin_r=[float(np.median(v[root][reference])) for v in (gray,warm,red)]
+        shade=float(np.median(center))/max(skin_l,1.)
+        root_geometry=(peak>34. and len(y)>=42 and strong>.75 and scatter<6.5
+                       and np.median(high)<97. and contrast>20. and .30<shade<.95
+                       and np.mean(sem[rows,cols,0]>128)>.92 and asymmetry<26.)
+        warm_light=(root_geometry and skin_w>66. and skin_r>37.
+                    and 55.<=tint<100. and .53<tint/skin_w<1.12
+                    and .45<float(np.median(red[y,x]))/skin_r<1.17
+                    and d_col>9. and d_red>6.)
+        # In muted lighting, a real part can have little chroma contrast.
+        # Require a long, bright, narrow ridge running from the crown to
+        # the forehead and different orientations on either side. A
+        # disconnected reflection or a streak on short hair cannot qualify.
+        top=np.argmax(sem[...,0]>125,axis=0)
+        start_gap=float(np.median(y[:8]-top[x[:8]]))
+        gy0,gx0=np.gradient(_blur(gray,.75))
+        def slope(c):
+            a,b=gx0[rows,c],gy0[rows,c]
+            e=np.sqrt(a*a+b*b)
+            w=np.clip(e/(np.median(e)+.2),0.,2.)
+            return float(np.sum(-2.*a*b*w/(a*a+b*b+.25))/max(1.e-5,float(w.sum())))
+        divergence=abs(slope(cols[:,:20])-slope(cols[:,20:]))
+        muted_scalp=(root_geometry and peak>39. and 2.5<tint<16. and np.median(red[y,x])>2.5
+                      and d_col>-2.5 and d_red>-1. and np.median(high)<83.
+                      and scatter<5.5 and asymmetry<21. and 4.<start_gap<29.
+                      and np.median(top[x[:8]])>=12. and divergence>.25
+                      and np.max(np.median(sem[y[-1]:y[-1]+25,last-12:last+13,1],axis=1))>180.)
+    if not (strict_colour or red_scalp or side_light or warm_light or muted_scalp):
         return False
     # Require a plausible scalp-coloured continuation at the forehead.
     # Otherwise a disconnected highlight can accrue enough evidence on
@@ -157,6 +191,8 @@ def _validate(x, y, peak, gray, warm, red, sem):
     local = warm[y, x]-.5*(warm[y, x-30]+warm[y, x+30])
     root_red = red[y,x]-.5*(red[y,x-30]+red[y,x+30])
     root_colour = (local > 3.) | (red_scalp & (root_red > 3.5))
+    if muted_scalp:
+        root_colour |= (warm[y,x]>2.) & (red[y,x]>2.) & (center-high>10.)
     if not np.any((y >= y[-1]-16) & (center-high > 7.) & root_colour):
         return False
     # A genuine off-centre part may have one hair mass lit brightly by

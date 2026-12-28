@@ -273,3 +273,37 @@ def test_part_validation_accepts_strong_ridge_with_asymmetric_light_or_red_tint(
     # Same geometry but a cool specular stripe, rather than scalp.
     neutral=np.float32(3.-band*4.)
     assert not part._validate(x,y,55.,gray,neutral,neutral,sem)
+
+
+def test_amber_part_needs_corresponding_warm_forehead_and_dark_flanks():
+    yy,xx=np.indices((part._H,part._W),dtype=np.float32)
+    y=np.arange(50,221,2,dtype=np.int32);x=np.full_like(y,240)
+    ridge=np.exp(-.5*((xx-240.)/8.)**2)
+    gray=np.float32(50.+3.*np.sin(yy*.82)+ridge*74.)
+    warm=np.float32(43.+ridge*27.)
+    red=np.float32(29.+ridge*19.)
+    sem=np.zeros((part._H,part._W,4),np.uint8);sem[...,0]=255
+    sem[223:,:,0]=0;sem[223:,:,1]=255
+    gray[223:]=170.;warm[223:]=88.;red[223:]=60.
+    assert part._validate(x,y,65.,gray,warm,red,sem)
+    # Same warm strip but a cooler nearby forehead: may be a dye/reflection.
+    warm[223:]=40.;red[223:]=27.
+    assert not part._validate(x,y,65.,gray,warm,red,sem)
+
+
+def test_neutral_part_requires_crown_connection_and_two_different_hair_flows():
+    yy,xx=np.indices((part._H,part._W),dtype=np.float32)
+    y=np.arange(62,221,2,dtype=np.int32);x=np.full_like(y,240)
+    ridge=np.exp(-.5*((xx-240.)/8.)**2)
+    left=43.+3.*np.sin(.24*xx+.75*yy)
+    right=45.+3.*np.sin(.24*xx-.75*yy)
+    hair=np.where(xx<240,left,right)
+    gray=np.float32(hair+ridge*(92.-hair))
+    warm=np.full_like(gray,6.);red=np.full_like(gray,5.)
+    sem=np.zeros((part._H,part._W,4),np.uint8)
+    sem[44:223,:,0]=255;sem[223:,:,1]=255
+    gray[223:]=150.;warm[223:]=52.;red[223:]=34.
+    assert part._validate(x,y,60.,gray,warm,red,sem)
+    # The same strip on hair but detached from the crown.
+    sem[:44,:,0]=255
+    assert not part._validate(x,y,60.,gray,warm,red,sem)
