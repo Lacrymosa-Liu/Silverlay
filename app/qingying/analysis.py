@@ -259,6 +259,15 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
      noise,color_noise,focus,vivid)=_measure(doc,proxy,state)
     warnings=[]
+    if stats and face and include_face and intent in commercial.INTENTS:
+        try:
+            from .skin_guard import semantic_location_reliable
+            if len(getattr(doc,"source_hash",""))==64 and not semantic_location_reliable(doc,face):
+                stats=None
+                include_hair=False
+                warnings.append("人脸关键点与可见面部区域不一致，已跳过自动人像局部修饰")
+        except (ImportError,OSError,RuntimeError,ValueError):
+            pass
     if stats:
         # The same cached face can be opened solo or in a multi-person recipe.
         stats["multiple_faces"]=bool(state.get("people") or face.get("face_count",1)>1)
@@ -342,7 +351,6 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     proposal = {}
     scene = "逆光" if stats and stats["skin"]+.21<med else "低调" if med<.22 else "高调" if med>.68 else "均衡"
     if scope!="full":
-        warnings=[]
         if not strength:
             pass
         elif not stats:

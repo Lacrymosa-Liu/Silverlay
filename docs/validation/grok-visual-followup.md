@@ -132,3 +132,29 @@ texture support around detected eye decorations decreased from 0.399 to
 0.0508. These are mask statistics, not ground-truth face segmentation scores.
 Comparison images inspected privately; third-party test photos are not
 committed. Physical Windows integration validation remains pending.
+
+## Cross-photo validation and group ownership
+Added independent person ownership based on distance to known neighbouring
+mesh outlines, with a buffer that prevents expansion onto another face.
+Incomplete neighbour lists stay conservative. A strongly oversized shared
+semantic region disables broadening even when the detector reports only one
+face. Separately, a single tiny mesh that covers less than 28% of a connected
+semantic face component more than four times its size is rejected for
+automatic local portrait/hair correction; global exposure remains available.
+These are conservative contradiction gates, not a new face detector.
+
+Tested 12 previously unseen portrait photos from Pexels (glasses, white beard,
+bright eye shadow, stickers, closed eyes, face occlusion, side light, profile,
+touching couple), plus 3 existing two-person photos and a fresh targeted
+rerender of the 9 previously checked sample directions. Two-person masks
+remained independent on all three group examples. Nine of the 12 new images
+had a useful full-person automatic result; the touching couple had only one
+face located and the new guard switched off mask expansion; a close cropped
+half-face had no detection; one extreme side profile had an incorrect ear
+mesh and the new analysis guard skipped local retouch. These three remain
+detection cases, not claims of complete support. A3 and previous sample
+direction rerenders remained consistent: between v7/v8 the nine targeted
+8-bit output mean absolute channel changes ranged from 0 to 0.115.
+234 focused guardrail, studio and natural-finish tests passed, including
+multi-person ownership, ambiguous-region fallback and local-skip isolation.
+Cloud CPU only, no test images in repository. Physical Windows testing pending.

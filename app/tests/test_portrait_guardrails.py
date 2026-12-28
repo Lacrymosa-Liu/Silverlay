@@ -215,3 +215,75 @@ def test_semantic_face_partition_extends_tone_and_protects_eye_decorations(monke
     same,_=skin_guard._semantic_face_partition(doc,{**face,"face_count":2},raw)
     assert np.all(same<=raw)
     assert not np.any((same>.35)&(raw<.01))
+
+
+def test_group_semantic_partition_uses_face_ownership_not_shared_skin(monkeypatch):
+    from qingying import skin_guard,segmentation,engine
+    from tests.test_studio_portrait import _face
+    h,w=500,750
+    left=_face(x=.33,width=.32,count=2)
+    right=_face(x=.66,width=.32,count=2)
+    def oval(f):
+        result=np.zeros((h,w),np.uint8)
+        pts=np.rint(np.asarray(f["landmarks"])*[w-1,h-1]).astype(np.int32)
+        cv2.fillPoly(result,[pts[portrait._OVAL]],1)
+        return result
+    a,b=oval(left),oval(right)
+    raw=portrait.make_skin_mask((h,w),left,[],precise=True)
+    expanded=cv2.dilate(np.maximum(a,b),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(109,109)))
+    stack=np.zeros((h,w,6),np.uint8)
+    stack[...,0]=255
+    stack[expanded>0]=[0,0,0,255,0,0]
+    rgb=np.full((h,w,3),(.62,.47,.40),np.float32)
+    doc=engine.Document("group-partition-fixture",engine.srgb_to_linear(rgb))
+    monkeypatch.setattr(skin_guard,"analysis_image",lambda *args:rgb)
+    monkeypatch.setattr(segmentation,"_semantic",lambda *args:(stack,None))
+    safe,_=skin_guard._semantic_face_partition(doc,left,raw)
+    owned,_=skin_guard._semantic_face_partition(doc,left,raw,[right])
+    assert np.all(safe<=raw)
+    assert np.any((owned>.35)&(raw<.01)&(a==0))
+    assert np.all(owned[b>0]<=raw[b>0])
+    da=cv2.distanceTransform(1-a,cv2.DIST_L2,5)
+    db=cv2.distanceTransform(1-b,cv2.DIST_L2,5)
+    assert np.all(owned[(db<=da)&(a==0)]<=raw[(db<=da)&(a==0)])
+
+
+def test_large_semantic_region_does_not_accept_small_false_mesh_or_expand_unknown_neighbour(monkeypatch):
+    from qingying import skin_guard,segmentation,engine
+    from tests.test_studio_portrait import _face
+    h,w=500,750
+    face=_face(x=.40,width=.28,count=1)
+    pts=np.rint(np.asarray(face["landmarks"])*[w-1,h-1]).astype(np.int32)
+    oval=np.zeros((h,w),np.uint8)
+    cv2.fillPoly(oval,[pts[portrait._OVAL]],1)
+    raw=portrait.make_skin_mask((h,w),face,[],precise=True)
+    # Simulate a connected adjacent person's skin which the detector missed.
+    stack=np.zeros((h,w,6),np.uint8)
+    stack[...,0]=255
+    big=cv2.dilate(oval,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(95,95)))
+    stack[big>0]=[0,0,0,255,0,0]
+    rgb=np.full((h,w,3),(.7,.5,.45),np.float32)
+    doc=engine.Document("ambiguous-fixture",engine.srgb_to_linear(rgb))
+    monkeypatch.setattr(skin_guard,"analysis_image",lambda *args:rgb)
+    monkeypatch.setattr(segmentation,"_semantic",lambda *args:(stack,None))
+    safe,_=skin_guard._semantic_face_partition(doc,face,raw)
+    assert not np.any((safe>.35)&(raw<.01))
+    assert skin_guard.semantic_location_reliable(doc,face)
+    stack[:]=[0,0,0,255,0,0]
+    assert not skin_guard.semantic_location_reliable(doc,face)
+
+
+def test_automatic_retouch_skips_invalid_mesh_but_keeps_global_processing(monkeypatch):
+    from qingying import analysis,skin_guard
+    from qingying.people import PERSON_KEYS
+    from tests.test_studio_portrait import _face,_photo
+    doc=_photo()
+    doc.source_hash="a"*64
+    monkeypatch.setattr(skin_guard,"semantic_location_reliable",lambda *args:False)
+    r=analysis.analyze_document(doc,{"face":_face(),"strokes":[]},intent="natural",
+        strength=95,shape=90,makeup="defined",include_light=True,include_hair=True)
+    assert not r["measurements"]["portrait_available"]
+    assert any("关键点" in warning for warning in r["warnings"])
+    default=recipe.default_params()
+    assert all(r["patch"].get(k,default[k])==default[k] for k in PERSON_KEYS if k in default)
+    assert "exposure" in r["patch"]
