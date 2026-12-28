@@ -6,9 +6,9 @@ Silverlay is a free, open-source desktop photo editor built around portrait reto
 
 [中文](README.zh-CN.md) · [Windows installation](docs/INSTALL.md) · [Portrait guide](docs/RETOUCH.md)
 
-![The same photographed portrait before and after Silverlay's retouch](docs/media/portrait-studio.jpg)
+![Window-lit portrait before and after Silverlay](docs/media/portrait-window.jpg)
 
-*Studio portrait · photograph by [Vitaly Gariev](https://unsplash.com/photos/5V6takmtNUM). Actual Silverlay development-build output; no external image generation or manual Photoshop retouch.*
+*Window-light portrait · photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). Actual Silverlay development-build output; no external image generation or manual Photoshop retouch. [Render notes and image credit](docs/media/portrait-finishing.md).*
 
 ## A first pass that you can actually use
 
@@ -17,10 +17,6 @@ Choose a direction, from a refined everyday portrait to a more expressive look. 
 - **Skin and features:** balance complexion, soften distracting marks, retain fine detail, refine facial contours, eyes and lips, or leave shaping off.
 - **Hair:** local flyaway cleanup, hair-part filling, directional shine, smoothing and hair colour. Results vary with the source and the visibility of individual strands.
 - **Light and colour:** RAW development, curves, HSL, colour grading, film looks and your own LUTs.
-
-![Window-lit portrait before and after Silverlay](docs/media/portrait-window.jpg)
-
-*Window light · photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). Same source, automatic portrait finish. Both examples use the development branch's actual output; see [render notes and image credits](docs/media/portrait-finishing.md).*
 
 ## From one portrait to an entire shoot
 

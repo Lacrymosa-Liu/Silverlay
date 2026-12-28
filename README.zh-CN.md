@@ -6,9 +6,9 @@
 
 [English](README.md) · [Windows 安装说明](docs/INSTALL.md) · [人像精修指南](docs/RETOUCH.md)
 
-![同一张真实人像的原片和 Silverlay 精修结果](docs/media/portrait-studio.jpg)
+![暖色窗边侧脸人像的原片与 Silverlay 自动精修对照](docs/media/portrait-window.jpg)
 
-*棚拍人像，摄影：[Vitaly Gariev](https://unsplash.com/photos/5V6takmtNUM)。右图为 Silverlay 开发版的实际输出，没有额外生图或手工 Photoshop 修饰。*
+*窗边人像，摄影：[Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo)。同一原片的开发版实际输出，没有额外生图或手工 Photoshop 修饰。[实图参数与素材说明](docs/media/portrait-finishing.md)。*
 
 ## 一键精修，而不只是磨皮
 
@@ -17,10 +17,6 @@
 - **肤质与五官**：均匀肤色、淡化局部瑕疵、保留细节，独立调整脸部轮廓、眉眼及唇妆；也可以关闭塑形。
 - **头发精修**：局部去碎发、填发缝、柔顺、增强发丝光泽和调整发色。效果取决于原片以及发丝是否清晰可见。
 - **光影与色彩**：RAW 后期、曲线、HSL、色彩分级、胶片模拟和自定义 LUT。
-
-![暖色窗边人像的原片与自动精修对照](docs/media/portrait-window.jpg)
-
-*窗边人像，摄影：[Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo)。同一原片的自动精修结果。[实图参数与素材说明](docs/media/portrait-finishing.md)。*
 
 ## 从一张人像到整组照片
 
