@@ -77,3 +77,15 @@ def test_strong_makeup_respects_zero_and_global_directions_are_distinct():
                                         makeup="defined",include_light=True,include_scene=True)
     assert soft["contrast"]<0<glam["contrast"]
     assert soft["saturation"]<glam["saturation"]
+
+
+def test_masculine_defaults_keep_the_observed_bone_structure():
+    m={**STATS,"yaw_proxy":.12,"roll_proxy":.05,"jaw_ratio":.84,"face_ratio":1.20}
+    for subject,look in (("m_pop","men_warm"),("m_fresh","men_clear"),("m_business","men_business")):
+        p={**PATCH,"lip_tint":25.,"blush":18.,"eye_spacing":20.,"eye_liner":34.,"temple_width":10.}
+        assert natural_finish.artistic_finish(p,m,subject,look,"vline",100,94,
+                                    makeup="defined",include_light=True,include_scene=True)
+        assert p["face_slim"] <= 16 and p["jaw_width"]>=-5
+        assert p["face_width"]>=-5 and p["v_face"]<=9
+        assert p["lip_tint"] < 8 and p["blush"] < 7
+        assert abs(p["eye_spacing"])<.1 and abs(p["temple_width"])<.1 and p["eye_liner"]<5

@@ -76,9 +76,9 @@ _SCULPT={
     "feminine":{"face_slim":61,"face_width":-22,"jaw_width":-34,"v_face":53,"chin_width":-18,
                 "chin_length":-22,"face_length":-18,"eye_size":45,"eye_width":13,"eye_height":20,
                 "mouth_width":10,"nose_width":-31,"nose_bridge":19,"facial_lift":35,"cheekbone_width":-13},
-    "masculine":{"face_slim":33,"face_width":-13,"jaw_width":-12,"v_face":18,"chin_width":0,
-                 "chin_length":-9,"eye_size":27,"eye_width":15,"eye_height":9,"nose_width":-21,
-                 "nose_bridge":18,"facial_lift":21,"cheekbone_width":-6},
+    "masculine":{"face_slim":13,"face_width":-3,"jaw_width":-3,"v_face":7,"chin_width":0,
+                 "chin_length":-3,"eye_size":10,"eye_width":6,"eye_height":4,"nose_width":-8,
+                 "nose_bridge":10,"facial_lift":15,"cheekbone_width":0},
     "neutral":{"face_slim":36,"face_width":-15,"jaw_width":-22,"v_face":26,"chin_width":-10,
                "chin_length":-12,"face_length":-10,"eye_size":27,"eye_width":10,"eye_height":10,
                "nose_width":-19,"nose_bridge":12,"facial_lift":20,"cheekbone_width":-8},
@@ -188,6 +188,15 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         target.update(skin_smooth=56,skin_even=72,skin_wrinkles=74,eye_bags=90,
                       under_eye=89,nasolabial=62,forehead_lines=62,eye_lines=62,
                       face_shadow=18,jaw_define=27)
+    if men:
+        # Grooming defaults retain the natural lip colour and cheek bone.
+        # A user can still apply an independent custom makeup recipe.
+        for name,factor in (("lip_tint",.18),("lip_saturation",.22),
+                            ("lip_brighten",.30),("blush",.18),("skin_rose",.25),
+                            ("eye_liner",.12),("eye_shadow",.19),("eye_iris",.48)):
+            if name in p:
+                p[name]*=1.-k*(1.-factor)
+        target["skin_redness"]=56*color_room
     if makeup!="none" and makeup_strength>0:
         # Respect both the selected palette and its independent strength.
         paint=makeup_strength/100.*(.55 if makeup=="soft" else 1.)
@@ -232,9 +241,9 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
                      "exposure":.15*bright_room*(1.-ramp(mid,.65,.79)),
                      "temperature":-2.5-6.*ramp(m.get("yellow",0),15,38)},
             "m_business":{"contrast":8.-4.*(1.-ramp(mid,.46,.63)),
-                          "black":-2.,"shadows":8.+18.*(1.-ramp(mid,.46,.63)),
+                          "black":-2.,"shadows":8.+25.*(1.-ramp(mid,.46,.63)),
                           "vibrance":3.,"saturation":-8.,
-                          "exposure":(.04+.38*(1.-ramp(mid,.46,.63)))*bright_room,
+                          "exposure":(.04+.68*(1.-ramp(mid,.46,.63)))*bright_room,
                           "temperature":-1.},
             "m_defined":{"contrast":18.,"black":-7.,"shadows":-2.,"vibrance":2.,"saturation":-16.,
                          "exposure":0.,"temperature":-4.,"clarity":8.},
@@ -257,10 +266,10 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
             pale=ramp(mid,.69,.79)
             p.update(complexion=24*k*local_room*(1.-pale),
                      subject_exposure=.055*k*local_room*(1.-pale),
-                     skin_clarity_tone=-5*k*color_room,skin_chroma=-3*k*color_room)
+                     skin_clarity_tone=0.,skin_chroma=-23*k*color_room)
         elif direction in ("m_fresh","m_business"):
             p.update(complexion=14*k*local_room,subject_exposure=.055*k*local_room,
-                     skin_clarity_tone=-7*k*color_room,skin_chroma=-3*k*color_room)
+                     skin_clarity_tone=0.,skin_chroma=-22*k*color_room)
     # Test observed profile geometry rather than treating any yaw as a hard
     # stop. On partial/cropped geometry, use the existing low-impact solution.
     eligible=(form!="none" and shape>35 and m.get("width_proxy",0)>=105
@@ -271,6 +280,13 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
     if not eligible:
         return False
     profile=_SCULPT[gender].copy()
+    if men:
+        # Do not inherit unlisted stylized face geometry from an earlier
+        # beauty preset. In particular, widening the eye distance makes the
+        # whole face appear narrower even if jaw width is unchanged.
+        profile.update(eye_spacing=0.,eye_tilt=0.,eye_outer=0.,
+                       forehead_width=0.,temple_width=0.,mouth_width=0.,
+                       face_length=0.,nose_length=0.,nose_size=0.)
     # Keep the visual vocabulary of the selected direction: the sharper
     # jaw or round-cheek treatment should not become the same V-shaped face.
     if form=="strong":
@@ -296,11 +312,11 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         # where the measured jaw leaves room, not by race or assumed identity.
         jaw=ramp(m.get("jaw_ratio",.77),.72,.86)
         slender=1.-ramp(m.get("face_ratio",1.2),1.27,1.51)
-        profile.update(face_slim=(48+13*jaw)*slender,face_width=-18*slender,
-                       jaw_width=-(23+17*jaw)*slender,v_face=(33+15*jaw)*slender,
-                       chin_width=-11*slender,chin_length=-13,
-                       face_length=-10,eye_size=35,eye_width=19,eye_height=12,
-                       nose_width=-24,nose_bridge=14,facial_lift=29,cheekbone_width=-10)
+        profile.update(face_slim=(4+5*jaw)*slender,face_width=0,
+                       jaw_width=-2*jaw*slender,v_face=2*slender,
+                       chin_width=0,chin_length=-2,
+                       face_length=0,eye_size=6,eye_width=3,eye_height=2,
+                       nose_width=-7,nose_bridge=9,facial_lift=11,cheekbone_width=0)
         if m.get("yaw_proxy",0)>.50:
             # The visible side still supports a pose-aligned local edit.
             profile["nose_width"]*=.88
@@ -310,12 +326,12 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         profile["v_face"]*=.44;profile["eye_size"]*=.62
         profile["eye_width"]*=1.12
     elif direction=="m_business":
-        profile.update(face_slim=42,face_width=-16,jaw_width=-12,v_face=22,
-                       chin_length=-9,face_length=-5,facial_lift=25,
-                       eye_size=19,eye_width=14,eye_height=7,nose_width=-16)
+        profile.update(face_slim=14,face_width=-3,jaw_width=-2,v_face=7,
+                       chin_length=-3,face_length=-2,facial_lift=15,
+                       eye_size=8,eye_width=5,eye_height=3,nose_width=-7)
     elif direction=="m_fresh":
-        profile.update(face_slim=43,face_width=-15,jaw_width=-22,v_face=28,
-                       eye_size=27,eye_width=14,eye_height=10,facial_lift=25)
+        profile.update(face_slim=7,face_width=0,jaw_width=0,v_face=3,
+                       eye_size=6,eye_width=4,eye_height=2,facial_lift=12)
     if direction=="f_polished" and peak>.86:
         high=ramp(peak,.86,.95)
         profile["face_slim"]*=1.+.22*high
