@@ -100,6 +100,60 @@ def _larger_red_patches(lab, skin, tone, span, guard):
         yield patch, delta, mix
 
 
+def _diffuse_red_marks(lab, skin, tone, span):
+    """Correct moderate local pink/red discoloration independently of pores.
+
+    Medium-scale colour is compared to a surrounding skin reference. Compact
+    chromatic anomalies, not dense brown flecks or broad cheek blush, qualify.
+    Preserve photographed fine texture and avoid altering facial relief.
+    """
+    if span<95.:
+        return
+    sm= broad_blur(lab,max(.65,.0037*span))
+    ref,support=_donor(sm,tone,max(1.8,.034*span))
+    da=sm[...,1]-ref[...,1]
+    db=sm[...,2]-ref[...,2]
+    shade=ref[...,0]-sm[...,0]
+    signal=da-.55*np.maximum(db,0.)
+    hot=(da>2.35)&(signal>2.6)&(tone>.24)&(skin>.035)&(support>.45)&(shade>-5.)&(shade<19.)
+    if not np.any(hot):
+        return
+    _,labels,stats,_=cv2.connectedComponentsWithStats(hot.astype(np.uint8),8)
+    for k in range(1,len(stats)):
+        x,y,w,h,area=stats[k]
+        size=max(w,h)
+        if not max(3.,.000025*span**2)<area<.0038*span**2:
+            continue
+        if size>max(7.,.082*span) or size>2.05*max(1,min(w,h)) or area<.31*w*h:
+            continue
+        pad=max(6,round(size*1.05),round(.015*span))
+        patch=np.s_[max(0,y-pad):y+h+pad,max(0,x-pad):x+w+pad]
+        seed=labels[patch]==k
+        peak=float(np.percentile(signal[patch][seed],85))
+        if peak<4.0:
+            continue
+        distance=cv2.distanceTransform(np.uint8(~seed),cv2.DIST_L2,3)
+        ring=(distance>max(1.,.21*size))&(distance<max(3.,.85*size))
+        if ring.sum()<area or np.mean(tone[patch][ring])<.62 or np.mean(skin[patch][ring])<.47:
+            continue
+        # A line or a makeup border usually has colour continuing into
+        # surrounding pixels. Reject the whole component in that case.
+        if np.mean(signal[patch][ring]>2.5)>.25:
+            continue
+        donor=ring*tone[patch]*(1.-ramp(signal[patch],1.1,3.0))
+        if donor.sum()<.40*ring.sum():
+            continue
+        centre,ok=_donor(sm[patch],donor,max(1.5,size*.58))
+        delta=centre-sm[patch]  # keep every pixel's native high frequency
+        delta[...,0]*=.42
+        delta[...,1]=np.minimum(delta[...,1],0.)
+        np.clip(delta,[-8.,-15.,-6.],[8.,0.,6.],out=delta)
+        feather=broad_blur(np.float32(distance<=max(1.,.13*size)),max(.7,size*.18))
+        available=np.maximum(skin[patch],ramp(tone[patch],.20,.68)*ramp(skin[patch],.0,.08)*.78)
+        weight=feather*available*ramp(ok,.025,.14)*ramp(signal[patch],.8,3.5)*ramp(peak,3.3,6.5)
+        yield patch,delta,weight
+
+
 def _reflective_studs(lab, nearby, span):
     """Protect the bright neutral glint plus adjacent dark edge of tiny studs."""
     light = lab[..., 0]
@@ -159,7 +213,9 @@ def repair_spots(rgb, mask, face, params, *, tone=None, matte=None, recovered=No
     patches = []
     if selective_red and face:
         ambient = tone[region] if tone is not None else skin
-        patches = list(_larger_red_patches(lab, skin, ambient, span, params.get("skin_guard", 0.)))
+        if params.get("skin_algorithm_version",2)>=3 and params.get("skin_guard",0.)>=90:
+            patches = list(_diffuse_red_marks(lab,skin,ambient,span))
+        patches.extend(_larger_red_patches(lab, skin, ambient, span, params.get("skin_guard", 0.)))
     if not patches and not np.any(confidence):
         return rgb
     # One isolated dark/red defect may itself have tripped the texture

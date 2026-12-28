@@ -307,7 +307,7 @@ class AutoPanel(Panel):
         groups.setVerticalSpacing(10)
         self.body.addLayout(groups)
         for i,(k,t) in enumerate((("include_light","光线与白平衡"),("include_face","肤质、五官与布光"),
-                             ("include_detail","降噪与锐化"),("include_hair","头发光泽与柔顺"),
+                             ("include_detail","降噪与锐化"),("include_hair","发缝、碎发与柔顺"),
                              ("include_scene","人物、衣物与背景"),("all_people","分别调整各个人物"))):
             c=QCheckBox(t)
             c.setChecked(True if k=="all_people" else options[k])

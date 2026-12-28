@@ -202,3 +202,58 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
         result[rows] *= gain[..., None]
         np.clip(result[rows], 0., 1., out=result[rows])
     return output
+
+
+def native_skin_texture(source, edited, texture, face, amount, checkpoint):
+    """Carry genuine native pore contrast through a matte complexion finish.
+
+    Mid-frequency contour and colour corrections remain on the edited
+    result. Only a bounded fine luminance band from the captured pixels is
+    reintroduced. A chromatic residual gate avoids restoring red blemishes,
+    and the independent texture mask excludes hair, makeup and feature edges.
+    No synthetic grain or generated detail is introduced.
+    """
+    if not amount:
+        return edited
+    frame=_frame(edited,face,texture)
+    if frame is None:
+        return edited
+    rect,_,span=frame
+    base=source[rect]
+    dst=edited[rect]
+    mask=texture[rect]
+    if not np.any(mask>.05):
+        return edited
+    # Use native image data, preserving full-size export detail. Avoid
+    # adding large lighting/geometry corrections through this fine band.
+    src=cv2.cvtColor(np.ascontiguousarray(base),cv2.COLOR_RGB2Lab)
+    target=cv2.cvtColor(np.ascontiguousarray(dst),cv2.COLOR_RGB2Lab)
+    L=src[...,0];outL=target[...,0]
+    radius=max(.58,span*.0022)
+    src_fine=L-broad_blur(L,radius)
+    dst_fine=outL-broad_blur(outL,radius)
+    a=src[...,1];b=src[...,2]
+    a_delta=a-broad_blur(a,max(1.,span*.013))
+    b_delta=b-broad_blur(b,max(1.,span*.013))
+    red=ramp(a_delta-.50*np.maximum(b_delta,0.),1.65,5.5)
+    # Strong point pigmentation and large residuals are not pore contrast.
+    chroma=ramp(np.sqrt(a_delta*a_delta+b_delta*b_delta),3.7,12.)
+    strength=float(np.sqrt(max(0.,float(amount)*.01)))
+    desired=src_fine*(1.+.85*strength)
+    difference=np.clip(desired-dst_fine,-3.4,3.4)
+    # Restore only the same signed photographed detail. In particular do
+    # not sharpen unrelated interpolation pixels or create halos.
+    agree=(src_fine*difference)>0.
+    visibility=ramp(np.abs(src_fine),.18,.72)*(1.-ramp(np.abs(src_fine),3.4,8.2))
+    light=ramp(L,11.,28.)*(1.-ramp(L,82.,98.))
+    weight=mask*visibility*light*(1.-red)*(1.-.80*chroma)
+    difference*=agree*weight*strength
+    checkpoint()
+    if not np.any(np.abs(difference)>1e-5):
+        return edited
+    target[...,0]=np.clip(outL+difference,0.,100.)
+    corrected=cv2.cvtColor(target,cv2.COLOR_Lab2RGB)
+    neutral=cv2.cvtColor(cv2.cvtColor(np.ascontiguousarray(dst),cv2.COLOR_RGB2Lab),cv2.COLOR_Lab2RGB)
+    out=edited.copy()
+    np.copyto(out[rect],np.clip(dst+corrected-neutral,0.,1.),where=(np.abs(difference)>1e-5)[...,None])
+    return out

@@ -272,3 +272,19 @@ def test_short_gap_needs_unique_supported_continuation(case, n):
     assert len(rows) == n
     if case == "continuous":
         assert len(rows[0][0]) == 60 and rows[0][1] == 112.
+
+
+def test_directional_lustre_enhances_sheen_not_uniform_hair_lightening():
+    from qingying import hair_colour
+    h,w=180,240
+    x,y=np.meshgrid(np.arange(w,dtype=np.float32),np.arange(h,dtype=np.float32))
+    broad=24.+15.*np.exp(-.5*((y-75.)/14.)**2)
+    strands=2.1*np.cos(x*1.18)
+    before=(broad+strands).astype(np.float32)
+    lab=np.stack([before,np.full_like(before,7.),np.full_like(before,4.)],axis=2)
+    mask=np.ones((h,w),np.float32)
+    hair_colour._flow(lab,mask,1.,{"hair_lustre":75.})
+    change=lab[...,0]-before
+    assert np.mean(change[62:89,32:-32])>np.mean(change[135:160,32:-32])+1.0
+    assert np.mean(change[135:160,32:-32])<1.3
+    assert np.max(np.abs(lab[...,1]-7.))==0.

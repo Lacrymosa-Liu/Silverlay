@@ -140,3 +140,70 @@ def test_existing_colored_makeup_preserves_smooth_surface():
     assert p["skin_smooth"]<30 and p["skin_detail"]>88
     assert p["skin_brighten"]<18 and p["complexion"]<22
     assert p["lip_tint"]<12
+
+
+def test_harmony_protects_source_makeup_without_changing_geometry():
+    stats={**STATS,"eye_pigment":.95,"lip_density":57.,"lip_offset":33.,
+           "skin_detail_span":32.,"chroma_median":34.,"uneven":.024}
+    p={**PATCH,"eye_shadow":65.,"lip_tint":44.,"lip_saturation":36.,
+       "vibrance":12.,"saturation":5.,"complexion":42.,
+       "subject_exposure":.18,"contrast":18.,"skin_yellow":32.}
+    normal=deepcopy(p);painted=deepcopy(p)
+    natural_finish.finish_harmony(normal,STATS,"auto","hero",96,
+        include_light=True,include_scene=True,makeup="soft")
+    natural_finish.finish_harmony(painted,stats,"auto","hero",96,
+        include_light=True,include_scene=True,makeup="soft")
+    for k in ("eye_shadow","lip_tint","lip_saturation","vibrance","saturation","complexion"):
+        assert painted[k]<normal[k]
+    for k in ("eye_size","jaw_width","exposure"):
+        assert painted[k]==p[k]
+
+
+def test_harmony_is_local_when_requested_and_limits_patterned_surface():
+    p={**PATCH,"eye_shadow":44.,"vibrance":10.,"complexion":42.,"subject_exposure":.18}
+    old=deepcopy(p)
+    natural_finish.finish_harmony(p,{**STATS,"repeated_texture":.9,"skin_detail_span":45.},
+        "m_pop","men_warm",96,include_light=False,include_scene=False,makeup="none")
+    assert p["skin_even"]<old["skin_even"] and p["skin_detail"]>old["skin_detail"]
+    for k in ("exposure","vibrance","complexion","subject_exposure","jaw_width"):
+        assert p[k]==old[k]
+    zero=deepcopy(old)
+    natural_finish.finish_harmony(zero,STATS,"auto","signature",0,
+        include_light=True,include_scene=True,makeup="none")
+    assert zero==old
+
+
+def test_eye_pigment_uses_local_hue_contrast_not_skin_tone():
+    import numpy as np
+    import cv2
+    from qingying import portrait_meter,eye_makeup
+    from tests.test_studio_portrait import _face
+    face=_face();h=w=400
+    point=np.asarray(face["landmarks"],np.float32)*[w-1,h-1]
+    lab=np.full((h,w,3),(64.,16.,21.),np.float32)
+    cheek=[np.array([64.,16.,21.],np.float32)]*2
+    assert portrait_meter.eye_pigment(lab,point,cheek)==0.
+    for i in range(2):
+        c,a,d,span=eye_makeup._basis(point,i)
+        pts=np.array([c+x*span*a+y*span*d for x,y in
+                       ((-.48,-.40),(.48,-.40),(.48,-.14),(-.48,-.14))])
+        cv2.fillConvexPoly(lab,np.rint(pts).astype(np.int32),(65.,-24.,51.))
+    assert portrait_meter.eye_pigment(lab,point,cheek)>.6
+
+
+def test_hair_auto_uses_real_available_controls_and_does_not_change_dye(monkeypatch):
+    from types import SimpleNamespace
+    from qingying import hair_auto,hair_part,stray_skin,stray_auto,hair_colour
+    from tests.test_studio_portrait import _face
+    face=_face();doc=SimpleNamespace(width=1200,height=1600)
+    monkeypatch.setattr(hair_part,"inspect",lambda *_:{"status":"ok","width_px":18.})
+    monkeypatch.setattr(stray_skin,"inspect",lambda *_:{"status":"ok","traces":4})
+    monkeypatch.setattr(stray_auto,"inspect",lambda *_:{"status":"skip"})
+    monkeypatch.setattr(hair_colour,"inspect",lambda *_:{"status":"ok"})
+    p,r=hair_auto.plan(doc,face,[],{"hair_median":.22,"hair_p90":.45},96)
+    assert p["hair_part_fill"]>40 and p["hair_stray_face"]>70
+    assert p["hair_lustre"]>42 and p["hair_silk"]>40 and p["hair_strand"]>40
+    assert "hair_stray_background" not in p and "hair_dye" not in p
+    assert r["hair_part_available"] and not r["hair_stray_background_available"]
+    skipped,reason=hair_auto.plan(doc,{**face,"face_count":2},[],{},96)
+    assert not skipped and reason["hair_unassigned_people"]

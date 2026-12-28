@@ -161,6 +161,8 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
     # A photographer's explicit override belongs to the selected person.
     # Additional faces may already have their own independent direction.
     options["subject"]=params.get("subject_treatment","auto") if subject=="stored" else subject
+    if options.get("include_hair") and options.get("intent")=="natural":
+        options["hair_faces"]=list(faces)
     if options.get("strength",85.)==0:
         return params,s,analyze_document(doc,s,**options)
     if not s["face"] and faces:
@@ -201,7 +203,7 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
             if subject in ("neutral","adaptive") and direction=="auto":
                 direction=subject
             isolated={**options,"subject":direction,"include_light":False,
-                      "include_detail":False,"include_hair":False,"include_scene":False}
+                      "include_detail":False,"include_hair":bool(options.get("include_hair") and options.get("intent")=="natural"),"include_scene":False}
             more = analyze_document(doc,s,**local_options(isolated,p))
             more=respect_pins(p,more)
             report.setdefault("other_people",[]).append(more)

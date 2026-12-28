@@ -158,3 +158,52 @@ direction rerenders remained consistent: between v7/v8 the nine targeted
 234 focused guardrail, studio and natural-finish tests passed, including
 multi-person ownership, ambiguous-region fallback and local-skip isolation.
 Cloud CPU only, no test images in repository. Physical Windows testing pending.
+
+## Source-quality finish and hair-aware automatic presets
+The user asked for improvement beyond mask correctness, including complexion,
+visible texture, natural relief and actual scalp-part/frizz/silk controls.
+Added source-relative eye pigment measurement (upper lid compared with its
+own cheek); the final natural finish now allocates existing controls around
+captured lipstick, creative eyeshadow, rich colour and directional light
+without stacking a second full makeup or global contrast increase. Strong
+relative yellow/red defects get separate colour correction. Native pore
+contrast is restored from the actual source fine band rather than reusing
+the downscaled frequency pass; red chromatic anomalies, feature edges and
+erased mask pixels are protected. Moderate compact red discoloration gets
+a separate diffuse correction with a complete clean skin surround. No
+generated texture or identity-specific cases.
+
+Validated 17 portrait directions (including the previously approved images),
+plus 7 new acne/freckle cases; examined actual renders. Makeup/lighting
+changes are clearly visible on strong-colour and high-contrast samples;
+additional spot repair is deliberately localized and often subtle. Actual
+3000x4500 and 3000x5332 exports completed, with a controlled identical-recipe
+native texture on/off pair. In the selected native cheek crops the standard
+deviation of a fine luminance band increased about 22% and 23% respectively;
+these are local contrast measurements, not an aesthetic score or fabricated
+detail. No physical Windows performance claim.
+
+Natural one-click and opted-in natural smart presets now call the actual
+face-local scalp-part fill, face/background flyaway detection, lustre, silk
+and internal strand controls. These remeasure each new portrait, skip
+unsupported operations, leave dye/geometry as operator choices, and do not
+stack legacy global hair lightening. Group recipes independently map known
+people, skip unknown ownership. Existing saved fixed/dye settings outside
+these eligible automatic controls remain fixed. Updated desktop range labels.
+The modern hair sheen now emphasizes existing directional highlights and
+subtly retains dark valleys, instead of a broad diffuse lift. Longer
+two-sided tangent agreement selectively smooths frizz while preserving curl
+edges; no background borrowing or generated hair.
+
+Rendered 10 existing cases and 5/6 fresh hair cases (one windy portrait
+missed face detection). Inspected black, pink, warm brown, blonde and
+natural curly hair. Isolated part-fill at 60 on A4, Hannah and a previously
+unseen straight-brown studio portrait changed 1056, 414 and 9059 pixels
+respectively by >1/255; the studio portrait has a visibly reduced scalp
+line. The new sheen is more restrained in bright hair and preserves curl
+shape; stray improvements are modest pending the separate Grok detection/
+cleanup changes. The Grok report was visually checked, but its remote branch
+or PR was not available at this checkpoint, and no unverified code was
+merged. No API credit used; test photos remain out of GitHub. 
+
+Combined cloud CPU regression: 649 passed, 1 skipped, 6 subtests passed.

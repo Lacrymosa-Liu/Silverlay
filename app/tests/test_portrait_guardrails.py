@@ -287,3 +287,48 @@ def test_automatic_retouch_skips_invalid_mesh_but_keeps_global_processing(monkey
     default=recipe.default_params()
     assert all(r["patch"].get(k,default[k])==default[k] for k in PERSON_KEYS if k in default)
     assert "exposure" in r["patch"]
+
+
+def test_diffuse_red_marks_select_moderate_redness_not_brown_freckles_or_blush():
+    h=w=500
+    y,x=np.indices((h,w),np.float32)
+    spot=np.exp(-.5*((x-160)**2+(y-250)**2)/7.**2)
+    freckle=np.exp(-.5*((x-320)**2+(y-250)**2)/4.**2)
+    broad=np.exp(-.5*((x-270)**2+(y-100)**2)/46.**2)
+    lab=np.stack([70.-5.*spot-6.*freckle+.7*np.cos(x*1.2),12.+10.*spot+2.*freckle+6.*broad,
+                  19.+2.*spot+3.*freckle+2.*broad],axis=2).astype(np.float32)
+    tone=np.ones((h,w),np.float32)
+    patches=list(portrait_precision._diffuse_red_marks(lab,tone,tone,400.))
+    obtained=np.zeros_like(tone)
+    for patch,delta,weight in patches:
+        obtained[patch]=np.maximum(obtained[patch],weight)
+    assert obtained[250,160]>.45
+    assert obtained[250,320]==0.
+    assert obtained[100,270]==0.
+    tone[245:255,155:165]=0.
+    for patch,delta,weight in portrait_precision._diffuse_red_marks(lab,tone,tone,400.):
+        local=tone[patch]
+        assert np.all(weight[local==0.]==0.)
+
+
+def test_native_texture_restores_real_fine_detail_excluding_red_and_erased_pixels():
+    h=w=360
+    y,x=np.indices((h,w),np.float32)
+    fine=1.5*np.cos(x*1.7)*np.cos(y*1.6)
+    L=65.+fine
+    a=np.full((h,w),13.,np.float32)
+    b=np.full((h,w),16.,np.float32)
+    # Red source mark is not valid neutral pore detail.
+    mark=np.exp(-.5*((x-248.)**2+(y-180.)**2)/4.**2)
+    a+=24.*mark
+    L-=10.*mark
+    source=cv2.cvtColor(np.stack([L,a,b],axis=2),cv2.COLOR_Lab2RGB)
+    edited=cv2.cvtColor(np.stack([65.+.20*fine,np.full_like(a,13.),b],axis=2),cv2.COLOR_Lab2RGB)
+    weight=np.ones((h,w),np.float32);weight[:40]=0.
+    result=portrait_scale.native_skin_texture(source,edited,weight,None,70.,lambda:None)
+    labs=[cv2.cvtColor(v,cv2.COLOR_RGB2Lab) for v in (source,edited,result)]
+    n=np.s_[90:230,90:180,0]
+    assert labs[2][n].std()>labs[1][n].std()*1.4
+    np.testing.assert_array_equal(result[:40],edited[:40])
+    assert abs(labs[2][180,248,0]-labs[1][180,248,0])<.2
+    assert np.array_equal(edited,portrait_scale.native_skin_texture(source,edited,weight,None,0.,lambda:None))

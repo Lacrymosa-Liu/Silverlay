@@ -269,8 +269,10 @@ def _flow(lab,mask,scale,values):
     if not (gloss or silk or stray):
         return
     delta=np.zeros_like(y)
+    if gloss or silk or stray:
+        tx,ty,raw_coherence=_luma_guide(y,scale)
     if silk or stray:
-        tx,ty,confidence=_luma_guide(y,scale)
+        confidence=raw_coherence
         h,w=y.shape
         gx=np.arange(w,dtype=np.float32)
         gy=np.arange(h,dtype=np.float32)[:,None]
@@ -285,7 +287,20 @@ def _flow(lab,mask,scale,values):
         confidence=view.smooth((confidence-.022)/.52)
         strength=(.35+.65*confidence)*view.smooth((mean[...,1]-.75)*.53)
         if silk:
-            delta+=silk*.75*deviation*strength/(1.+np.square(deviation/23.))
+            # An irregular fibre crossing the flow should agree with the
+            # donor on both sides of its own tangent. A genuine curl edge
+            # or highlight often has dissimilar flanks and is retained.
+            long_left=left+sample(5.0*scale)
+            long_right=right+sample(-5.0*scale)
+            ll=long_left[...,0]/np.maximum(.14,long_left[...,1])-y
+            rr=long_right[...,0]/np.maximum(.14,long_right[...,1])-y
+            both=view.smooth((np.minimum(np.abs(ll),np.abs(rr))-.65)/3.4)*(ll*rr>0.)
+            both*=view.smooth((np.minimum(long_left[...,1],long_right[...,1])-.55)/.90)
+            both*=confidence/(1.+np.square((ll-rr)/9.))
+            longer=(ll+rr)*.5
+            gentle=.75*deviation*strength/(1.+np.square(deviation/23.))
+            targeted=1.12*longer*both/(1.+np.square(longer/20.))
+            delta+=silk*(gentle+targeted*(1.-.54*both))
         if stray:
             left+=sample(5.*scale)
             right+=sample(-5.*scale)
@@ -304,12 +319,23 @@ def _flow(lab,mask,scale,values):
             for j in range(2):
                 a=cv2.boxFilter(a,-1,(2*r+1,)*2)
             return a
-        low=average(y*mask)/np.maximum(.03,average(mask))
-        sheen=cv2.GaussianBlur(y,(0,0),max(.66,1.25*scale))
+        support=average(mask)
+        low=average(y*mask)/np.maximum(.03,support)
+        sigma=max(.66,1.25*scale)
+        sheath=cv2.GaussianBlur(mask,(0,0),sigma)
+        sheen=cv2.GaussianBlur(y*mask,(0,0),sigma)/np.maximum(.03,sheath)
         ridge=np.maximum(0.,sheen-low)
-        gain=2.65*view.smooth((low-3.)/20.)+8.5*view.smooth(ridge/17.)
-        gain*=view.smooth((y-1.)/13.)*view.smooth((88.-y)/21.)
-        delta+=gloss*gain
+        valley=np.maximum(0.,low-sheen)
+        directional=view.smooth((raw_coherence-.035)/.48)
+        # Accentuate the captured broad sheen rather than whitening the
+        # entire hairstyle. Texture orientation increases its definition.
+        highlight=view.smooth((ridge-.45)/13.0)
+        gain=.74*view.smooth((low-5.)/24.)+(11.8+3.4*directional)*highlight
+        gain*=view.smooth((y-2.)/12.)*view.smooth((93.-y)/24.)
+        # Preserve the competing deep strands; the new shine lives in
+        # positive ridges. Avoid artificial HDR halos in dark roots.
+        recess=1.25*view.smooth((valley-1.5)/12.)*directional*view.smooth((y-6.)/18.)
+        delta+=gloss*(gain-recess)*view.smooth((support-.22)/.62)
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 

@@ -202,7 +202,7 @@ def _delta(key,base,delta,fit):
     return round(min(hi,max(lo,base+delta)),6)
 
 
-def _measure(doc,p,s,obj,selected,baseline_out=None):
+def _measure(doc,p,s,obj,selected,baseline_out=None,hair_faces=()):
     from . import batch
     options=dict(obj["strategy"])
     if "shape" not in selected:
@@ -211,7 +211,7 @@ def _measure(doc,p,s,obj,selected,baseline_out=None):
         if options["scope"]=="makeup":
             return {},["当前人物指定保留原妆，已跳过妆容"]
         options["makeup"]="none"
-    measured,_,report=batch.auto_pair(doc,p,s,subject="stored",include_face=True,**options)
+    measured,_,report=batch.auto_pair(doc,p,s,faces=hair_faces,subject="stored",include_face=True,**options)
     stats=report["measurements"]
     if not stats.get("portrait_available"):
         return {},["没有可靠人脸区域，已保留人像调整"]
@@ -247,6 +247,15 @@ def _measure(doc,p,s,obj,selected,baseline_out=None):
     if report.get("warnings"):
         warnings.extend(w for w in report["warnings"] if "分割不可用" in w)
     values={}
+    # An opted-in natural smart preset with repair/finish groups remeasures
+    # each target photo. The saved dye and shape remain explicit fixed edits.
+    if options["intent"]=="natural" and options["scope"]=="full" and options["include_hair"]:
+        hair_keys=set()
+        if "hair_cleanup" in obj["groups"]:
+            hair_keys.update(recipe.hair_specs.REPAIR)
+        if "hair_colour" in obj["groups"]:
+            hair_keys.update(("hair_lustre","hair_silk","hair_strand"))
+        values.update({k:measured[k] for k in hair_keys if k in report["patch"]})
     amounts=obj.get("mix",{})
     for key in keys:
         if not amounts.get(mix.category(key),100.):
@@ -303,7 +312,7 @@ def apply(params,state,obj,faces,*,all_people,doc,cancel=None,skip_active=False,
         if len(face.get("landmarks",()))!=478:
             notes.append("人物定位不完整，已保留原有调整")
             continue
-        patch,warnings=_measure(doc,current,source,obj,selected,None if index else baseline_out)
+        patch,warnings=_measure(doc,current,source,obj,selected,None if index else baseline_out,hair_faces=candidates)
         number=next((i for i,candidate in enumerate(candidates,1) if match_face(face,candidate)),index+1)
         prefix=f"人物 {number} · " if len(targets)>1 else ""
         notes.extend(prefix+w for w in warnings)

@@ -235,7 +235,7 @@ def _measure(doc,proxy,state):
 def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.,
                      include_light=True, include_face=True, include_detail=True, include_hair=False,
                      include_scene=True,makeup="defined",look="auto",face_preset="follow",makeup_strength=100.,scope="full",
-                     subject="auto"):
+                     subject="auto",hair_faces=()):
     """Suggest absolute values. Never modify a document or a caller's records."""
     from .recipe import _number
     strength = _number(strength,0,100,"strength")
@@ -471,11 +471,13 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
         if stats and include_face and stats.get("mark_candidates"):
             proposal["mark_guard"]=98.
     if intent=="natural" and strength and stats and include_face:
-        from .natural_finish import polish,artistic_finish
+        from .natural_finish import polish,artistic_finish,finish_harmony
         polish(proposal,stats,selected,strength,makeup)
         shaped=artistic_finish(proposal,stats,selected,style_id,form,strength,shape,
                                makeup=makeup,include_light=include_light,include_scene=include_scene,
                                makeup_strength=makeup_strength)
+        finish_harmony(proposal,stats,selected,style_id,strength,include_light=include_light,
+                       include_scene=include_scene,makeup=makeup)
         if shaped:
             stats["shape_ok"]=True
             from .fit_face import predicted
@@ -484,6 +486,24 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
             if measured is not None:
                 fit_summary["predicted_delta_pct"]=measured
             warnings=[notice for notice in warnings if not notice.endswith("已保留原比例")]
+    if intent=="natural" and include_hair and strength and face and stats and scope=="full":
+        from .hair_auto import plan as plan_hair
+        from .commercial import scene_stats
+        others=[r["face"] for r in state.get("people",[])]+list(hair_faces)
+        try:
+            hair_patch,hair_report=plan_hair(doc,face,others,scene_stats(doc),strength)
+            # Natural profiles use the real per-person repair and flow
+            # controls, not a second generic full-frame brightness pass.
+            for name in recipe.HAIR_RANGES:
+                if name in proposal:proposal[name]=0.
+            for name in ("hair_part_fill","hair_stray_face","hair_stray_background",
+                         "hair_lustre","hair_silk","hair_strand"):
+                proposal[name]=hair_patch.get(name,0.)
+            stats.update(hair_report)
+        except (ImportError,OSError,RuntimeError,ValueError):
+            warnings.append("头发分区不可用，已保留原图发质")
+            for name in recipe.HAIR_RANGES:
+                if name in proposal:proposal[name]=0.
     _protect_gaze(proposal,stats)
     if per_photo and route.get("automatic") and route["family"]=="neutral":
         warnings.append("人物分型有限，按可见分区自适应修饰")

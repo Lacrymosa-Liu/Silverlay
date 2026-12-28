@@ -68,6 +68,12 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
     if not any(params.get(k) for k in _BASE_EFFECTS):
         return apply_makeup(doc,rgb,face,params,checkpoint) if makeup else rgb
     precise = precise_mask(params)
+    native_texture=params.get("skin_texture",0.) if params.get("skin_algorithm_version",2)==3 and precise else 0.
+    native_source=rgb if native_texture else None
+    if native_texture:
+        # The old low-resolution frequency pass must not duplicate native
+        # detail at large export resolutions.
+        params={**params,"skin_texture":0.}
     if raw_mask is None:
         raw_mask = mask_for(rgb.shape[:2], face, strokes, params)
     marks=()
@@ -117,6 +123,9 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
         body = body_mask(doc, face, np.maximum(raw_mask,tone), strokes, others)
         checkpoint()
         rgb = apply_body(doc, rgb, face, params, tone, body, checkpoint)
+    if native_texture:
+        from .portrait_scale import native_skin_texture
+        rgb=native_skin_texture(native_source,rgb,texture,face,native_texture,checkpoint)
     if marks:
         # Do this after measuring face-to-neck colour. A local protection
         # must not change a body correction even by a rounding level.

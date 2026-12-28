@@ -31,6 +31,44 @@ def clipped_features(point,width,height):
                 cut_face=clipped(range(468))>=56)
 
 
+def eye_pigment(lab,point,reference):
+    """Source-relative chromatic pigment in the upper lid, excluding the eye.
+
+    Lip colour alone cannot identify green or pink eyeshadow. Sample a
+    roll-aligned lid band and compare hue/chroma to its own cheek, not a
+    canonical skin hue. Dark hair/liner and neutral reflections cannot
+    trigger the colour signal. This observes existing pigment, not identity.
+    """
+    from .eye_makeup import _basis
+    scores=[]
+    for i in range(2):
+        centre,across,down,width=_basis(point,i)
+        if width<12.:
+            continue
+        step=width/64.
+        offset=centre-(40*across+34*down)*step
+        mat=np.column_stack((across*step,down*step,offset))
+        tile=cv2.warpAffine(lab,mat,(80,40),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,
+                            borderMode=cv2.BORDER_REPLICATE)
+        # Between upper lid and brow, with enough width for a wing.
+        pixels=tile[6:28,5:75]
+        light=pixels[...,0]
+        ab=pixels[...,1:]
+        ref=np.asarray(reference[i][1:],np.float32)
+        norm=max(5.,float(np.linalg.norm(ref)))
+        chroma=np.linalg.norm(ab,axis=2)
+        cdist=np.linalg.norm(ab-ref,axis=2)
+        perpendicular=np.abs(ab[...,0]*ref[1]-ab[...,1]*ref[0])/norm
+        colored=((chroma>14.)&(cdist>13.)&
+                 ((perpendicular>9.)|(chroma-norm>15.))&
+                 (light>max(16.,reference[i][0]-27.))&(light<95.))
+        # Broad contiguous pigment, rather than isolated JPEG noise or a stud.
+        colored=cv2.morphologyEx(colored.astype(np.uint8),cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
+        area=float(colored.mean())
+        scores.append(_unit((area-.025)/.25))
+    return max(scores,default=0.)
+
+
 def measure(rgb,lab,selected,points):
     from .portrait import _LIPS,_LEFT_EYE,_RIGHT_EYE
     from .portrait_features import _INNER_LIPS
@@ -78,6 +116,7 @@ def measure(rgb,lab,selected,points):
         pick=(sign*u>.09)&(sign*u<.41)&(v>-.19)&(v<.42)
         sides.append(np.median(values[pick],axis=0) if pick.sum()>=14 else med)
     dv=sides[1]-sides[0]
+    out["eye_pigment"]=eye_pigment(lab,point,sides)
     peak=np.max(pixels,axis=1)
     sat=np.ptp(pixels,axis=1)
     chroma=np.linalg.norm(values[:,1:],axis=1)

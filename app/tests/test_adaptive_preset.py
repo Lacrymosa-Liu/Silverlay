@@ -657,3 +657,21 @@ def test_hand_obstruction_is_local_to_eyes_or_lips(monkeypatch):
     with pytest.raises(ValueError):
         sync.make_preset("受限",{},["shape"],strategy={**POLICY,"scope":"outline"},
                          adjustments={"jaw_width":3})
+
+
+def test_natural_smart_preset_remeasures_opted_in_hair_groups(monkeypatch):
+    def auto(doc,p,s,*,subject,**options):
+        assert options["include_hair"]
+        x=s["face"]["bbox"][0]
+        patch={"skin_smooth":38.,"hair_part_fill":65. if x<.2 else 0.,
+               "hair_stray_face":55.,"hair_stray_background":0.,
+               "hair_lustre":42.,"hair_silk":53.,"hair_strand":44.}
+        return {**p,**patch},s,dict(patch=patch,measurements={"portrait_available":True,"shape_ok":True},fit={"applied":True})
+    monkeypatch.setattr(batch,"auto_pair",auto)
+    obj=sync.make_preset("自然上镜",{"hair_part_fill":90.,"hair_dye":"maple","hair_dye_amount":50.},
+        ["skin","hair_cleanup","hair_colour"],strategy={**POLICY,"intent":"natural","include_hair":True})
+    faces=target_faces()
+    p,s,_=sync.apply_preset({},None,obj,faces,doc=object(),all_people=True)
+    assert p["hair_part_fill"]==65 and p["hair_silk"]==53
+    assert p["hair_dye"]=="maple" and p["hair_dye_amount"]==50
+    assert all(r["params"].get("hair_part_fill",0.)==0. for r in s["people"])

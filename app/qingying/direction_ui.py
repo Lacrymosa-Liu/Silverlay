@@ -336,7 +336,7 @@ class Directions:
         self.auto_checks={}
         for i,(key,name,default) in enumerate((
             ("include_light","光线与色彩",True),("include_face","肤质与五官",True),
-            ("include_detail","画质优化",True),("include_hair","头发光泽",True),
+            ("include_detail","画质优化",True),("include_hair","头发修整与光泽",True),
             ("include_scene","人物与环境",True),("all_people","所有人物",False))):
             w=QCheckBox(name)
             w.setChecked(default)

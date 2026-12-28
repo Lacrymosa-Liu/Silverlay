@@ -402,3 +402,96 @@ def artistic_finish(p,m,subject,look,form,strength,shape,*,makeup,
         old=p.get(name,0.)
         p[name]=old+mix*(value*pose*amount-old)
     return geometry_gain>.005
+
+
+
+def finish_harmony(p,m,subject,look,strength,*,include_light,include_scene,makeup):
+    """Final source-aware allocation across the independent edit controls.
+
+    A strong creative finish is not permission to add the same saturation,
+    softening and lift on every face. Earlier direction values remain
+    editable; this only allocates the automatic finish using measurements.
+    """
+    if not m or strength<=0 or subject=="original":
+        return
+    k=ramp(strength,40.,96.)*ramp(m.get("width_proxy",0),80.,165.)
+    if k<=.01:
+        return
+    def at(name,lo,hi):return ramp(m.get(name,0.),lo,hi)
+    def reduce(keys,factor):
+        for name in keys.split():
+            if name in p:p[name]*=1.-k*(1.-factor)
+    def goal(name,value,amount=1.):
+        if name in p:p[name]+=k*amount*(value-p[name])
+    men=_family(subject,look)=="masculine"
+    # Eyeshadow and vivid lipstick are different material from complexion.
+    # Do not reapply a second full make-up without losing the selected look.
+    eye=m.get("eye_pigment",0.)*(1.-at("eye_frame_risk",.22,.66))*(1.-.85*at("colour_lighting",.25,.85))
+    lip=at("lip_density",38.,57.)*at("lip_offset",14.,29.)
+    paint=max(eye,.84*lip)
+    colour=at("colour_lighting",.2,.80)
+    richness=at("chroma_median",23.,38.)
+    hot=at("bright_channel",.012,.12)
+    key=max(at("hard_side_light",.3,.85),at("key_difference",17.,40.),at("light_pattern",.32,.80))
+    key=max(key,ramp(-m.get("key_difference",0.),17.,40.))
+    if paint:
+        reduce("eye_shadow eye_liner lower_lid_light brow_tone",1.-.87*eye)
+        reduce("lip_tint lip_saturation lip_brighten blush skin_rose",1.-.84*max(lip,.45*eye))
+        reduce("skin_uniform skin_even skin_smooth",1.-.28*paint)
+        reduce("skin_blemish skin_dark_spots skin_shine",1.-.35*paint)
+        # Avoid visibly stacking diffuse brightening on top of a bridal or
+        # editorial key. Correct blotches rather than repainting material.
+        reduce("skin_brighten face_fill midface_volume",1.-.35*paint)
+        if include_scene and not m.get("multiple_faces"):
+            reduce("complexion subject_exposure",1.-.47*paint)
+    # Strong directional shadows have intentional structure. Correct
+    # localized fatigue, not the entire dark side, and avoid making a
+    # contrast-heavy style muddy or crushing the dark clothes/background.
+    if key:
+        reduce("face_fill midface_volume face_shadow jaw_define",1.-.36*key)
+        if include_scene and not m.get("multiple_faces"):
+            reduce("complexion subject_exposure",1.-.40*key)
+        if include_light and not m.get("multiple_faces") and p.get("contrast",0)>6.:
+            goal("contrast",6.,.74*key)
+    # Retain real texture on complex lighting or naturally patterned skin,
+    # but correct observed red spots independently where credible.
+    patterned=max(m.get("repeated_texture",0.),.76*m.get("light_pattern",0.))
+    if patterned>.05:
+        reduce("skin_even skin_smooth skin_uniform",1.-.55*patterned)
+        reduce("skin_dark_spots",1.-.76*patterned)
+        goal("skin_detail",97.,.72*patterned)
+        reduce("skin_texture",1.-.20*patterned)
+    # Source-adaptive local colour refinement, stronger when the face
+    # really has excessive yellow/orange chroma; skip under theatrical light.
+    warmth=at("yellow",18.,33.)*(1.-colour)*(1.-.70*paint)
+    red=at("red",17.,31.)*(1.-colour)*(1.-.82*paint)
+    if warmth:
+        goal("skin_yellow",min(66.,max(p.get("skin_yellow",0.),35.+29.*warmth)),warmth)
+    if red:
+        goal("skin_redness",min(65.,max(p.get("skin_redness",0.),32.+26.*red)),red)
+    # Do not globally boost rich makeup or saturated skin into orange/red.
+    # Preserve the scene's colour direction; no mandatory overall desaturation.
+    if include_light and not m.get("multiple_faces"):
+        risk=max(paint*.95,richness*.75,colour*.70)
+        if p.get("vibrance",0)>0.:reduce("vibrance",1.-.82*risk)
+        if p.get("saturation",0)>0.:reduce("saturation",1.-.88*risk)
+        if hot>.1 and p.get("exposure",0)>0.:reduce("exposure",1.-.34*hot)
+        if p.get("contrast",0)>9. and paint:goal("contrast",9.,.58*paint)
+    # Retouching should be visible where the source actually needs it:
+    # improve local eye hollows on a usable face without whitening the eye.
+    trough=at("tear_trough",5.,15.)*(1.-colour)*(1.-.6*paint)
+    visibility=max(m.get("eye_visibility_left",0.),m.get("eye_visibility_right",0.))
+    if visibility>.5 and not m.get("occluded_features") and m.get("eye_frame_risk",0.)<.4:
+        goal("under_eye",min(96.,max(p.get("under_eye",0.),76.+20.*trough)),.50*trough*visibility)
+    # Native texture control operates on the captured fine band, unlike
+    # the former low-resolution pass. Use it to recover photographic detail
+    # from a strong polish, with a separate budget for smooth makeup.
+    detail_room=(1.-.68*paint)*(1.-.45*colour)*(1.-.48*hot)
+    if men:
+        goal("skin_texture",max(p.get("skin_texture",0.),36.+15.*patterned),.77*detail_room)
+    else:
+        goal("skin_texture",max(p.get("skin_texture",0.),28.+10.*patterned),.72*detail_room)
+    # For makeup/material on a narrow highlight field the available
+    # source detail matters more than adding another smoothing pass.
+    if men:
+        reduce("skin_gloss skin_rose blush",.78)
