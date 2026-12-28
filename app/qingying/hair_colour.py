@@ -317,6 +317,63 @@ def _cross_flow(y,mask,scale,tx,ty,local):
     return np.clip(target,-22.,22.),np.clip(both,0.,1.)
 
 
+def _lustre_delta(lab,mask,scale,strength,previous_delta):
+    """Enhance coherent existing light ribbons, keeping saturated highlights in gamut."""
+    y=lab[...,0]
+    # A low-frequency luminous ridge consistent over multiple neighbouring
+    # fibres signals existing specular reflection; isolated high frequency
+    # peaks are not allowed to create new scattered highlights.
+    def smooth(y,m,s):
+        sigma=max(.65,s); r=max(2,min(round(39*scale),int(np.ceil(3*sigma))))
+        ks=(2*r+1,)*2
+        p=cv2.GaussianBlur(m,ks,sigma)
+        return cv2.GaussianBlur(y*m,ks,sigma)/np.maximum(p,.035),p
+    fine,mf=smooth(y,mask,2.1*scale)
+    ribbon,ms=smooth(y,mask,7.5*scale)
+    ambient,ma=smooth(y,mask,23.*scale)
+    ridge=np.maximum(0.,ribbon-ambient)
+    detail=np.maximum(0.,fine-ribbon)
+    # Amplify an existing broad light band, retaining tonal rank and root
+    # depth. Require hair support at the scale of the light band.
+    gate=view.smooth((ridge-1.1)/6.8)*view.smooth((ms-.38)/.49)
+    gate*=view.smooth((mf-.55)/.40)*view.smooth((y-6.)/16.)
+    gain=(8.5+np.minimum(7.,ridge*.75))*gate
+    gain+=2.0*gate*view.smooth((detail-.4)/4.0)
+    gain*=view.smooth((96.-y)/27.)
+    # Preserve headroom in saturated colours (warm light and coloured hair).
+    base=np.clip(y+previous_delta,0.,100.)
+    adjusted=lab.copy()
+    adjusted[...,0]=base
+    rgb=cv2.cvtColor(adjusted,cv2.COLOR_Lab2RGB)
+    peak=rgb.max(axis=2)
+    gain*=view.smooth((.975-peak)/.16)
+    gain*=view.smooth((mask-.62)/.30)
+    # A tiny recess only in existing darker ribbon material.
+    valley=np.maximum(0.,ambient-ribbon)
+    recess=.8*view.smooth((valley-2.)/8.)*view.smooth((ms-.55)/.35)*view.smooth((y-5.)/14.)
+    desired=np.clip(base+strength*(gain-recess),0,100)
+    # Positive light gain must not clip any colour channel. Use the actual
+    # Lab->RGB conversion, only for pixels potentially near clipping.
+    hot=(desired>base)&(peak>.62)
+    candidate=adjusted[hot].copy()
+    if len(candidate):
+        candidate[:,0]=desired[hot]
+        cap=np.maximum(.93,peak[hot])
+        # Reserve headroom for later colour transformations.
+        actual=cv2.cvtColor(candidate.reshape(-1,1,3),cv2.COLOR_Lab2RGB)[:,0].max(axis=1)
+        unsafe=actual>cap+1e-5
+        if unsafe.any():
+            old=candidate[unsafe].copy();lo=base[hot][unsafe];hi=desired[hot][unsafe]
+            threshold=cap[unsafe]
+            for _ in range(7):
+                mid=(hi+lo)*.5;old[:,0]=mid
+                peakmid=cv2.cvtColor(old.reshape(-1,1,3),cv2.COLOR_Lab2RGB)[:,0].max(axis=1)
+                good=peakmid<=threshold+1e-5
+                lo=np.where(good,mid,lo);hi=np.where(good,hi,mid)
+            v=desired[hot];v[unsafe]=lo;desired[hot]=v
+    return desired-y
+
+
 def _flow(lab,mask,scale,values):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
@@ -326,9 +383,8 @@ def _flow(lab,mask,scale,values):
     if not (gloss or silk or stray):
         return
     delta=np.zeros_like(y)
-    if gloss or silk or stray:
-        tx,ty,raw_coherence=_luma_guide(y,scale)
     if silk or stray:
+        tx,ty,raw_coherence=_luma_guide(y,scale)
         confidence=raw_coherence
         h,w=y.shape
         gx=np.arange(w,dtype=np.float32)
@@ -373,28 +429,7 @@ def _flow(lab,mask,scale,values):
             cross,cross_conf=_cross_flow(y,mask,scale,tx,ty,raw_coherence)
             delta+=min(1.,stray*1.38+silk*.16)*cross_conf*(cross-delta)
     if gloss:
-        r=max(5,round(19*scale))
-        def average(a):
-            for j in range(2):
-                a=cv2.boxFilter(a,-1,(2*r+1,)*2)
-            return a
-        support=average(mask)
-        low=average(y*mask)/np.maximum(.03,support)
-        sigma=max(.66,1.25*scale)
-        sheath=cv2.GaussianBlur(mask,(0,0),sigma)
-        sheen=cv2.GaussianBlur(y*mask,(0,0),sigma)/np.maximum(.03,sheath)
-        ridge=np.maximum(0.,sheen-low)
-        valley=np.maximum(0.,low-sheen)
-        directional=view.smooth((raw_coherence-.035)/.48)
-        # Accentuate the captured broad sheen rather than whitening the
-        # entire hairstyle. Texture orientation increases its definition.
-        highlight=view.smooth((ridge-.45)/13.0)
-        gain=.74*view.smooth((low-5.)/24.)+(11.8+3.4*directional)*highlight
-        gain*=view.smooth((y-2.)/12.)*view.smooth((93.-y)/24.)
-        # Preserve the competing deep strands; the new shine lives in
-        # positive ridges. Avoid artificial HDR halos in dark roots.
-        recess=1.25*view.smooth((valley-1.5)/12.)*directional*view.smooth((y-6.)/18.)
-        delta+=gloss*(gain-recess)*view.smooth((support-.22)/.62)
+        delta=_lustre_delta(lab,mask,scale,gloss,delta)
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 
