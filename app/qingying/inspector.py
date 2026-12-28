@@ -668,11 +668,19 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         self.film_stock.setToolTip(self.film_backend_text)
         from .film_presets import selected
         preset=selected(self.params)
+        enabled=self.film_available and self.doc is not None
+        if hasattr(self,"smart_film_strength"):
+            self.smart_film_strength.setEnabled(enabled and self.params["film_enabled"])
+        custom=self.params["film_enabled"] and preset is None
+        stock_index=self.film_stock.findData(stock)
+        stock_name=self.film_stock.itemText(stock_index).strip() if stock_index>=0 else stock
+        label=(f"自定义胶片 · {stock_name}" if custom else "选择一套真实胶片冲印方案")
         for combo in (getattr(self,"home_film_presets",None),getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
             if combo is not None:
                 combo.blockSignals(True)
+                combo.setItemText(0,label)
                 combo.setCurrentIndex(max(0,combo.findData(preset)))
-                combo.setEnabled(self.film_available and self.doc is not None)
+                combo.setEnabled(enabled)
                 combo.blockSignals(False)
 
     def _display_tools(self):

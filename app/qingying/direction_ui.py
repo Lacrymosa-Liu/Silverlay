@@ -627,14 +627,31 @@ class Directions:
     def _checked_id(self):
         return dict(zip(NAMES,self._ids())).get(self.direction_tab)
 
+    @staticmethod
+    def _look_layer_key(key):
+        # Film and creative filters are independently chosen after or before
+        # portrait work. They are not produced by auto_pair.
+        return key.startswith("film_") or key in ("filter_style","filter_amount")
+
+    @classmethod
+    def _same_portrait_edit(cls,left,right):
+        return left[1]==right[1] and all(
+            left[0].get(key)==right[0].get(key)
+            for key in left[0].keys()|right[0].keys() if not cls._look_layer_key(key))
+
+    def _with_current_look(self,snapshot):
+        params,state=deepcopy(snapshot)
+        params.update({k:deepcopy(v) for k,v in self.params.items() if self._look_layer_key(k)})
+        return params,state
+
     def _mixed(self):
         return bool(self._last_mix and self._last_mix[0] is self._last_auto and
-                    (self.params,self.portrait)==self._last_mix[1])
+                    self._same_portrait_edit((self.params,self.portrait),self._last_mix[1]))
 
     def _auto_current(self):
         match=self._last_auto
         return bool(match and match[0] is self.preview and match[1]==self.current_path
-                    and ((self.params,self.portrait)==match[3] or self._mixed()))
+                    and (self._same_portrait_edit((self.params,self.portrait),match[3]) or self._mixed()))
 
     def _auto_configure(self,*_):
         if not hasattr(self,"tiles_area"):
@@ -814,9 +831,9 @@ class Directions:
             return self.snapshot()
         old=self._last_auto[4]["scope"]
         if scope=="full" and self._auto_origin is not None:
-            return deepcopy(self._auto_origin)
+            return self._with_current_look(self._auto_origin)
         if old==scope:
-            return deepcopy(self._last_auto[2])
+            return self._with_current_look(self._last_auto[2])
         return self.snapshot()
 
     def click_direction(self,index):
@@ -874,7 +891,7 @@ class Directions:
         self._auto_timer.stop()
         expected=self.snapshot()
         path=self.current_path
-        dlg=Breakdown(self,self._last_auto[2],report)
+        dlg=Breakdown(self,self._with_current_look(self._last_auto[2]),report)
         accepted=dlg.exec()==QDialog.DialogCode.Accepted
         values=dlg.mix.resolve()
         target=dlg.jump
@@ -884,7 +901,7 @@ class Directions:
         if values!=self.params:
             self.params=values
             self._last_mix=((self._last_auto,self.snapshot(),dict(dlg.mix.amounts))
-                            if self.snapshot()!=self._last_auto[3] else None)
+                            if not self._same_portrait_edit(self.snapshot(),self._last_auto[3]) else None)
             self._sync_controls()
             self.commit()
             self.request_render()
@@ -895,7 +912,7 @@ class Directions:
         if self.locked() or not self._auto_current():
             return
         self._auto_timer.stop()
-        self.params,self.portrait=deepcopy(self._auto_origin or self._last_auto[2])
+        self.params,self.portrait=self._with_current_look(self._auto_origin or self._last_auto[2])
         self._last_auto=self._auto_origin=self._last_mix=None
         self._applied_tiles={}
         self.last_report.pop(self.current_path,None)

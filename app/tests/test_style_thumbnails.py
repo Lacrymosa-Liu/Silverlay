@@ -49,7 +49,7 @@ def photo(tmp_path):
 
 
 @pytest.fixture
-def window(app,photo):
+def window(app,photo,monkeypatch):
     w=ui.MainWindow();errors=[];w.error=errors.append;w.show();attach(w,photo);app.processEvents()
     yield w
     w.thumbnails_active=False;w.thumbnail_generation+=1;w.thumbnail_timer.stop()
@@ -231,3 +231,73 @@ def test_film_presets_are_visible_on_default_editor_and_previews_use_exact_recip
     window.dir_actions["full"].click()
     app.processEvents()
     assert window.film_quick.isVisible() and not window.film_presets_box.isVisible()
+
+
+def test_film_strength_visible_and_all_three_selectors_reflect_custom_or_undone_look(app,window,monkeypatch):
+    mock_renderer(monkeypatch,[])
+    window.film_available=True
+    window._sync_controls()
+    combos=(window.home_film_presets,window.smart_film_presets,window.film_presets_combo)
+    assert not window.smart_film_strength.isEnabled()
+    window.dir_actions["film"].click()
+    window._apply_film_preset("portrait_portra")
+    assert window.smart_film_strength.isVisible() and window.smart_film_strength.isEnabled()
+    assert all(c.currentData()=="portrait_portra" for c in combos)
+    assert window.smart_film_strength.number.value()==85
+    window.smart_film_strength.number.setValue(55)
+    window.commit()
+    assert window.params["film_amount"]==55
+    assert window.controls["film_amount"].number.value()==55
+    assert all(c.currentData() is None and "自定义胶片" in c.currentText() for c in combos)
+    window.undo()
+    assert window.params["film_amount"]==85
+    assert window.smart_film_strength.number.value()==85
+    assert all(c.currentData()=="portrait_portra" for c in combos)
+    window.undo()
+    assert not window.params["film_enabled"] and not window.smart_film_strength.isEnabled()
+    assert all("自定义" not in c.currentText() for c in combos)
+
+
+def test_film_is_independent_of_applied_and_mixed_portrait_direction(app,window,monkeypatch):
+    from qingying import film_presets, mix
+    mock_renderer(monkeypatch,[])
+    window.film_available=True
+    window.params.update(skin_smooth=7.,exposure=.25)
+    original=window.snapshot()
+    window._auto_origin=original
+    window.params.update(skin_smooth=43.,eye_size=18.,exposure=.4)
+    applied=window.snapshot()
+    choices={**window._choices(),"scope":"full"}
+    window._last_auto=(window.preview,window.current_path,original,applied,choices)
+    window.commit()
+    assert window._auto_current()
+    window._apply_film_preset("portrait_portra")
+    assert window._auto_current()
+    baseline=window._baseline("full")
+    assert baseline[0]["skin_smooth"]==7 and baseline[0]["exposure"]==.25
+    assert film_presets.selected(baseline[0])=="portrait_portra"
+    # Adjust only skin/geometry instead of stacking an already-applied recipe.
+    report={"patch":{"skin_smooth":43.,"eye_size":18.,"exposure":.4}}
+    m=mix.Mix(baseline[0],window._with_current_look(applied)[0],report)
+    m.set("texture",50.)
+    window.params=m.resolve()
+    window._last_mix=(window._last_auto,window.snapshot(),dict(m.amounts))
+    assert window._mixed() and window._auto_current()
+    window._apply_film_preset("air_400h")
+    assert window._mixed() and window._auto_current()
+    assert window.params["skin_smooth"]==25.
+    # Classic portrait style replacement does not revert film to the old state.
+    replacement=window._params_for_style("portrait","sweet_energy")
+    assert film_presets.selected(replacement)=="air_400h"
+    # Manual strength stays with film when the automatic portrait is restored.
+    window._param("film_amount",62.)
+    window.commit()
+    assert window._mixed() and window._auto_current()
+    window.restore_direction()
+    assert window.params["film_enabled"] and window.params["film_stock"]=="fujifilm_pro_400h"
+    assert window.params["film_amount"]==62.
+    assert window.params["skin_smooth"]==7. and window.params["exposure"]==.25
+    assert window.params["eye_size"]==original[0]["eye_size"]
+    assert not window._auto_current()
+    # The historical snapshots, including original disabled film, are unmodified.
+    assert not original[0]["film_enabled"] and not applied[0]["film_enabled"]

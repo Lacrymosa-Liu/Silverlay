@@ -340,6 +340,13 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         hint.setWordWrap(True);hint.setObjectName("muted");film_page.addWidget(hint)
         self._style_cards(film_page,"film",self._style_catalog("film"))
         self.smart_film_presets=self._film_preset_combo(film_page)
+        self.smart_film_strength=Adjustment("胶片混合强度",0,100)
+        self.smart_film_strength.slider.key="film_amount"
+        self.smart_film_strength.reset_value=default_params()["film_amount"]
+        self.smart_film_strength.changing.connect(lambda value:self._param("film_amount",value))
+        self.smart_film_strength.committed.connect(self.commit)
+        self.extra_controls=getattr(self,"extra_controls",[])+[("film_amount",self.smart_film_strength)]
+        film_page.addWidget(self.smart_film_strength)
         film_page.addWidget(self._button("调整胶片参数",lambda:self.tabs.setCurrentIndex(7)))
         film_page.addWidget(self._button("关闭胶片",lambda:self._choice_param("film_enabled",False)))
         styles=filters
@@ -621,7 +628,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             from .recipe import validate_params
             return validate_params({**self.params,**patch(identifier)})
         replace=kind=="portrait" and identifier!="none" and self._auto_current() and self._auto_origin
-        params=copy.deepcopy(self._auto_origin[0] if replace else self.params)
+        params=self._with_current_look(self._auto_origin)[0] if replace else copy.deepcopy(self.params)
         key="portrait_style" if kind=="portrait" else "filter_style"
         amount="portrait_style_amount" if kind=="portrait" else "filter_amount"
         params[key]=identifier

@@ -72,7 +72,7 @@ class Breakdown(QDialog):
         self._state=deepcopy(owner.portrait)
         self._cache=PreviewCache(max_bytes=48*1024**2,extra_bytes=146*1024**2)
         self.report=report
-        self.mix=Mix(baseline[0],owner._last_auto[3][0],report)
+        self.mix=Mix(baseline[0],owner._with_current_look(owner._last_auto[3])[0],report)
         if owner._mixed():
             for k,v in owner._last_mix[2].items():
                 if k in self.mix.groups:
