@@ -1,0 +1,169 @@
+"""Small exposed filaments at the finest exterior analysis scale.
+
+Use near flanks for short runs over graded light or a defocused background.
+The less support a trace has, the more it needs a narrow, stable peak and a
+credible exit from the silhouette. It cannot authorise any other segment.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import cv2
+import numpy as np
+
+from . import hair_view, stray_backdrop, stray_detail, stray_follow, stray_lines
+
+
+def exposed(gray, distance, background, span, xy, sign):
+    n = len(xy)
+    if not 18 <= n <= 320:
+        return
+    y, x = np.rint(xy).astype(int).T[::-1]
+    d = distance[y, x]/span
+    near, far = d.min(), d.max()
+    root = min(d[0], d[-1])
+    if root >= .15 or far-near < .026 or root > near+.024:
+        return
+    bg = np.mean(background[y, x] > 197)
+    if bg < .68:
+        return
+    # An offset between the contour model and the last visible hair can
+    # exceed the normal root tolerance. Require a smooth open flank and a
+    # longer, quieter trace in that case.
+    close = root < .08 and far > .056
+    if not close and (bg <= .9 or n < 27):
+        return
+    normal = stray_lines.normals(xy, 3.)
+    if np.linalg.norm(normal[8:]-normal[:-8], axis=1).max() > .68:
+        return
+    q = stray_lines._smooth(xy, 1.15)
+    chord = np.linalg.norm(q[-1]-q[0])/n
+    if chord < .69:
+        return
+    # Perpendicular RMS around the fitted axis, in pixels. Use the
+    # singular value directly for a nearly straight line.
+    rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(n)
+    if rms < (.31 if n > 52 else .24):
+        return
+
+    offsets = np.float32([1, 2, 3, 4, 5, 6, 8, 22])
+    strip = stray_lines.sample(gray, q, normal, np.r_[-offsets[::-1], 0., offsets])
+    left, right = strip[:, 7::-1], strip[:, 9:]
+    peak = sign*(.5*(left+right)-strip[:, 8:9])
+    p1, p2, p3, p4, _, p6 = np.median(peak[:, :6], axis=0)
+    power = max(p3, p4)
+    if power < 3.2 or p2 < .44*power or not .57*power < p6 < 1.32*power:
+        return
+    skew = abs(left[:, 3]-right[:, 3])
+    reliable = ((peak[:, 3]-.32*skew > max(1., .17*power)) &
+                (peak[:, 3] > .25*power) & (peak[:, 1] > .26*peak[:, 3]))
+    if reliable.mean() < .83 or np.median(skew) > .53*power:
+        return
+    sigma = np.sqrt(-.5/np.log(1.-np.clip(p1/power, .025, .85)))
+    if sigma > 1.62:
+        return
+    banks = np.stack((left[:, 3:7], right[:, 3:7]), axis=2)
+    level = np.median(banks)
+    mass = 2.5*sigma*power/max(43., level if sign > 0 else 255.-level)
+    # A returning curl should survive even a very clean background.
+    if mass > .60 or (chord < .77 and (n < 48 or mass > (.23 if chord < .73 else .40))):
+        return
+    grain = np.median(abs(np.diff(banks, axis=0)))
+    noise = np.median(abs(banks-np.median(banks, axis=1, keepdims=True)))
+    signal = np.median(np.minimum(peak[:, 3], peak[:, 4]))/max(.9, grain+noise)
+    drift = np.median(np.minimum(abs(left[:, -1]-left[:, 3]), abs(right[:, -1]-right[:, 3])))
+    if (grain > 1.14+.038*power or noise > .87+.045*power or signal < 3.65 or
+            drift > max(4., .46*power)):
+        return
+    if not close and (grain >= .59 or noise >= .60 or drift >= 2. or signal <= 5.):
+        return
+    if stray_backdrop.continues(gray, distance, background, span, q, sign, power):
+        return
+    halo = float(np.clip((max(p2, p3)-p6)/max(3., .12*power), 0., 1.))
+    return stray_lines.Profile(q, normal, sign, power, sigma, signal, grain,
+                               noise, np.median(skew), halo, reliable)
+
+
+def crossings(source, gray, domain, distance, background, span, anchors, checkpoint):
+    """Recheck the other arm of a junction in higher resolution source crops.
+
+    A loop can have just one observable arm on the reduced grid. Count the
+    intersection in crop pixels, then verify both flanks and the distance
+    from the silhouette again in analysis pixels. No transitive links.
+    """
+    h, w = gray.shape
+    if source.width < 1.1*w or not anchors:
+        return
+    bounds = (0, 0, source.width, source.height)
+    frame = hair_view.Frame(source.width, source.height, bounds, w, h,
+                            np.zeros(2), np.float32([1., 0.]), span*source.width/w)
+    witnesses = [(anchor, 1) for anchor in anchors]
+    candidates = stray_detail.companions(source, frame, domain, witnesses, gray,
+                                         finer_only=True, checkpoint=checkpoint)
+    for _, line, pixel, gap in candidates:
+        q, power = line.points, line.contrast
+        if (gap > 3. or line.signal < 3.6 or line.skew > .45*power or
+                line.reliable.mean() < .74 or len(q)*pixel > .62*span):
+            continue
+        y, x = np.rint(q).astype(int).T[::-1]
+        if not domain[y, x].all() or np.mean(background[y, x] > 151) < .74:
+            continue
+        d = distance[y, x]/span
+        if d.min() > .16 or np.ptp(d) < .02:
+            continue
+        if d.max() < .05 and (gap >= 1.5 or line.signal <= 5.):
+            continue
+        if np.linalg.norm(q[-1]-q[0]) < .78*len(q)*pixel:
+            continue
+        rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(len(q))
+        if rms < .23:
+            continue
+        lo, a, b, hi = stray_lines.sample(gray, q, line.normal, [-22, -4, 4, 22]).T
+        level = np.median(.5*(a+b))
+        headroom = max(43., level if line.sign > 0 else 255.-level)
+        if (2.5*line.sigma*power*pixel > .52*headroom or
+                np.median(np.minimum(abs(lo-a), abs(hi-b))) > max(4., .45*power)):
+            continue
+        if stray_backdrop.continues(gray, distance, background, span, q, line.sign, power):
+            continue
+        yield line, np.clip((.64+line.sigma*2.85+1.18*line.halo)*pixel, 1.55, 4.5)
+
+
+def tails(gray, domain, background, span, anchors, checkpoint):
+    """Continue fading ends in open space without walking back into a curl."""
+    if not 1 <= len(anchors) <= 64:
+        return
+    occupied = np.zeros(gray.shape, np.uint8)
+    curves = [np.rint(line.points).astype(np.int32) for line in anchors]
+    cv2.polylines(occupied, curves, False, 1, 4)
+    for line in anchors:
+        checkpoint()
+        limit = int(min(95., .2*span, len(line.points)+17))
+        paths = stray_follow.follow(gray, domain, line, 1., limit)
+        for direction, q, normal, reliable in paths:
+            if reliable.mean() < .68 or np.linalg.norm(normal[-1]-normal[0]) > .66:
+                continue
+            x, y = np.rint(q).astype(int).T
+            if occupied[y, x].mean() > .58 or np.mean(background[y, x] > 186) < .78:
+                continue
+            seed = line.points[::direction]
+            if np.linalg.norm(q[-1]-seed[0]) < .76*(len(seed)+len(q)):
+                continue
+            strip = stray_lines.sample(gray, q, normal, [-22, -8, -4, 0, 4, 8, 22])
+            lo, _, a, mid, b, _, hi = strip.T
+            level = .5*(a+b)
+            power = np.median(line.sign*(level-mid))
+            room = np.median(level if line.sign > 0 else 255.-level)
+            if (not .42*line.contrast < power < 1.65*line.contrast or
+                    2.5*line.sigma*power > .40*max(43., room)):
+                continue
+            banks = strip[:, [1, 2, 4, 5]]
+            if (np.median(abs(a-b)) > power or
+                    np.median(np.minimum(abs(lo-a), abs(hi-b))) > max(4., .45*power) or
+                    np.median(abs(np.diff(banks, axis=0))) > power/2.2):
+                continue
+            # Overlap one taper length so the common end has no dip.
+            points = np.concatenate([seed[-6:], q])
+            normals = np.concatenate([line.normal[::direction][-6:]*direction, normal])
+            valid = np.r_[line.reliable[::direction][-6:], reliable]
+            yield replace(line, points=points, normal=normals, reliable=valid)

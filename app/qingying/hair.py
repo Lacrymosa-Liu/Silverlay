@@ -2,10 +2,9 @@
 
 Only the user's thin strokes are reconstructed from nearby pixels. This does
 not identify hair, alter a hairstyle, or synthesize missing background detail.
-OpenCV supports 32-bit float inpainting for one channel; process RGB channels
-independently with INPAINT_NS to retain floating-point precision. Telea on the
-installed OpenCV 5.0 build failed the constant-float-field check, so it is not
-used. Reference: https://docs.opencv.org/5.0/main_modules/photo_inpaint.html
+Match the material on opposite banks of a thin stroke, including repeating
+texture. Keep the float Navier-Stokes fallback for broad strokes and pixels
+that cannot be bracketed by visible donors at the edge of the photograph.
 """
 from __future__ import annotations
 
@@ -166,22 +165,28 @@ def apply_hair_cleanup(rgb: np.ndarray, state: dict,
         near = np.count_nonzero(band & ~unknown)
         if near < max(MIN_NEAR_DONORS, NEAR_DONOR_FRACTION*np.count_nonzero(band)):
             continue
-        mask = np.ascontiguousarray(unknown.astype(np.uint8)*255)
         patch = result[y0:y1, x0:x1]
         blend = coverage[selected]*np.float32(strength)
-        for channel in range(3):
-            plane = np.ascontiguousarray(patch[..., channel])
-            # NS preserves a constant float field and its neighboring gradients;
-            # avoid both Telea's float offset and an 8-bit RGB round trip.
-            # Never let forbidden RGB enter the solver, including its numeric
-            # initialization at the work-patch border. Blend against the original.
-            solver_plane = plane
-            if not opaque.all():
-                solver_plane = plane.copy()
-                solver_plane[~opaque] = 0.
-            restored = cv2.inpaint(solver_plane, mask, search, cv2.INPAINT_NS)
-            values = plane[selected] + (restored[selected]-plane[selected])*blend
-            if not np.isfinite(values).all():
-                raise ValueError("去碎发修复产生无效像素，请缩小修饰范围")
-            patch[..., channel][selected] = np.clip(values, 0, 1)
+        if radius*source.shape[1] <= 12. and len(blend) <= 50_000 and selected.size <= 1_000_000:
+            from .stray_restore import estimate
+            target, supported = estimate(patch, selected, band & opaque, radius*source.shape[1], reach)
+        else:
+            target = np.empty((len(blend), 3), np.float32)
+            supported = np.zeros(len(blend), bool)
+        if not supported.all():
+            mask = np.ascontiguousarray(unknown.astype(np.uint8)*255)
+            for channel in range(3):
+                plane = np.ascontiguousarray(patch[..., channel])
+                # Do not let hidden RGB enter the solver, including at the
+                # work-patch border. Keep float precision on all channels.
+                if not opaque.all():
+                    plane = plane.copy()
+                    plane[~opaque] = 0.
+                restored = cv2.inpaint(plane, mask, search, cv2.INPAINT_NS)
+                target[~supported, channel] = restored[selected][~supported]
+        before = patch[selected]
+        values = before + (target-before)*blend[:, None]
+        if not np.isfinite(values).all():
+            raise ValueError("去碎发修复产生无效像素，请缩小修饰范围")
+        patch[selected] = np.clip(values, 0, 1)
     return result

@@ -1,11 +1,14 @@
-"""CPU fine-line proposals for explicit user review, not semantic hair detection.
+"""CPU fine-line proposals for explicit user review.
 Never edits an image. Coordinates refer to original-oriented source/preview.
 """
 from __future__ import annotations
+
 import math
+
 import cv2
 import numpy as np
 
+from . import stray_lines
 from .hair import _stroke_coverage
 
 
@@ -30,136 +33,100 @@ def footprint_is_clear(shape, stroke, blocked_full, box=None):
     return True
 
 
-def _ridge_response(gray, threshold):
-    """Extract a centreline only when its two flanks have the same polarity.
+def _alignment(shape, traces):
+    """Local density of other coherent lines, ignoring their polarity.
 
-    A dark hair should be lighter on *both* sides, with comparable background.
-    Treating bright hairs as negative input keeps the two searches independent.
+    Use double angles so runs in opposite tracing order contribute alike.
+    A crossing has less weight than a group of parallel highlights in bangs.
     """
-    h, w = gray.shape
-    response = np.zeros_like(gray)
-    for dx, dy in ((4, 0), (0, 4), (3, 3), (-3, 3)):
-        x, y = abs(dx), abs(dy)
-        if w <= 2*x or h <= 2*y:
-            continue
-        center = np.s_[y:h-y, x:w-x]
-        def shifted(i, j):
-            return gray[y+j:h-y+j, x+i:w-x+i]
-        left, right = shifted(-dx, -dy), shifted(dx, dy)
-        g = gray[center]
-        score = np.minimum(left, right)-g
-        a, b = int(np.sign(dx)), int(np.sign(dy))
-        peak = (g <= shifted(a, b)) & (g < shifted(-a, -b))
-        peak &= np.abs(left-right) < np.maximum(13., score*1.4)
-        peak &= score > threshold
-        np.maximum(response[center], score, out=response[center], where=peak)
-    return response
+    votes = np.zeros(shape+(3,), np.float32)
+    for points, _ in traces:
+        tangent = np.gradient(points, axis=0)
+        tangent = cv2.GaussianBlur(tangent[:, None], (1, 17), 3.,
+                                   borderType=cv2.BORDER_REPLICATE)[:, 0]
+        u, v = tangent.T
+        x, y = np.rint(points).astype(int).T
+        votes[y, x, 0] = 1.
+        votes[y, x, 1] = u*u-v*v
+        votes[y, x, 2] = 2.*u*v
+    side = 57
+    return cv2.boxFilter(votes, -1, (side, side), normalize=False,
+                         borderType=cv2.BORDER_CONSTANT)/side
 
 
-def _trace_quality(gray, pts, threshold):
-    """Prefer isolated curves on clean backgrounds to gaps in dense hair.
+def _isolation(gray, rgb, line, field):
+    """Reject folds, paint edges and repeating texture before user review."""
+    q, normal = line.points, line.normal
+    length, contrast = len(q), line.contrast
+    if not 35 <= length <= 1800 or line.signal < 3.1 or contrast < 4.8:
+        return
+    if (line.skew > .47*contrast or line.sigma > 2.2 or
+            np.linalg.norm(q[-1]-q[0]) < .78*length):
+        return
+    x, y = np.rint(q).astype(int).T
+    count, cos2, sin2 = field[y, x].T
+    u, v = normal[:, 1], -normal[:, 0]
+    crowd = np.median(.5*(count+(u*u-v*v)*cos2+2.*u*v*sin2))
+    if crowd > 3.1 and line.signal < (8. if length < 120 else 6.):
+        return
 
-    Compare contrast across a local normal both close to and beyond the line.
-    Split corners rather than connecting a stray hair to a crossing edge.
-    """
-    extended = np.pad(pts, ((3, 3), (0, 0)), mode="edge")
-    tangent = extended[6:]-extended[:-6]
-    tangent /= np.maximum(.01, np.linalg.norm(tangent, axis=1, keepdims=True))
-    normal = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+    # Measure the background well beyond the expected footprint. A line
+    # along a material boundary has a sustained bias or a noisy outer bank.
+    # In a reduced preview the first outside samples may already belong to
+    # a different strand. Move them closer only for a narrow, well resolved
+    # peak. Keep the distant texture rails below at their original spacing.
+    spacing = max(.65, min(1., line.sigma)) if line.signal >= 7. else 1.
+    offsets = np.float32([2, 4, 5, 6, 8, 10, 12, 15, 18])*spacing
+    strip = stray_lines.sample(gray, q, normal, np.r_[-offsets[::-1], 0., offsets])
+    left, center, right = strip[:, 8::-1], strip[:, 9:10], strip[:, 10:]
+    excess = line.sign*(.5*(left+right)-center)
+    weaker = np.minimum(line.sign*(left-center), line.sign*(right-center))
+    valid = (weaker[:, 1:5].mean(1) > .34*contrast) & (excess[:, 0] > .23*contrast)
+    support = valid.mean()
+    if support < .67 or np.median(abs(np.diff(excess[:, 1]))) > .21*contrast:
+        return
+    gap = np.median(np.median(abs(left[:, 2:]-right[:, 2:]), axis=1))/contrast
+    shift = np.maximum(abs(left[:, 3:]-left[:, 1:2]), abs(right[:, 3:]-right[:, 1:2]))
+    if gap > .63 or np.median(shift) > .65*contrast:
+        return
+    rough = .5*(abs(np.diff(left[:, 2:], axis=1)).mean(1)+
+                abs(np.diff(right[:, 2:], axis=1)).mean(1))
+    if np.median(rough) > .28*contrast:
+        return
 
-    def sample(distance):
-        q = pts+normal*distance
-        # Bilinear samples also work on a very wide, shallow selection
-        # where OpenCV remap would hit its signed-short dimension limit.
-        h, w = gray.shape
-        x, y = np.clip(q[:, 0], 0., w-1.), np.clip(q[:, 1], 0., h-1.)
-        x0, y0 = x.astype(int), y.astype(int)
-        x1, y1 = np.minimum(w-1, x0+1), np.minimum(h-1, y0+1)
-        tx, ty = x-x0, y-y0
-        a = gray[y0, x0]*(1.-tx)+gray[y0, x1]*tx
-        b = gray[y1, x0]*(1.-tx)+gray[y1, x1]*tx
-        return a*(1.-ty)+b*ty
+    # The colour of a strand can change with illumination. Its contrast
+    # direction relative to both flanks should remain locally consistent.
+    colors = stray_lines.sample(rgb, q, normal, [-5, 0, 5])
+    # Two materials can have the same luminance. Preserve a sustained
+    # chromatic step even if a fine seam on the boundary looks isolated.
+    step = (colors[:, 0]-colors[:, 2])*255.
+    if np.ptp(np.median(step, axis=0)) > max(10., .36*contrast):
+        return
+    diff = (.5*(colors[:, 0]+colors[:, 2])-colors[:, 1])*255.
+    direction = diff/np.maximum(1., np.linalg.norm(diff, axis=1, keepdims=True))
+    if np.linalg.norm(direction[line.reliable].mean(axis=0)) < .89:
+        return
 
-    center = sample(0.)
-    left, right = sample(7.), sample(-7.)
-    contrast = np.minimum(sample(4.), sample(-4.))-center
-    both = np.minimum(np.minimum(left, right)-center, contrast) > threshold*.78
-    clear = both & (np.abs(left-right) < np.maximum(12., contrast*.7))
-    profile = (np.minimum(sample(2.4), sample(-2.4))-center)/np.maximum(contrast, 1.)
-    bent = np.linalg.norm(tangent[4:]-tangent[:-4], axis=1) > .56
-    breaks = np.flatnonzero(bent)+2
-    for ix in np.split(np.arange(len(pts)), breaks):
-        if len(ix) < 13 or np.mean(clear[ix]) < .75:
-            continue
-        # Trim at abrupt bends and entry into unbalanced background detail.
-        good = ix[clear[ix]]
-        idx = np.arange(good[0], good[-1]+1)
-        points = pts[idx]
-        length = float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
-        if length < 28:
-            continue
-        shape = float(np.median(profile[idx]))
-        if shape < .37:
-            continue
-        radius = float(np.clip(4.4-2.6*shape, 1.7, 3.25))
-        score = float(np.median(contrast[idx]))
-        if score < max(6.5, threshold*1.22):
-            continue
-        spread = float(np.median(np.abs(left[idx]-right[idx])))
-        quality = float(np.mean(clear[idx]))/(1.+spread*.07)
-        yield points, length, score, radius, quality
-
-
-def _line_components(gray, threshold):
-    strength = _ridge_response(gray, threshold)
-    raw = np.uint8(strength > 0)
-    # Bridge at most a single pixel of grain, not long gaps or occlusions.
-    raw = cv2.morphologyEx(raw, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(raw)
-    keep = (stats[:, 4] >= 20) & (stats[:, 4] <= 2500)
-    keep &= np.maximum(stats[:, 2], stats[:, 3]) >= 20
-    keep[0] = False
-    for k in np.flatnonzero(keep):
-        x, y, w, h, _ = stats[k]
-        ys, xs = np.nonzero(labels[y:y+h, x:x+w] == k)
-        xs += x
-        ys += y
-        scores = strength[ys, xs]
-        good = scores > 0
-        if np.count_nonzero(good) < 20:
-            continue
-        score = float(np.median(scores[good]))
-        if score < max(7., 1.27*threshold):
-            continue
-        xy = np.column_stack((xs, ys)).astype(np.float32)
-        mean = xy.mean(0)
-        vals, axes = np.linalg.eigh(np.cov(xy.T))
-        if vals[-1] < 16 or vals[-1]/max(vals[0], .1) < 8:
-            continue
-        axis = axes[:, -1]
-        normal = np.array([-axis[1], axis[0]])
-        along = (xy-mean) @ axis
-        length = float(np.ptp(along))
-        if length < 28 or length > 1800:
-            continue
-        # A curved trace uses two-pixel bins along the dominant direction.
-        order = np.argsort(along)
-        bins = np.floor((along[order]-along.min())*.5)
-        groups = np.split(order, np.flatnonzero(np.diff(bins))+1)
-        pts, widths = [], []
-        for group in groups:
-            q = xy[group]
-            center = q.mean(axis=0)
-            pts.append(center)
-            widths.append(float(np.max(np.abs((q-center) @ normal))))
-        if len(pts) < 12 or np.percentile(widths, 90) > 1.7:
-            continue
-        points = np.asarray(pts)
-        points = cv2.GaussianBlur(points[:, None, :], (1, 5), .76,
-                                  borderType=cv2.BORDER_REPLICATE)[:, 0]
-        if np.max(np.linalg.norm(np.diff(points, axis=0), axis=1)) > 6.:
-            continue
-        yield from _trace_quality(gray, points, threshold)
+    # Repeating fibres have much larger changes across the tangent than
+    # along it, on both flanks. Require an isolated side in textured areas.
+    z = np.arange(9)*2.+max(6., 3.*line.sigma+2.)
+    rails = stray_lines.sample(gray, q, normal, np.r_[-z[::-1], z]).reshape(length, 2, 9)
+    across = abs(np.diff(rails[1:-1], axis=2)).mean(axis=2)
+    along = abs(rails[2:, :, 1:]-rails[:-2, :, 1:]).mean(axis=2)
+    texture = max(np.median(across.mean(1)), np.median(along.mean(1)))
+    if texture >= 1.8:
+        if length < 47.*line.sigma:
+            return
+        if length < 90*spacing and (line.signal < 3.8 or support < .76 or gap > .44 or
+                            np.median(rough) > .20*contrast):
+            return
+        ratio = (np.median(across, axis=0)+.75)/(np.median(along, axis=0)+.75)
+        dense = (np.ptp(rails, axis=2) > max(8., .82*contrast)).all(axis=1).mean()
+        if dense > .50 or (ratio.min() > 1.33 and (line.signal < 7. or dense > .10)):
+            return
+        if contrast > 63. and (line.sigma > 1.2 or texture > 5.):
+            return
+    return float(support * min(1., line.signal/5.) / (1.+gap+.24*max(0., crowd-1.)))
 
 
 def _close_short_gaps(plane, traces, threshold):
@@ -228,9 +195,6 @@ def propose_strokes(rgb, box, alpha=None, protected=None, limit=24, polarity="da
     if not np.isfinite(src).all():
         raise ValueError("图像数据无效。")
     gray = cv2.cvtColor(np.clip(src, 0., 1.), cv2.COLOR_RGB2GRAY)*255.
-    smooth = cv2.GaussianBlur(gray, (7, 7), 1.08)
-    noise = float(np.median(np.abs(gray-smooth)))
-    threshold = max(4.2, noise*1.95)
     blocked = None
     if alpha is not None:
         a = np.asarray(alpha)
@@ -243,11 +207,29 @@ def propose_strokes(rgb, box, alpha=None, protected=None, limit=24, polarity="da
             raise ValueError("保护区尺寸与照片不一致。")
         blocked = mask > 0 if blocked is None else blocked | (mask > 0)
     output = []
-    directions = ("dark", "bright") if polarity == "both" else (polarity,)
-    for direction in directions:
-        plane = smooth if direction == "dark" else -smooth
-        traces = list(_line_components(plane, threshold))
-        for pts, length, score, radius, quality in _close_short_gaps(plane, traces, threshold):
+    # A protected gap must veto the whole proposed stroke. Do not trim the
+    # search domain around it and then offer the two halves separately.
+    traces = list(stray_lines.trace(gray, np.ones(gray.shape, bool), 35.))
+    if not traces:
+        return []
+    field = _alignment(gray.shape, traces)
+    proposed = {'dark': [], 'bright': []}
+    for path, sign in traces:
+        direction = 'dark' if sign > 0 else 'bright'
+        if polarity not in ('both', direction):
+            continue
+        for line in stray_lines.profiles(gray, path, sign):
+            quality = _isolation(gray, src, line, field)
+            if quality is None:
+                continue
+            radius = np.clip(2.1*line.sigma+.32+line.halo, 1.7, 5.3)
+            length = float(np.linalg.norm(np.diff(line.points, axis=0), axis=1).sum())
+            proposed[direction].append((line.points, length, float(line.contrast), radius, quality))
+    for direction, rows in proposed.items():
+        if not rows:
+            continue
+        plane = gray if direction == "dark" else -gray
+        for pts, length, score, radius, quality in _close_short_gaps(plane, rows, 4.):
             points = pts+[x0, y0]
             stroke = {"points": (points/[max(1, w-1), max(1, h-1)]).tolist(),
                       "radius": float(np.clip(radius/w, .0001, .02)), "strength": 1.0}

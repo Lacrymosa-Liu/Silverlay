@@ -1,8 +1,8 @@
 """Remove isolated flyaways against a background, before any geometry.
 
 Only the untouched photograph determines the edit. Each accepted pixel owns
-two donor coordinates and a weight, not output colours. Both samples come
-from the current render at its actual resolution. The cached instructions
+two guide coordinates and a weight. Reconstruct at output resolution using
+opaque, unselected background in the current render. Cached instructions
 therefore contain neither a previous grade nor a retained Document.
 """
 from __future__ import annotations
@@ -14,7 +14,8 @@ import threading
 import cv2
 import numpy as np
 
-from . import model_runtime, segmentation
+from . import (hand_masks, model_runtime, segmentation, stray_backdrop, stray_contour,
+               stray_lines, stray_restore, stray_tips)
 from .hairline_auto import _frame
 from .portrait import _OVAL
 
@@ -25,7 +26,7 @@ _pending = {}
 _lock = threading.Lock()
 # The largest index stored here is on the analysis grid, not in a panorama.
 _FIELDS = np.dtype([('t', 'i4'), ('l', 'i4'), ('r', 'i4'),
-                    ('a', 'f4'), ('w', 'f4'), ('score', 'f4')])
+                    ('sign', 'f4'), ('w', 'f4'), ('score', 'f4')])
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def _box(other):
     return tuple(map(float, (x, y, w, h))) if min(w, h) > 0 else None
 
 
-def _support(stack, face, neighbours, alpha):
+def _support(stack, face, neighbours, alpha, hands=(), source=None):
     """Only the exterior of an anchored head, including hair below the chin."""
     h, w = stack.shape[:2]
     frame = _frame(face, w, h)
@@ -92,6 +93,9 @@ def _support(stack, face, neighbours, alpha):
     points = np.asarray(face['landmarks'], np.float32)[_OVAL]*[w-1, h-1]
     cv2.fillConvexPoly(guard, cv2.convexHull(np.rint(points).astype(np.int32)), 1)
     guard[(stack[..., 2:].max(2) > 51) | (stack[..., 5] > 23)] = 1
+    for hand in hands:
+        points = np.rint(hand*np.float32([w-1, h-1])).astype(np.int32)
+        cv2.fillConvexPoly(guard, cv2.convexHull(points), 1)
     if alpha is not None:
         opaque = cv2.resize(alpha, (w, h), interpolation=cv2.INTER_AREA)
         guard[~(opaque >= .999999)] = 1
@@ -120,8 +124,20 @@ def _support(stack, face, neighbours, alpha):
     large = stats[:, cv2.CC_STAT_AREA] > max(64., width*width*.043)
     large[0] = False
     margin = cv2.distanceTransform(np.uint8(~large[bg]), cv2.DIST_L2, 5)
-    valid = (~guard & region & (stack[..., 0] > 49) & (hair < 198) &
+    # A long tip can leave the original head window. Keep the same
+    # distance to *connected* hair even at the lateral edge of that window.
+    valid = (~guard & (v > -1.5) & (v < 2.5) & (stack[..., 0] > 49) & (hair < 198) &
              (distance <= max(15., width*.44)) & (margin < max(2., .014*width)))
+    if source is not None:
+        extra = stray_contour.secondary(source, stack, guard, distance, frame, u, v)
+        if extra is not None:
+            away, clear = extra
+            outside = clear & large[bg] & (v > -1.5) & (v < 2.5)
+            valid |= outside
+            # The global model may have counted part of this lock as
+            # background even within the old search radius.
+            valid &= away > 0
+            distance[outside] = np.minimum(distance[outside], away[outside])
     if not valid.any():
         return _Plan('protected', '发缘附近没有足够的可用背景，已保留原图')
     return valid.astype(np.uint8), distance, width
@@ -136,98 +152,6 @@ def _sample(image, x, y):
 
     values = cv2.remap(image, grid(x), grid(y), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return values.ravel()[:len(x)]
-
-
-def _peaks(gray, domain):
-    """Principal curvature normal and subpixel peak on both ridge polarities."""
-    g = cv2.GaussianBlur(gray, (5, 5), .79)
-    xx = cv2.Sobel(g, cv2.CV_32F, 2, 0, ksize=1)
-    yy = cv2.Sobel(g, cv2.CV_32F, 0, 2, ksize=1)
-    lap = xx+yy
-    permitted = cv2.erode(domain, np.ones((5, 5), np.uint8)) > 0
-    permitted[:6] = permitted[-6:] = False
-    permitted[:, :6] = permitted[:, -6:] = False
-    sites = np.nonzero((abs(lap) > .61) & permitted)
-    if not len(sites[0]):
-        return None
-    # An essentially solid texture field is neither evidence nor a reason
-    # to allocate millions of point descriptors. Treat this level as busy.
-    if len(sites[0]) > 870000:
-        return None
-    trace = lap[sites]
-    a = xx[sites]-yy[sites]
-    del xx, yy, lap
-    b = cv2.Sobel(g, cv2.CV_32F, 1, 1, ksize=3, scale=.5)[sites]
-    root = np.sqrt(a*a+b*b)
-    ridge = (abs(trace)+root)*.5
-    local = (ridge > 1.85*abs(abs(trace)-root)*.5) & (ridge > .71)
-    if not local.any():
-        return None
-    y = sites[0][local].astype(np.float32)
-    x = sites[1][local].astype(np.float32)
-    sign = np.sign(trace[local])
-    angle = .5*np.arctan2(b[local]*sign, a[local]*sign)
-    nx, ny = np.cos(angle), np.sin(angle)
-    c = g[y.astype(int), x.astype(int)]
-    l = _sample(g, x-nx, y-ny)
-    r = _sample(g, x+nx, y+ny)
-    outer = .5*(l+r)-c
-    peak = ((l-c)*sign > 0) & ((r-c)*sign >= 0) & (abs(outer) > .19)
-    if not peak.any():
-        return None
-    offset = .25*(l[peak]-r[peak])/outer[peak]
-    center = c[peak]+.25*offset*(r[peak]-l[peak])
-    xi, yi = x[peak], y[peak]
-    nx, ny = nx[peak], ny[peak]
-    return (g, xi.astype(np.int32), yi.astype(np.int32), xi+offset*nx,
-            yi+offset*ny, nx, ny, sign[peak], center)
-
-
-def _groups(mask, ax, ay, span):
-    """Join short gaps, discarding isolated points and crowded crossings."""
-    mask.fill(0)
-    mask[ay, ax] = 1
-    density = cv2.boxFilter(mask, cv2.CV_16U, (9, 9), normalize=False)[ay, ax]
-    use = (density >= 4) & (density <= 25)
-    mask.fill(0)
-    mask[ay[use], ax[use]] = 1
-    joined = cv2.dilate(mask, np.ones((3, 3), np.uint8))
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(joined)
-    label = labels[ay, ax]
-    length = np.maximum(stats[label, 2], stats[label, 3])
-    use &= (length >= max(8, min(27, span*.023))) & (label > 0)
-    cols = np.flatnonzero(use)
-    order = cols[np.argsort(label[cols], kind='stable')]
-    return np.split(order, np.flatnonzero(np.diff(label[order]))+1)
-
-
-def _taper(points, mask):
-    """Weaken the end of a trace rather than cutting through a thicker root."""
-    x, y, nx, ny = points[:, :4].T
-    confidence = np.ones(len(points), np.float32)
-    for sign in (1, -1):
-        use = points[:, 6] == sign
-        if not use.any():
-            continue
-        mask.fill(0)
-        mask[np.rint(y[use]).astype(int), np.rint(x[use]).astype(int)] = 1
-        near = cv2.dilate(mask, np.ones((3, 3), np.uint8)).astype(np.float32)
-        evidence = np.ones(np.count_nonzero(use), np.float32)
-        for direction in (1, -1):
-            vote = np.zeros_like(evidence)
-            for step, weight in ((2, .19), (4, .24), (7, .31), (10, .26)):
-                vote += weight*_sample(near, x[use]+direction*step*ny[use],
-                                        y[use]-direction*step*nx[use])
-            evidence = np.minimum(evidence, vote)
-        confidence[use] = .11+.89*np.clip(evidence/.60, 0., 1.)
-    edge = np.minimum.reduce((x, y, mask.shape[1]-x-1., mask.shape[0]-y-1.))
-    confidence = np.maximum(confidence, np.clip((12.-edge)/5., 0., 1.))
-    attenuation = np.clip((1.14-points[:, 10])/.49, 0., 1.)
-    background = (points[:, 7]+points[:, 8])*.5
-    polarity = np.where(points[:, 6] > 0, background, 255.-background)
-    opacity = points[:, 4]/np.maximum(43., polarity)
-    points[:, 10] = confidence*np.maximum(attenuation, np.clip((.143-opacity)/.05, 0., 1.))
-    return points
 
 
 def _connected_tail(trace, anchors, reach):
@@ -251,100 +175,179 @@ def _connected_tail(trace, anchors, reach):
     return False
 
 
-def _ridges(gray, domain, distance, span, scale, checkpoint):
-    peaks = _peaks(gray, domain)
-    if peaks is None:
-        return None
-    checkpoint()
-    g, xi, yi, x, y, nx, ny, sign, center = peaks
+def _exterior(gray, distance, background, span, scale, line):
+    """Separate a fine exposed filament from a seam, lock or returning curl."""
+    q = line.points
+    n = len(q)
+    if n < max(22., min(45., .048*span)):
+        return
+    y, x = np.rint(q).astype(int).T[::-1]
+    d = distance[y, x]
+    near = float(d.min())
+    root = min(d[0], d[-1])
+    if root > near+.044*span or d.max() < .025*span:
+        return
+    if np.mean(background[y, x] > 189) < .57:
+        return
+    # An almost straight cable can have a tapered, non-uniform response.
+    # Use the minor eigenvalue of the path, independent of camera roll.
+    dx, dy = (q-q.mean(axis=0)).T
+    xx, yy, xy = (dx*dx).mean(), (dy*dy).mean(), (dx*dy).mean()
+    variance = .5*(xx+yy-np.hypot(xx-yy, 2.*xy))
+    # A short, very clean tip can be interrupted by a transparency or a
+    # hand veto. Keep the visible arc if it clearly leaves the hair mass.
+    tolerance = .48 if scale == 1 else .69
+    if scale == 1 and line.signal > 6. and d.max()-near > .055*span:
+        tolerance = .32
+    if n < 36:
+        tolerance = .75
+    # A crossing can split an arc into almost straight pieces. A short
+    # piece may follow an already verified line but cannot be its own seed.
+    curved = variance >= tolerance*tolerance
+    if not curved and (variance < .20**2 or n < 36 or scale > 1 or line.signal < 6.):
+        return
+    if np.linalg.norm(q[-1]-q[0]) < .77*n:
+        return
+    he = line.contrast
+    if (line.skew > max(8., .52*he) or line.grain > max(3., he*.22)
+            or line.signal < 2.35 or (line.signal < 3.35 and n < .12*span)):
+        return
+    # A bright fibre against a mid-tone background is as plausible as a
+    # dark one. Bound integrated contrast relative to available headroom.
+    strip = stray_lines.sample(gray, q, line.normal, [-23, -4, 4, 23])
+    far_l, left, right, far_r = strip.T
+    level = .5*(left+right)
+    headroom = np.median(level if line.sign > 0 else 255.-level)
+    mass = 2.5*line.sigma*he/max(43., headroom)
+    jump = np.minimum(abs(far_l-left), abs(far_r-right))
+    # Near white or black the small denominator amplifies a modest
+    # absolute contrast. Allow for that only for a resolved, narrow peak
+    # seen in open space, never for a bright lock on a dark background.
+    limited = (scale == 1 and headroom < 64. and he < .55*headroom and
+               line.sigma < 1.1 and line.signal > 7. and d.max()-near > .05*span and
+               np.mean(background[y, x] > 200) > .90 and np.median(jump) < 4.)
+    if (np.median(jump) > 19. or mass > (1.25 if limited else 1.) or
+            (line.sigma > 1.68 and mass > .84) or
+            (scale > 1 and mass*scale > 1.28)):
+        return
+    radius = float(np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.4, 6.3))
+    if (scale > 1 and radius < 3.9) or (mass > .76 and d.max() < .09*span):
+        return
+    width = max(3., span*(.011+.014*np.clip((44.-he)/30., 0., 1.)))
+    if 2.35*line.sigma > width:
+        return
+    if stray_backdrop.continues(gray, distance, background, span, q, line.sign, he):
+        return
+    anchor = curved and near <= max(10., span*.042)+min(.08*span, .18*n)
+    return _pack(line, radius), anchor
 
-    def column(d, image=g):
-        return _sample(image, x+nx*d, y+ny*d)
 
-    left, right = column(-3.7), column(3.7)
-    bg = (left+right)*.5
-    height = sign*(bg-center)
-    mid = (.5*(column(-1.5)+column(1.5))-center)*sign
-    balance = abs(left-right)
-    broad = abs(column(-5.4)-left)+abs(column(5.4)-right)
-    ratio = mid/np.maximum(1., height)
-    texture = cv2.boxFilter(abs(gray-g), cv2.CV_32F, (3, 3))
-    noise = .5*(column(-4.6, texture)+column(4.6, texture))
-    both = np.minimum(sign*(left-center), sign*(right-center))
-    polarity = (bg < 136.) | (sign > 0)
-    seed = ((height > np.maximum(2.2, 1.75*noise+1.2)) & (both > .61*height) &
-            (ratio > .24) & (ratio < .97) & (balance < np.minimum(17., 3.+height*.50)) &
-            (broad < np.minimum(24., 3.+height*.68)) & polarity)
-    if not seed.any():
-        return None
-    loose = ((height > np.maximum(1.9, 1.27*noise+.66)) & (both > .42*height) &
-             (ratio > .18) & (ratio < .98) & (balance < np.minimum(23., 4.+height*.74)) &
-             (broad < np.minimum(30., 5.+height*.86)) & polarity)
-    # Integrate the approximate Gaussian profile across its normal. A weak,
-    # defocused strand may be several pixels wide. A solid tuft of the same
-    # width has much larger integrated contrast and must stay in the image.
-    sigma = 1.5/np.sqrt(-2*np.log(np.clip(1.-ratio, .02, .94)))
-    opacity = height/np.maximum(43., np.where(sign > 0, bg, 255.-bg))
-    limit = max(.74/scale, .00086*span)*(1.+.91*np.clip((.194-opacity)/.117, 0., 1.))
-    if scale == 1:
-        # A subpixel dark fibre may have high contrast after sharpening.
-        limit = np.maximum(limit, .74+.43*_ramp(sigma, 1.29, 1.01))
-    mass = 2.5*sigma*opacity/np.minimum(limit, 2.35/scale)
-    mask = np.zeros(gray.shape, np.uint8)
-    accepted, detached = [], []
-    for color in (1, -1):
-        loc = np.flatnonzero(loose & (mass < 1.18) & (sign == color))
-        if not len(loc):
+def _pack(line, radius):
+    # Preserve an independent weight for each tip and for short occlusions.
+    # Packed columns: x y nx ny contrast radius sign weight.
+    n = len(line.points)
+    tip = np.minimum(np.arange(n), np.arange(n)[::-1])
+    fade = _ramp(tip+1., 0., min(6., .12*n))
+    values = np.broadcast_to([line.contrast, radius, line.sign], (n, 3))
+    return np.column_stack((line.points, line.normal, values, fade)).astype(np.float32)
+
+
+def _stop_at_lock(gray, distance, span, points):
+    """Fade a trace before it enters a tuft that the matte missed.
+
+    The two ends can be equally close to the head. Test each separately,
+    retaining the middle and ignoring isolated changes at crossings.
+    """
+    n = len(points)
+    if n < 12:
+        return
+    x, y = np.rint(points[[0, -1], :2]).astype(int).T
+    near = distance[y, x] < max(9., .057*span)
+    if not near.any():
+        return
+    r = float(points[0, 5])
+    power = float(points[0, 4])
+    samples = stray_lines.sample(gray, points[:, :2], points[:, 2:4]*r,
+                                 [-3.25, -2.75, -2.25, -1.65, -1.34, -1., -.78,
+                                  0., .78, 1., 1.34, 1.65, 2.25, 2.75, 3.25])
+    sides = np.stack((samples[:, 6::-1], samples[:, 8:]), axis=2)
+    banks = np.median(sides[:, :4], axis=1)
+    # A textured or strongly graded backdrop can have the same drift as
+    # a lock. Only use this extra stop if the reference level is stable.
+    base = np.median(banks)
+    if np.median(abs(banks-base)) >= 3.:
+        return
+    far = np.median(sides[:, 4:], axis=1)
+    skew = abs(banks[:, 0]-banks[:, 1])
+    jump = abs(far-banks).max(1)
+    noise = abs(sides[:, :4]-banks[:, None]).mean(axis=(1, 2))
+    peak = points[:, 6]*(banks.mean(1)-samples[:, 7])
+    # Both banks may drift together into a veil of defocused hairs.
+    # Drift alone can also occur on a good tip in front of a pale lock.
+    veil = np.min(points[:, 6:7]*(base-banks), axis=1) > max(4., .24*power)
+    abrupt = (noise > max(3., .17*power)) | (peak > max(29., 1.8*power))
+    barrier = (skew > max(15., .72*power)) | ((jump > max(17., .8*power)) & (abrupt | veil))
+    blocked = barrier | (veil & ((noise > 1.2) | (jump > 10.)))
+    length = min(n//3, round(max(4*r, .15*span)))
+    for at_root, step in zip(near, (1, -1)):
+        if not at_root or barrier[::step][:7].sum() < 3:
             continue
-        groups = _groups(mask, xi[loc], yi[loc], span)
-        checkpoint()
-        for i, group in enumerate(groups):
-            if i % 64 == 63:
-                checkpoint()
-            if len(group) < max(7, min(23, span*.020)):
-                continue
-            m = loc[group]
-            strong = seed[m] & (mass[m] < .95)
-            if strong.mean() < .33 or strong.sum() < 5 or np.percentile(mass[m], 80) > .94:
-                continue
-            extent = np.hypot(np.ptp(x[m]), np.ptp(y[m]))
-            if extent < max(8., min(24., span*.02)) or len(m) > 2.50*extent:
-                continue
-            # Use the double angle: unit normals n and -n describe the same line.
-            cos2 = (nx[m]**2-ny[m]**2).mean()
-            sin2 = (2*nx[m]*ny[m]).mean()
-            coherence = np.hypot(cos2, sin2)
-            if coherence < .66 and (extent < 34 or coherence < .38):
-                continue
-            if coherence < .56 and np.median(height[m]) < 6.3:
-                continue
-            width = 2.35*np.sqrt(max(.16, np.median(sigma[m])**2-.71))
-            if extent < max(9., 4.6*width):
-                continue
-            if width > max(2.45, span*.012) and (coherence < .84 or extent < width*9.5):
-                continue
-            if width > span*.029 and extent < width*11.:
-                continue
-            # A long, perfectly straight feature with uniform contrast is
-            # more likely a cable, window frame or backdrop seam.
-            dx, dy = x[m]-x[m].mean(), y[m]-y[m].mean()
-            xx, yy, xy = (dx*dx).mean(), (dy*dy).mean(), (dx*dy).mean()
-            minor = .5*(xx+yy-np.hypot(xx-yy, 2*xy))
-            if minor < .47**2 and extent > max(9., min(19., span*.06)):
-                lo, hi = np.percentile(height[m], (15, 85))
-                if hi-lo < .22*hi or height[m].std() < .20*height[m].mean():
+        exposed = np.convolve(~blocked[::step][:length+6], np.ones(6), mode='valid')
+        clear = np.flatnonzero(exposed >= 5)
+        start = int(clear[0]) if len(clear) else length
+        points[::step, 7] *= _ramp(np.arange(n), start, start+max(4., 1.6*r))
+
+
+def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=None):
+    # Restrict the *seed search* in extensive noisy regions. The tint of
+    # the background or hair never determines permissible polarity.
+    search = domain > 0
+    if np.count_nonzero(search) > 785000:
+        local = cv2.GaussianBlur(gray, (9, 9), 1.6)
+        energy = cv2.blur(abs(gray-local), (15, 15))
+        search &= (distance < span*.19) | (energy < 3.)
+    accepted, detached, tips = [], [], []
+    witnesses = []
+    minimum = max(22., min(45., .049*span))
+    traces = stray_lines.measured_traces(gray, search, 17. if scale == 1 else minimum)
+    for i, (q, sign, supported) in enumerate(traces):
+        if not i % 32:
+            checkpoint()
+        covered = False
+        if supported >= minimum:
+            for line in stray_lines.profiles(gray, q, sign):
+                arc = _exterior(gray, distance, background, span, scale, line)
+                if arc is None:
                     continue
-            target = accepted if (distance[yi[m], xi[m]].min() <= max(10., .070*span)+extent*.28) else detached
-            target.append(np.stack((x[m], y[m], nx[m], ny[m], height[m], ratio[m],
-                                    sign[m], left[m], right[m], noise[m], mass[m]), axis=1))
-    if not accepted:
-        return None
-    anchors = np.concatenate(accepted)
-    if detached:
+                points, anchor = arc
+                (accepted if anchor else detached).append(points)
+                if anchor and scale == 1:
+                    witnesses.append(line)
+                covered |= anchor and len(points) > .55*len(q)
+        if scale == 1 and not covered:
+            line = stray_tips.exposed(gray, distance, background, span, q, sign)
+            if line is not None:
+                radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
+                tips.append(_pack(line, radius))
+                witnesses.append(line)
+    if not accepted and not tips:
+        return
+    if detached and accepted:
+        anchors = np.concatenate(accepted)
         reach = np.clip(.04*span, 8., 21.)
         accepted.extend(trace for trace in detached if _connected_tail(trace, anchors, reach))
-        anchors = np.concatenate(accepted)
-    return _taper(anchors, mask)
+    if source is not None and scale == 1:
+        for line, radius in stray_tips.crossings(source, gray, domain, distance, background,
+                                                span, witnesses, checkpoint):
+            tips.append(_pack(line, radius))
+    if scale == 1:
+        for line in stray_tips.tails(gray, search, background, span, witnesses, checkpoint):
+            radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
+            tips.append(_pack(line, radius))
+    # Only the original anchors qualify otherwise detached segments.
+    for path in accepted+tips:
+        _stop_at_lock(gray, distance, span, path)
+    return np.concatenate(accepted+tips)
 
 
 def _best(records):
@@ -354,76 +357,51 @@ def _best(records):
     return records[order[first]]
 
 
-def _instructions(points, scale, span, domain, gray, rgb, checkpoint):
-    """Validate actual two-sided samples for a short length of each tangent."""
+def _instructions(points, scale, domain, checkpoint):
+    """Rasterise a continuous footprint, with two flanks for eligibility.
+
+    Gate complete transverse sections, not individual pixels according to
+    how dark they currently look. Per-pixel colour thresholds leave black
+    specks at the root and clip the undershoot of a bright strand.
+    """
     h, w = domain.shape
-    step = np.array([w/round(w/scale), h/round(h/scale)], np.float32)
-    m = int(np.ceil(6.4*scale))
-    axis = np.arange(-m, m+1, dtype=np.int32)
+    step = np.float32([w/round(w/scale), h/round(h/scale)])
+    edge = int(np.ceil(6.4*scale))
+    axis = np.arange(-edge, edge+1, dtype=np.int32)
     dy, dx = np.repeat(axis, len(axis)), np.tile(axis, len(axis))
     batch = max(1, 250000//len(dx))
-    valid = domain.ravel()
     for start in range(0, len(points), batch):
         checkpoint()
         q = points[start:start+batch]
         xy = (q[:, :2]+.5)*step-.5
-        nx, ny, height, ratio = q[:, 2:6].T
-        center = np.rint(xy).astype(np.int32)
-        offset = (center-xy).astype(np.float32)
-        sig = 1.5/np.sqrt(-2*np.log(np.clip(1.-ratio, .025, .96)))
-        sigma = np.sqrt(np.maximum(.15, sig*sig-.71))
-        # Include the narrow dark halo of a sharpened, backlit hair.
-        radius = np.clip(.68+sigma*3.08, 2.75, 4.96)*scale
-        width = np.maximum(2.4, span*(.011+.013*np.clip((44.-height)/30., 0., 1.)))
-        thin = 2.35*sigma*scale < width
-        cx = dx[None, :].astype(np.float32)+offset[:, 0, None]
-        cy = dy[None, :].astype(np.float32)+offset[:, 1, None]
-        normal = cx*nx[:, None]+cy*ny[:, None]
-        tangent = cx*ny[:, None]-cy*nx[:, None]
-        rows, cols = np.nonzero(thin[:, None] & (abs(normal) < radius[:, None]) &
-                                (abs(tangent) < 4.8*scale))
-        if not len(rows):
+        radius = q[:, 5]*scale
+        offset = 1.22*radius[:, None]*q[:, 2:4]
+        lx, ly = np.rint(xy-offset).astype(np.int32).T
+        rx, ry = np.rint(xy+offset).astype(np.int32).T
+        valid = ((lx >= 0) & (rx >= 0) & (lx < w) & (rx < w) &
+                 (ly >= 0) & (ry >= 0) & (ly < h) & (ry < h))
+        ids = np.flatnonzero(valid)
+        valid[ids] &= domain[ly[ids], lx[ids]] & domain[ry[ids], rx[ids]]
+        if not valid.any():
             continue
-        x, y = center[rows, 0]+dx[cols], center[rows, 1]+dy[cols]
-        v, t, r = normal[rows, cols], tangent[rows, cols], radius[rows]
-        left_shift, right_shift = -(v+r)*1.22, (r-v)*1.22
-        lx = x+np.rint(left_shift*nx[rows]).astype(np.int32)
-        rx = x+np.rint(right_shift*nx[rows]).astype(np.int32)
-        ly = y+np.rint(left_shift*ny[rows]).astype(np.int32)
-        ry = y+np.rint(right_shift*ny[rows]).astype(np.int32)
-        inside = np.flatnonzero((lx >= 0) & (rx >= 0) & (lx < w) & (rx < w) &
-                                (ly >= 0) & (ry >= 0) & (ly < h) & (ry < h) &
-                                (x >= 0) & (y >= 0) & (x < w) & (y < h))
-        target, left, right = y*w+x, ly*w+lx, ry*w+rx
-        inside = inside[valid[target[inside]] & valid[left[inside]] & valid[right[inside]]]
-        if not len(inside):
-            continue
-        target, left, right = target[inside], left[inside], right[inside]
-        cross, length = (v/r)[inside], abs(t[inside])
-        ids = rows[inside]
-        blend = .5+.5*cross
-        he, sign, ref_l, ref_r, noise = (q[ids, j] for j in (4, 6, 7, 8, 9))
-        lum_l, lum_r = gray[left], gray[right]
-        error = np.maximum(abs(lum_l-ref_l), abs(lum_r-ref_r))
-        limit = np.clip(8.+noise*3.8+.13*he, 10., 29.)
-        shift = sign*((1.-blend)*lum_l+blend*lum_r-gray[target])
-        gap = abs(rgb[left]-rgb[right]).max(1)*255.
-        allow = ((error < limit*1.35) & (gap < np.minimum(39., 19.+he*.30+2.*noise)) &
-                 (shift > -9.-np.minimum(24., he*.56)) & (shift < 4.4*he+10.))
-        envelope = _ramp(abs(cross), 1., .67)*_ramp(length, 4.8*scale, 1.48*scale)
-        core = _ramp(abs(cross), 1., .68)*_ramp(length, 4.7*scale, 2.2*scale)
-        weight = q[ids, 10]*envelope*np.maximum(core, _ramp(shift, -.5, 1.2+noise*.68))
-        weight *= _ramp(error/limit, 1.35, .83)
-        keep = allow & (weight > .015)
+        xc, yc = np.rint(xy).astype(np.int32).T
+        col = xc[:, None]+dx
+        row = yc[:, None]+dy
+        distance = np.hypot(col-xy[:, 0:1], row-xy[:, 1:2])
+        i, j = np.nonzero(valid[:, None] & (distance < radius[:, None]+.5) &
+                          (col >= 0) & (col < w) & (row >= 0) & (row < h))
+        x, y = col[i, j], row[i, j]
+        r = radius[i]
+        z = np.clip((r+.5-distance[i, j])/np.maximum(.85, .45*r), 0., 1.)
+        weight = q[i, 7]*z*z*(3.-2.*z)
+        keep = domain[y, x] & (weight > .015)
         if not keep.any():
             continue
-        # Prefer the full flanks of a defocused strand over its narrower
-        # internal ridges, which would copy the dark core back into the sky.
-        score = weight*(1.-.22*np.minimum(1., error/limit))*(.82+.18*_ramp(shift, 0., he*.50+2.))
-        score *= .62+.38*_ramp(shift, 3., 20.)+.32*_ramp(he, 4., 17.)
-        records = np.empty(np.count_nonzero(keep), dtype=_FIELDS)
-        for name, values in zip(_FIELDS.names, (target, left, right, blend, weight, score)):
-            records[name] = values[keep]
+        score = weight*(1.+.25*_ramp(q[i, 4], 4., 30.))/scale**.25
+        records = np.empty(keep.sum(), dtype=_FIELDS)
+        values = y*w+x, ly[i]*w+lx[i], ry[i]*w+rx[i], q[i, 6], weight, score
+        for name, field in zip(_FIELDS.names, values):
+            records[name] = field[keep]
         yield _best(records)
 
 
@@ -466,7 +444,13 @@ def _measure(source, face, neighbours, checkpoint):
     except (OSError, ImportError, RuntimeError, ValueError, cv2.error):
         return _Plan('unavailable', '本地发肤分割不可用，已保留原图')
     checkpoint()
-    support = _support(stack, face, neighbours, source.alpha)
+    hands = ()
+    if np.count_nonzero(stack[..., 2] > 45) >= 10:
+        try:
+            hands = hand_masks.detect(source)
+        except (OSError, ImportError, RuntimeError, ValueError, cv2.error):
+            return _Plan('unavailable', '无法确认手部位置，已保留原图')
+    support = _support(stack, face, neighbours, source.alpha, hands, source)
     if isinstance(support, _Plan):
         return support
     domain, distance, span = support
@@ -479,7 +463,7 @@ def _measure(source, face, neighbours, checkpoint):
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)*255.
     chunks = []
     count = 0
-    for scale in (1, 2, 4, 8):
+    for scale in (1, 2, 4):
         checkpoint()
         if (scale > 1 and span/scale < 80) or min(h, w) < 16*scale:
             break
@@ -487,11 +471,11 @@ def _measure(source, face, neighbours, checkpoint):
         d = cv2.resize(distance, size, interpolation=cv2.INTER_LINEAR)/scale
         branch = cv2.resize(domain, size, interpolation=cv2.INTER_NEAREST)
         g = gray if scale == 1 else cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
-        candidates = _ridges(g, branch, d, span/scale, scale, checkpoint)
+        exterior = cv2.resize(stack[..., 0], size)
+        candidates = _ridges(g, branch, d, exterior, span/scale, scale, checkpoint, source)
         if candidates is None:
             continue
-        for selected in _instructions(candidates, scale, span, valid, gray.ravel(),
-                                      image.reshape(-1, 3), checkpoint):
+        for selected in _instructions(candidates, scale, valid, checkpoint):
             chunks.append(selected)
             count += len(selected)
             if count > 480000:
@@ -515,15 +499,15 @@ def _plan(doc, face, others, checkpoint):
         return _Plan('no_face', '缺少可靠的面部定位')
     neighbours = tuple(_box(o) for o in (others or ()))
     expected = face.get('face_count', 1)
-    if (not isinstance(expected, int) or expected > len(neighbours)+1 or
+    if (type(expected) is not int or not 1 <= expected <= len(neighbours)+1 or
             None in neighbours):
         return _Plan('overlap', '无法确认其他人物的位置，已保留原图')
     token = getattr(source, 'source_hash', '')
-    if len(token) != 64 or (source.alpha is not None and source.alpha.flags.writeable):
+    if len(token) != 64 or source.alpha is not None:
         return _measure(source, face, neighbours, checkpoint)
     points = np.asarray(face['landmarks'], np.float32)
     key = (token, source.width, source.height, bool(source.metadata.get('preview_only')),
-           source.alpha is not None, points.tobytes(), tuple(sorted(neighbours)))
+           points.tobytes(), tuple(sorted(neighbours)))
     model_runtime.register_close(close)
     # The inspector and a render often start together. Only one does the
     # expensive work; a queued render can still be cancelled while waiting.
@@ -624,9 +608,18 @@ def apply(doc, rgb, face, strength, others=(), checkpoint=lambda: None):
     if plan.edits is None:
         return rgb
     checkpoint()
-    current = rgb.reshape(-1, 3)
-    output = None
+    return _render(doc, rgb, plan, min(1., amount)*100., checkpoint)
+
+
+_TILE = 288
+_PIXEL = np.dtype([('t', 'i4'), ('ink', 'f4'), ('radius', 'f4')])
+
+
+def _tiles(doc, plan, w, h, checkpoint):
+    """Group the strokes once. Each donor halo needs at most eight neighbours."""
     mh, mw = plan.domain.shape
+    pitch = (w+_TILE-1)//_TILE
+    tiles = {}
     for batch in _project(plan, w, h, checkpoint):
         checkpoint()
         valid = np.ones(len(batch), bool)
@@ -634,28 +627,62 @@ def apply(doc, rgb, face, strength, others=(), checkpoint=lambda: None):
             idx = batch[field]
             if doc.alpha is not None:
                 valid &= doc.alpha.flat[idx] >= 1.
-            if (w, h) != plan.size:
-                # A preview pixel can cover part of the protected outline.
-                x = ((idx % w)*(mw/w)).astype(np.int32)
-                y = ((idx // w)*(mh/h)).astype(np.int32)
-                valid &= plan.domain[y, x] > 0
+            # The new grid must still have opaque background on both flanks.
+            x = ((idx % w+.5)*(mw/w)).astype(np.int32)
+            y = ((idx // w+.5)*(mh/h)).astype(np.int32)
+            valid &= plan.domain[y, x] > 0
         if not valid.any():
             continue
-        e = batch if valid.all() else batch[valid]
-        target = e['t']
-        left, right = current[e['l']], current[e['r']]
-        # Reject a newly introduced edge, e.g. a narrow local adjustment
-        # or a detail visible only at full resolution.
-        agreement = _ramp(np.max(abs(left-right), axis=1), .275, .145)
-        weight = e['w']*agreement*min(amount, 1.)
-        active = weight > 0
-        if not active.any():
+        rows = batch[valid]
+        left, right = rows['l'], rows['r']
+        pixels = np.empty(len(rows), dtype=_PIXEL)
+        pixels['radius'] = np.hypot(left % w-right % w, left // w-right // w)/2.44
+        pixels['ink'] = rows['sign']*rows['w']
+        pixels['t'] = target = rows['t']
+        tile = (target % w)//_TILE+pitch*((target // w)//_TILE)
+        order = np.argsort(tile)
+        for ids in np.split(order, np.flatnonzero(np.diff(tile[order]))+1):
+            row, col = divmod(int(tile[ids[0]]), pitch)
+            tiles.setdefault((row, col), []).append(pixels[ids])
+    return tiles
+
+
+def _render(doc, rgb, plan, strength, checkpoint):
+    """Reconstruct simultaneous traces in small windows, with donor overlap."""
+    h, w = rgb.shape[:2]
+    mh, mw = plan.domain.shape
+    tiles = _tiles(doc, plan, w, h, checkpoint)
+    result = None
+    for (row, col), parts in tiles.items():
+        checkpoint()
+        pixels = np.concatenate(parts) if len(parts) > 1 else parts[0]
+        r = float(np.clip(pixels['radius'].max(), 1.4, 15.))
+        halo = int(np.ceil(3.6*r+8))
+        y, x = np.divmod(pixels['t'], w)
+        a, b = max(0, x.min()-halo), max(0, y.min()-halo)
+        c, d = min(w, x.max()+1+halo), min(h, y.max()+1+halo)
+        region = np.s_[b:d, a:c]
+        ix = ((np.arange(a, c)+.5)*(mw/w)).astype(int)
+        iy = ((np.arange(b, d)+.5)*(mh/h)).astype(int)
+        allowed = plan.domain[iy[:, None], ix] > 0
+        if doc.alpha is not None:
+            allowed &= doc.alpha[region] >= 1.
+        ink = np.zeros(allowed.shape, np.float32)
+        for j in range(b//_TILE, (d-1)//_TILE+1):
+            for i in range(a//_TILE, (c-1)//_TILE+1):
+                for group in tiles.get((j, i), ()):
+                    yy, xx = np.divmod(group['t'], w)
+                    loc = (xx >= a) & (xx < c) & (yy >= b) & (yy < d)
+                    ink[yy[loc]-b, xx[loc]-a] = group['ink'][loc]
+        patch = stray_restore.paint(rgb[region], allowed, ink, -ink, r, strength)
+        if patch is None:
             continue
-        a = e['a'][:, None]
-        value = left*(1.-a)+right*a
-        mixed = current[target]+(value-current[target])*weight[:, None]
-        if output is None:
-            output = np.array(rgb, dtype=np.float32, order='C', copy=True)
-        output.reshape(-1, 3)[target[active]] = mixed[active]
+        u, v, delta = patch
+        u, v = u+a, v+b
+        core = (u//_TILE == col) & (v//_TILE == row)
+        if core.any():
+            if result is None:
+                result = rgb.copy()
+            result[v[core], u[core]] += delta[core]
     checkpoint()
-    return rgb if output is None else output
+    return rgb if result is None else result
