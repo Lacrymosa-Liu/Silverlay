@@ -1,8 +1,9 @@
 """Read-only inspection of a delivery selection, without another full decode."""
 from __future__ import annotations
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QEvent,Qt
+from PySide6.QtCore import QEvent,Qt,Slot
 from PySide6.QtWidgets import QSizePolicy,QWidget,QHBoxLayout,QVBoxLayout
 
 from .framing import final_size
@@ -14,6 +15,34 @@ def output_spec(settings):
     depth=settings.depth or (16 if kind=="TIFF" else 8)
     profile={"srgb":"sRGB","displayp3":"Display P3","adobergb":"Adobe RGB (1998)"}
     return f"{kind}   ·   {depth} bit   ·   {profile[settings.profile]}"
+
+
+def _header_size(path):
+    """Read only the upright size of a selected file outside the GUI thread."""
+    from . import engine
+    source=Path(path)
+    suffix=source.suffix.lower()
+    if suffix in engine.RAW_EXTENSIONS:
+        import rawpy
+        with engine._open_raw(source,rawpy) as raw:
+            sizes=engine._raw_sizes(raw)
+            w,h=sizes.iwidth or sizes.width,sizes.iheight or sizes.height
+            return (h,w) if getattr(sizes,"flip",0) in (5,6) else (w,h)
+    if suffix in engine.TIFF_EXTENSIONS:
+        import tifffile
+        with tifffile.TiffFile(source) as tif:
+            page=tif.pages[0]
+            w,h=page.imagewidth,page.imagelength
+            orientation=page.tags.valueof(274,1)
+    else:
+        from PIL import Image
+        with Image.open(source) as image:
+            w,h=image.size
+            # PNG getexif() can read the full bitmap. Inspect header tags only.
+            orientation=1
+            if image.format!="PNG" or "exif" in image.info:
+                orientation=image.getexif().get(274,1)
+    return (h,w) if orientation in (5,6,7,8) else (w,h)
 
 
 class DeliveryPreview(QWidget):
@@ -28,6 +57,8 @@ class DeliveryPreview(QWidget):
         self.path=None
         self.index=0
         self.selection=None
+        self._sizes={}
+        self._reading=None
         compact=dialog.settings_scroll is not None
         layout=QVBoxLayout(self)
         layout.setContentsMargins(10,10,10,12)
@@ -106,6 +137,8 @@ class DeliveryPreview(QWidget):
         pix=self.owner.thumbs.get(path)
         if pix is None:
             self.photo.setText("此图无法预览" if path in self.owner.thumbs.errors else "正在读取…")
+            if path in self.owner.thumbs.errors and self.size_label.text():
+                self.size_label.setText("请核对原片")
             return
         ratio=self.devicePixelRatioF()
         fitted=pix.scaled(round(self.photo.width()*ratio),round(self.photo.height()*ratio),
@@ -124,14 +157,49 @@ class DeliveryPreview(QWidget):
               else "原片    "+Path(item.path).name)
         self.name.setText(self.name.fontMetrics().elidedText(name,Qt.TextElideMode.ElideMiddle,246))
         self.name.setToolTip(name)
-        limit=settings.max_edge
-        size=f"长边不超过 {limit} px" if limit else "按编辑后的原尺寸"
-        if self.path==self.owner.current_path and self.owner.doc is not None:
-            w,h=final_size(*self.owner.source_size(),self.owner.portrait.get("frame"))
-            if limit and max(w,h)>limit:
-                scale=limit/max(w,h)
-                w,h=max(1,round(w*scale)),max(1,round(h*scale))
-            size=f"成片    {w} × {h} px"
-        self.size_label.setText(size)
+        self._limit=settings.max_edge
+        self._show_size()
         self.output.setText(output_spec(settings))
         self.status.setText("另附可编辑配方" if settings.sidecar else "仅导出照片")
+
+    def _show_size(self):
+        path=self.path
+        if path in self.owner.thumbs.errors:
+            self.size_label.setText("请核对原片")
+            return
+        limit=self._limit
+        if path==self.owner.current_path and self.owner.doc is not None:
+            size=self.owner.source_size()
+            state=self.owner.portrait
+            title="成片"
+        else:
+            meta=self.owner.info_cache.get(path,{})
+            if meta.get("original_width") and meta.get("original_height"):
+                size=meta["original_width"],meta["original_height"]
+            else:
+                if path not in self._sizes and self._reading is None:
+                    from .ui import Job
+                    self._reading=Job(path,partial(_header_size,path))
+                    self._reading.signals.result.connect(self._size_ready)
+                    self.owner.thumbs.pool.start(self._reading)
+                size=self._sizes.get(path)
+            if not size:
+                self.size_label.setText(f"长边不超过 {limit} px" if limit else "按编辑后的原尺寸")
+                return
+            pair=self.owner.states.get(path,{}).get("snapshot")
+            state=pair[1] if pair else {}
+            title="预计"
+        w,h=final_size(*size,state.get("frame"))
+        if limit and max(w,h)>limit:
+            scale=limit/max(w,h)
+            w,h=max(1,round(w*scale)),max(1,round(h*scale))
+        self.size_label.setText(f"{title}    {w} × {h} px")
+
+    @Slot(object,object,object)
+    def _size_ready(self,path,size,error):
+        self._reading=None
+        self._sizes[path]=size
+        # Paging can overtake an in-flight read. Only the latest selection
+        # should start another read, using the latest valid export settings.
+        if self.path and self.size_label.text():
+            self._show_size()

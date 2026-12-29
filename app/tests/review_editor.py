@@ -5,6 +5,8 @@ The output includes identifiable screenshots and finished photos. Keep it privat
 Pass one image for an individual export, two or more for the library and sync dialog.
 With --apply-series, apply just the film, then match the master light. Exercise
 batch undo and redo before export. No edits are written to the input files.
+The export check inspects each target in the dialog, then compares the displayed
+dimensions with the files written by the queue, including non-current photos.
 Use --live to record actual canvas updates while dragging. Event times measure
 new images handed to Qt, not hardware refresh or display FPS.
 Use --trial-stock gold_200 to time the selected stock from the welcome screen,
@@ -185,6 +187,26 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         click(window.undo_button)
         settle()
 
+    delivery_sizes = {}
+
+    def inspect_delivery(dialog):
+        p = dialog.preview
+        master = window.current_path
+        for index, path in enumerate(dialog.delivery_paths()):
+            if index:
+                click(p.next)
+            assert p.path == path and window.current_path == master
+            wait_for(lambda: p._reading is None and (not p.photo.pixmap().isNull() or path in window.thumbs.errors))
+            assert not p.photo.pixmap().isNull() and "×" in p.size_label.text()
+            delivery_sizes[path] = p.size_label.text()
+            if index == 1:
+                if dialog.settings_scroll:
+                    QTest.keyClick(dialog.settings_scroll, Qt.Key.Key_PageDown)
+                    app.processEvents()
+                for field in (p.photo, p.position, p.size_label, p.output, p.status, dialog.ok):
+                    assert field.visibleRegion().boundingRect().size() == field.size()
+                capture("12-next", dialog)
+
     def modal(button, kind, name, export=False, prepare=None, accept=None):
         # Use the actual modal event loop. Record callback errors outside Qt.
         def inspect():
@@ -197,6 +219,7 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
                     prepare(dialog)
                 capture(name, dialog)
                 if export:
+                    inspect_delivery(dialog)
                     click(dialog.ok)
                 elif accept:
                     click(accept(dialog))
@@ -479,9 +502,11 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         with Image.open(row["output"]) as photo:
             photo.load()
             assert list(photo.size) == row["size"] and photo.info.get("icc_profile")
+            size_text = delivery_sizes[row["source"]]
+            assert f"{photo.width} × {photo.height} px" in size_text, (row["number"], size_text, photo.size)
             # ICC creation timestamps can vary between otherwise identical exports.
             rgb = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
-        report["exported"].append(dict(number=row["number"], size=row["size"], rgb=rgb,
+        report["exported"].append(dict(number=row["number"], size=row["size"], preview=size_text, rgb=rgb,
                                        seconds=row["seconds"]))
 
 

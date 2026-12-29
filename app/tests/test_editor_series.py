@@ -325,6 +325,113 @@ def test_export_names_do_not_expand_the_dialog_or_survive_anonymous_mode(app, st
     assert not errors
 
 
+def test_delivery_dimensions_follow_orientation_crop_and_latest_target(app, studio, paths, monkeypatch):
+    from pathlib import Path
+    from threading import Event
+
+    from PIL import Image
+    from qingying import delivery_ui, framing
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    for i, (ending, size, orientation) in enumerate(
+            [(".jpg", (480, 320), 6), (".png", (580, 410), 8), (".tif", (200, 800), 1)], 1):
+        paths[i] = str(Path(paths[i]).with_suffix(ending))
+        exif = Image.Exif()
+        exif[274] = orientation
+        Image.new("RGB", size).save(paths[i], exif=exif)
+    open_set(app, w, paths)
+    # Use the dimensions from an already visited photo and its stored crop.
+    w.focus_path(paths[2])
+    settle(app, w)
+    w.portrait["frame"] = {**framing.default_frame(), "turns": 1, "bounds": [0, 0, 1, .5]}
+    w.commit()
+    w.focus_path(paths[0])
+    settle(app, w)
+    w.select_visible(force=True)
+    wait_for(app, lambda: not w.thumbs.pending and w.thumbs.active is None)
+    entered, resume = Event(), Event()
+    calls = []
+    read = delivery_ui._header_size
+
+    def slow(path):
+        calls.append(path)
+        if path == paths[1]:
+            entered.set()
+            assert resume.wait(8)
+        return read(path)
+
+    monkeypatch.setattr(delivery_ui, "_header_size", slow)
+    d = ExportPanel(w)
+    d.show()
+    try:
+        p = d.preview
+        click(app, p.next)
+        wait_for(app, entered.is_set)
+        click(app, p.next)
+        assert "580 × 205" in p.size_label.text()
+        click(app, p.next)
+        d.resize_check.setChecked(True)
+        d.resize_px.setValue(300)
+        resume.set()
+        wait_for(app, lambda: "75 × 300" in p.size_label.text())
+        click(app, p.previous)
+        assert "300 × 106" in p.size_label.text()
+        click(app, p.previous)
+        assert "200 × 300" in p.size_label.text()
+        d.resize_px.setValue(800)
+        d.template.setText("print-{num}")
+        assert "320 × 480" in p.size_label.text()
+        assert calls == [paths[1], paths[3]]
+        assert d.delivery_paths() == paths and w.current_path == paths[0]
+    finally:
+        resume.set()
+        d.close()
+    assert not errors
+
+
+def test_delivery_size_header_reader_never_loads_the_png_raster(tmp_path, monkeypatch):
+    from PIL import Image, PngImagePlugin
+    from qingying.delivery_ui import _header_size
+
+    plain, tagged = tmp_path/"plain.png", tmp_path/"portrait.png"
+    exif = Image.Exif()
+    exif[274] = 8
+    image = Image.new("RGB", (450, 300))
+    image.save(plain)
+    image.save(tagged, exif=exif)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Unexpected pixel decode")
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", unexpected)
+    assert _header_size(plain) == (450, 300)
+    assert _header_size(tagged) == (300, 450)
+
+
+def test_delivery_can_check_a_raw_pair_without_changing_the_gallery_master(app, capture):
+    from qingying.dialogs import ExportPanel
+
+    w, raw, jpeg = capture
+    w.selected = {raw, jpeg}
+    w._selection_ui()
+    master = w.current_path
+    d = ExportPanel(w)
+    d.show()
+    try:
+        p = d.preview
+        if p.path != raw:
+            click(app, p.next)
+        assert p.path == raw
+        wait_for(app, lambda: "576 × 384" in p.size_label.text())
+        d.resize_check.setChecked(True)
+        d.resize_px.setValue(230)
+        assert "230 × 153" in p.size_label.text()
+        assert w.current_path == master and d.delivery_paths() == w.selected_paths()
+    finally:
+        d.close()
+
+
 def test_only_an_explicit_click_opens_the_chosen_delivery_folder(app, studio, paths, tmp_path, monkeypatch):
     from PySide6.QtGui import QDesktopServices
     from qingying import batch
