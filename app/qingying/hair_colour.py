@@ -475,6 +475,149 @@ def _crossing_delta(y, mask, scale, field):
     return -residual * mix, mix, 1.66 * step, abs(support)
 
 
+def _ridge_links(shape, indices, tangent, value, score, offset):
+    """Find one continuation on each side of a subpixel crest."""
+    h, w = shape
+    n = len(indices) - 1
+    labels = np.zeros(shape, np.int32)
+    labels.flat[indices[1:]] = np.arange(1, n + 1, dtype=np.int32)
+    x, y = tangent
+    col, row = indices % w, indices // w
+    u = col.astype(np.float32) - offset * y
+    v = row.astype(np.float32) + offset * x
+    across = (abs(x) < abs(y)).astype(np.int32)
+    den = np.maximum(np.maximum(abs(x), abs(y)), .6)
+
+    def step(sign):
+        # A short hop can clear an interruption. Reject polarity changes,
+        # sharp turns, and sideways jumps onto a neighbouring fibre.
+        best, node = np.zeros_like(x), np.zeros_like(col)
+        for distance, weight in ((2., 1.), (3., .9)):
+            i = col + np.rint(sign * distance * x / den).astype(np.int32)
+            j = row + np.rint(sign * distance * y / den).astype(np.int32)
+            for delta in (0, -1, 1):
+                ii = np.clip(i + delta * across, 0, w - 1)
+                jj = np.clip(j + delta * (1 - across), 0, h - 1)
+                nxt = labels[jj, ii]
+                dx, dy = u[nxt] - u, v[nxt] - v
+                dot = x * x[nxt] + y * y[nxt]
+                sense = np.sign(dot)
+                lateral = dx * (y + sense * y[nxt]) - dy * (x + sense * x[nxt])
+                same = (nxt > 0) & (value * value[nxt] > 0.) & (sign * (x * dx + y * dy) > .41)
+                quality = (.39 + .61 * score[nxt]) * view.smooth((abs(dot) - .72) / .23)
+                quality *= view.smooth((1.27 - .5 * abs(lateral)) / .97) * same * weight
+                node = np.where(quality > best, nxt, node)
+                best = np.maximum(quality, best)
+        # Store both travel directions. The eigenvector can flip sign
+        # between the two endpoints. Index 0 terminates either path.
+        forward = sign * (x * x[node] + y * y[node]) > 0.
+        return (node + n * (forward & (node > 0)))[1:], best[1:]
+
+    left, p = step(-1.)
+    right, q = step(1.)
+    link = np.r_[np.int32(0), left, right]
+    gain = .978 * view.smooth((np.r_[np.float32(0.), p, q] - .08) / .64)
+    return link, gain
+
+
+def _behind_crest(y, mask, indices, tangent):
+    """Estimate the underlying double-angle axis outside the ridge footprint."""
+    g = cv2.GaussianBlur(y, (0, 0), 1.18)
+    gx = cv2.Sobel(g, -1, 1, 0, scale=.125)
+    gy = cv2.Sobel(g, -1, 0, 1, scale=.125)
+    energy = gx * gx + gy * gy
+    w = mask * mask / (energy + .15)
+    tensor = np.dstack(((gy * gy - gx * gx) * w, -2. * gx * gy * w, energy * w))
+    tensor = cv2.boxFilter(tensor, -1, (11, 11))
+    tx, ty = tangent
+    row, col = np.divmod(indices, y.shape[1])
+
+    def packed(a):
+        # Both dimensions of OpenCV's remap must be below 32767.
+        return np.pad(a, (0, -len(a) % 256)).reshape(-1, 256)
+
+    def side(distance):
+        x = packed(col.astype(np.float32) - distance * ty)
+        z = packed(row.astype(np.float32) + distance * tx)
+        result = cv2.remap(tensor, x, z, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        a, b, c = result.reshape(-1, 3)[:len(indices)].T
+        return a / (c + .043), b / (c + .043)
+
+    a, b = side(-7.9)
+    c, d = side(7.9)
+    r, s = .5 * (a + c), .5 * (b + d)
+    mag = np.hypot(r, s)
+    m1, m2 = np.hypot(a, b), np.hypot(c, d)
+    agreement = (a * c + b * d) / np.maximum(m1 * m2, .012)
+    reliable = view.smooth((np.minimum(m1, m2) - .03) / .15) * view.smooth((mag - .10) / .2)
+    reliable *= view.smooth((agreement + .12) / .71)
+    return r / np.maximum(.005, mag), s / np.maximum(.005, mag), reliable
+
+
+def _trace_locks(y, mask, field, axes, ridge, sharp, texture, at):
+    """Trace narrow outliers through turns where they bias the local field."""
+    ax, ay, local = axes
+    tx, ty, _ = field
+    plus, minus = at(ridge, -ay, ax), at(ridge, ay, -ax)
+    on = (mask > .55) & (local > .37) & (abs(ridge) > .82) & (sharp > 1.45 + .94 * texture)
+    on &= (ridge * ridge >= ridge * plus) & (ridge * ridge >= ridge * minus)
+    on &= (sharp > 2.6 * texture + 1.) | (abs(tx * ay - ty * ax) > .10)
+    points = np.flatnonzero(on).astype(np.int32)
+    dest = np.zeros((*y.shape, 4), np.float32)
+    if not len(points):
+        return dest
+    indices = np.r_[np.int32(0), points]
+
+    def take(a):
+        return np.take(a, indices)
+
+    x, z = take(ax), take(ay)
+    value, a, b = take(ridge), take(plus), take(minus)
+    score = view.smooth((abs(value) - .49) / .75) * view.smooth((take(local) - .30) / .34)
+    # Fit a parabola to the signed normal samples on the original.
+    offset = np.clip((a - b) * np.sign(value) / np.maximum(.15, 2. * abs(2. * value - a - b)), -.5, .5)
+    link, gain = _ridge_links(y.shape, indices, (x, z), value, score, offset)
+    u, v, trust = _behind_crest(y, mask, indices, (x, z))
+    h, k = x * x - z * z, 2. * x * z
+    sine = np.sqrt(np.maximum(0., .5 - .5 * (h * u + k * v)))
+    peak, tex = take(sharp), take(texture)
+    isolated = view.smooth((peak - 1.9 * tex) / (1.95 * tex + 1.2))
+    oblique = view.smooth((abs(x * take(ty) - z * take(tx)) - .15) / .26)
+    seed = trust * view.smooth((sine - .17) / .31) * np.maximum(oblique, .53 * isolated) * score
+
+    # Each pass doubles the arc length. Accumulate the background axes
+    # and their weights in both directions, counting the centre only once.
+    obs = np.stack((np.ones_like(x), seed, seed * u, seed * v, isolated, h, k, oblique, peak), axis=1)
+    obs[0] = 0.
+    carry = np.concatenate((obs, obs[1:]))
+    for _ in range(4):
+        carry += gain[:, None] * carry[link]
+        gain *= gain[link]
+        link = link[link]
+    pooled = carry[:len(obs)] - obs
+    pooled[1:] += carry[len(obs):]
+    count, vote, u, v, single, cos2, sin2, errors, light = pooled.T
+    confidence = np.hypot(u, v)
+    u /= np.maximum(.01, confidence)
+    v /= np.maximum(.01, confidence)
+    sine = np.sqrt(np.maximum(0., .5 - .5 * (h * u + k * v)))
+    inv = 1. / (count + .01)
+    straight = np.hypot(cos2, sin2) * inv
+    stable = view.smooth((straight - .62) / .24) * view.smooth((count - 5.) / 5.)
+    stable *= view.smooth((confidence / (vote + .05) - .34) / .44)
+    distinct = view.smooth((single * inv - .25) / .43)
+    crossing = view.smooth((errors * inv - .075) / .25) * view.smooth((vote - .85) / 1.8)
+    # A long isolated crest can pull even the neighbouring axes towards
+    # itself. Still require evidence that the enclosing locks agree.
+    sustained = view.smooth((light * inv - 11.) / 9.) * view.smooth((count - 9.) / 5.)
+    sustained *= view.smooth((single * inv - .52) / .33) * view.smooth((vote - .32) / .71)
+    amount = stable * distinct * np.maximum(crossing, sustained) * view.smooth((sine - .22) / .30)
+    amount *= .25 + .75 * score
+    signals = np.stack((np.ones_like(x), .5 + .5 * u, .5 * v, sine), axis=-1)
+    dest.reshape(-1, 4)[points] = (signals * (1.47 * amount[:, None]))[1:]
+    return dest
+
+
 def _slant_support(y, mask, scale, field):
     """Isolate coherent oblique crests between similarly oriented locks."""
     tx, ty, coh = field
@@ -521,7 +664,9 @@ def _slant_support(y, mask, scale, field):
     vx /= norm
     vy /= norm
     sine = abs(ax * vy - ay * vx)
-    info = np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
+    paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture, at)
+    strength = np.maximum(0., strength - paths[..., 0])
+    info = paths + np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
     return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62)), local * abs(ax * ty - ay * tx)
 
 
@@ -534,8 +679,6 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     picked = np.maximum(view.smooth((transverse - .085) / .28), view.smooth((vote - .54) / .33))
     base = base * picked
     opacity = opacity * picked
-    guard = cv2.erode(mask, np.ones((35, 35), np.uint8))
-    blend = view.smooth((support - .035) / .12) * view.smooth((guard - .1) / .5)
     tx, ty, _ = field
     # Along a near-perpendicular crossing a short fixed span suffices.
     # Move the endpoints of a shallow crossing past its two shoulders.
@@ -543,11 +686,19 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     dx = cv2.Sobel(support, -1, 1, 0, scale=1.62**2 / 8.)
     dy = cv2.Sobel(support, -1, 0, 1, scale=1.62**2 / 8.)
     vx, vy = u * tx + r * ty, r * tx + (support - u) * ty
+    sine = np.clip(rate / (support + .0001), .23, 1.)
+    # A short bridge can approach a rim more closely than a slanted
+    # one. Bound the longest sample before steering to avoid crossing
+    # any holes, including alpha cutouts and other people's hair.
+    reach = 3.4 / sine + cv2.magnitude(dx, dy) / ((support + .002) * sine * sine)
+    reach = np.clip(reach, step, 17.)
+    distance = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)
+    guard = view.smooth((distance - reach) / 3.5) * view.smooth((mask - .51) / .36)
+    blend = view.smooth((support - .035) / .12) * guard
     steer = view.smooth(blend * 4.)
     norm = np.maximum(cv2.magnitude(vx, vy), .001)
     tx = tx + steer * (vx / norm - tx)
     ty = ty + steer * (vy / norm - ty)
-    sine = np.clip(rate / (support + .0001), .23, 1.)
     offset = (dx * tx + dy * ty) / ((support + .002) * sine * sine)
     span = 3.4 / sine
     left = step + steer * (np.clip(span - offset, 1.55, 17.) - step)
@@ -838,8 +989,13 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     pad = round(scale * (42 if values.get("hair_lustre") else 26)) + 4
     if groom:
         pad = max(pad, 32, round(35 * scale) + 4)
+    rim = pad
     if values.get("hair_silk"):
-        pad = max(pad, 55, round(44 * scale) + 10)
+        # Fifteen links on each side, up to four pixels per hop, plus
+        # the field, crossing and lock predictors. Beyond the boundary
+        # of all hair the shorter support of the local filters suffices.
+        rim = max(pad, 55, round(44 * scale) + 10)
+        pad = max(110, round(40 * scale) + 76)
     for row in range(0, h, 416):
         checkpoint()
         stop = min(h, row + 416)
@@ -865,7 +1021,14 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
                     x0, y0 = col + x, row + y
                     x1, y1 = x0 + dx, y0 + dy
                 a, b = max(0, x0 - pad), max(0, y0 - pad)
-                sl = np.s_[b:min(h, y1 + pad), a:min(w, x1 + pad)]
+                end_x, end_y = min(w, x1 + pad), min(h, y1 + pad)
+                if pad > rim:
+                    x, y, dx, dy = cv2.boundingRect(m[b:end_y, a:end_x])
+                    end_x = min(end_x, a + x + dx + rim)
+                    end_y = min(end_y, b + y + dy + rim)
+                    a += max(0, x - rim)
+                    b += max(0, y - rim)
+                sl = np.s_[b:end_y, a:end_x]
                 edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
                                t[sl].astype(np.float32) / 255., d, values, scale,
                                None if exclude is None else exclude[sl])

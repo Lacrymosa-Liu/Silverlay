@@ -167,6 +167,37 @@ def test_oblique_crest_is_repaired_to_both_shoulders_in_luminance_and_colour(sca
     np.testing.assert_allclose(silk(src + strand, 50.), (src + strand + edited) * .5, atol=1.e-5)
 
 
+@pytest.mark.parametrize("sign", [-1., 1.])
+@pytest.mark.parametrize("scale, slope, width, frequency, bend", [
+    (.68, .64, 1.20, .62, 0.), (.68, .63, 1.24, .88, .003), (1.6, .37, .86, .82, 0.),
+])
+def test_crossing_a_curved_lock_does_not_leave_a_row_of_bright_or_dark_stubs(
+        sign, scale, slope, width, frequency, bend):
+    y, x = np.indices((198, 246), np.float32)
+    y -= 100.
+    x -= 122.
+    u = x + 12. * np.sin(.016 * y) + 2. * np.cos((x + .25 * y) * .06)
+    v = y - u * .12
+    # The crossing changes angle relative to a bundle. Near the turn its
+    # local contrast is strong enough to steer the measured tangent.
+    body = 2.1 * np.sin(.23 * u) + 3. * np.cos(.37 * u + .3 * np.sin(u))
+    hair_y = 3.6 * np.cos(frequency * u + .2 * np.cos(.41 * u)) + .9 * np.cos(1.26 * u - .2 * np.sin(v * .22))
+    light = 7. * np.exp(-.5 * np.square((y - .22 * x) / 35.))
+    base = 31. + body + hair_y + light * (.58 + .27 * np.cos(.41 * u))
+    axis = x - y * slope - bend * y * y - 5.
+    wire = sign * 24. * np.exp(-.5 * np.square(axis / width))
+    settings = {"hair_silk": 100.}
+    error = abs(_flow(base + wire, scale=scale, values=settings)
+                - _flow(base, scale=scale, values=settings))
+    body = (abs(y) < 68.) & (abs(axis) < 3.5)
+    assert error[body].mean() < .24 * abs(wire[body]).mean()
+    # A low average can conceal two untouched tips.
+    for section in (y < -27., abs(y) <= 27., y > 27.):
+        region = section & body
+        assert error[region].mean() < .56 * abs(wire[region]).mean()
+    assert np.percentile(error[(abs(y) < 68.) & (abs(axis) > 6.)], 99.) < .2
+
+
 def test_crossing_cannot_sample_colour_through_a_gap_or_repaint_an_aligned_stripe():
     y, x = np.indices((165, 192), np.float32)
     u = x + .16 * y

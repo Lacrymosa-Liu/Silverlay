@@ -662,3 +662,28 @@ With the 76903c4 engine, the 50 setting on **dev18/006**, 100 on
 Checked the saved panels. The CPU Qt and MCP previews matched as did the
 native PNG exports. These exercise the actual controls, undo/redo, recipe
 save and reopen. Render consistency alone does not certify appearance.
+
+### Following individual crossings through a turn
+
+Replayed **challenge8** and **curlnative** at original dimensions with
+`--looks silk50,silk`. The new path vote follows signed subpixel crests,
+checks the two surrounding tangents, and stops at incompatible turns.
+The replacement samples still come from this lock on the same image.
+The longer reach is limited by distance to holes in the matte.
+
+| Marked strand | Earlier 100 | Path vote 50 | Path vote 100 |
+| --- | ---: | ---: | ---: |
+| challenge8/004 upper arc | 90.7% | 60.7% | 22.7% |
+| challenge8/004 convergence, inspect | 95.2% | 77.0% | 54.6% |
+| curlnative/003 light diagonal | 40.7% | 57.0% | 23.3% |
+| curlnative/006 inner / outer | 43.2 / 48.3% | 54.7 / 56.1% | 21.9 / 21.9% |
+| curlnative/006 upper turn, protect | 87.3% | 90.0% | 83.0% |
+| curlnative/006 middle, protect | 100.9% | 100.7% | 101.0% |
+
+Entries measure remaining source contrast. Earlier runs are bdd4cdf
+(challenge) and 76903c4 (curl). Inspect at 1:1. Some short remnants on
+the backlit edge survive, and the upper turn loses some strength. The
+six curl portraits still look similar at thumbnail scale. The path search
+also costs time at export. Of six signed synthetic crossings on curved
+hair, four failed on 76903c4. All six pass with the path vote, including
+the separate end checks. The hair suite passed 314 tests on CPU.
