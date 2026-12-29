@@ -279,3 +279,56 @@ def test_fill_protects_coloured_specular_next_to_a_brighter_white(monkeypatch, l
     assert .90 < result[22, 24].max() < .998
     assert result[22, 24].argmax() == np.argmax(light)
     assert np.max(result[0, -1]) < .999
+
+
+def test_large_raw_balance_reuses_the_desktop_decode_only_on_reduced_inputs(monkeypatch):
+    source = frame(ramp(.13, .45, (32, 3650)), raw=True, original_width=3650, original_height=32)
+    source.path = "image.dng"
+    source.source_hash = "d" * 64
+    small = engine.prepare_preview(source, 1800)
+    camera = frame(ramp(.30, .53, (16, 1800)), raw=True, preview_only=True,
+                   original_width=3650, original_height=32)
+    camera.path, camera.source_hash = source.path, source.source_hash
+    calls = []
+
+    def decode(path, edge):
+        calls.append((path, edge))
+        return camera
+
+    monkeypatch.setattr(engine, "load_proxy", decode)
+    assert auto_meter.editor_reference(source) is source
+    assert auto_meter.editor_reference(camera) is camera
+    assert not balance(small, 0)["patch"]
+    assert not balance(small, include_light=False)["patch"]
+    analysis.analyze_document(small, intent="portrait", include_face=False)
+    assert not calls
+    for detail in (False, True):
+        def command(doc):
+            return analysis.analyze_document(doc, intent="balance", include_detail=detail,
+                                             include_face=False)
+        assert command(small)["patch"] == command(camera)["patch"]
+    assert calls == [(source.path, 1800)]
+    assert small.source_hash == camera.source_hash
+    assert not small.metadata.get("preview_only")
+
+
+def test_balance_refuses_a_changed_raw_instead_of_using_another_photos_meter(monkeypatch):
+    preview = frame(ramp(.08, .28), raw=True, original_width=6000, original_height=4000)
+    preview.path, preview.source_hash = "camera.nef", "a" * 64
+    other = frame(ramp(.45, .75), raw=True, preview_only=True)
+    other.source_hash = "b" * 64
+    monkeypatch.setattr(engine, "load_proxy", lambda path, edge: other)
+    with pytest.raises(ValueError, match="原片内容已变更"):
+        balance(preview)
+    assert not hasattr(preview, "_balance_reference")
+
+
+@pytest.mark.parametrize("case", ["jpeg", "small_raw", "manual_kelvin", "memory"])
+def test_meter_reference_never_reopens_an_unrelated_document(monkeypatch, case):
+    doc = frame(ramp(.10, .38), raw=case != "jpeg", original_height=3200,
+                original_width=3400 if case == "small_raw" else 4800,
+                raw_decoded_kelvin=5200 if case == "manual_kelvin" else 0)
+    if case != "memory":
+        doc.path, doc.source_hash = "camera.dng", "a" * 64
+    monkeypatch.setattr(engine, "load_proxy", lambda *args: pytest.fail("unexpected decode"))
+    assert auto_meter.editor_reference(doc) is doc

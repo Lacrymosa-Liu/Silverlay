@@ -255,6 +255,9 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     face = state.get("face")
     if scope not in ("full","shape","makeup","outline"):
         raise ValueError("未识别的精修范围")
+    if intent=="balance" and scope=="full" and strength and (include_light or include_detail):
+        from .auto_meter import editor_reference
+        doc=editor_reference(doc)
     proxy = engine.prepare_preview(doc,1100)
     (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
      noise,color_noise,focus,vivid)=_measure(doc,proxy,state)

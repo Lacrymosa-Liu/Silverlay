@@ -197,29 +197,45 @@ def run(args):
         else:
             checks.append(("auto", "balance"))
         if args.only:
+            checks.insert(0, ("source", "base"))
+            checks.append(("auto", "balance_detail"))
+            checks.extend(("auto", "balance_" + key) for _, key in looks)
             checks.extend((group, key + "_ae") for group, key in films)
             checks.extend([("wb", "wb_auto"), ("wb", "wb_pick")])
         for group, key in checks:
             if args.only and key not in args.only:
                 continue
             t0 = time.monotonic()
-            if group == "auto":
+            if group == "source":
+                updated = rpc.structured("get_parameters", {})
+            elif group == "auto":
                 window.reset()
                 wait(app, window, errors)
                 window.dir_actions["full"].click()
-                window.auto_intent.setCurrentIndex(window.auto_intent.findData(key))
+                window.auto_intent.setCurrentIndex(window.auto_intent.findData("balance"))
                 window.just_person.setChecked(False)
+                detail = key != "balance"
                 for name, control in window.auto_checks.items():
-                    control.setChecked(name == "include_light")
+                    control.setChecked(name == "include_light" or (detail and name == "include_detail"))
                 window.balanced_strength.number.setValue(85)
                 window.apply_auto()
                 wait(app, window, errors)
                 options = window._choices()
                 assert options["intent"] == "balance" and options["include_light"]
-                assert not (options["include_face"] or options["include_detail"])
+                assert not options["include_face"] and options["include_detail"] == detail
                 rev = rpc.structured("open_photo", dict(path=path, expected_revision=rev))["revision"]
                 updated = rpc.structured("apply_auto", dict(expected_revision=rev, **options))
-                assert updated["analysis"]["patch"] == window.last_report[path]["patch"]
+                remote = updated["analysis"]["patch"]
+                local = window.last_report[path]["patch"]
+                assert remote == local, (key, (window.doc.width, window.doc.height),
+                                         window.doc.metadata.get("preview_only"), remote, local)
+                if key.startswith("balance_auto_"):
+                    style = key.removeprefix("balance_")
+                    card(app, window, "filter", style)
+                    wait(app, window, errors)
+                    patch = {"filter_style": style, "filter_amount": 80.}
+                    updated = rpc.structured("set_parameters", dict(
+                        expected_revision=updated["revision"], patch=patch, reset=False))
             elif group == "wb":
                 # MCP exposes the editable parameters, not the canvas picker.
                 patch = white_balance(app, window, errors, args.id, key)
@@ -249,6 +265,8 @@ def run(args):
             rpc.structured("export_photo", dict(expected_revision=rev, path=str(right), depth=args.depth,
                                                 profile="srgb", max_edge=args.edge))
             reports[key] = compare(left, right, args.depth)
+            if group == "auto":
+                reports[key]["patch"] = window.last_report[path]["patch"]
             if group == "wb" or args.kelvin:
                 reports[key]["wb"] = {k: window.params[k] for k in ("raw_kelvin", "temperature", "tint")}
             print(args.id, key, reports[key]["size"], "exact RGB", round(time.monotonic()-t0, 2), "s", flush=True)
@@ -267,11 +285,12 @@ def main():
     parser.add_argument("--id", default="w1")
     parser.add_argument("--depth", type=int, choices=[8, 16], default=8)
     parser.add_argument("--edge", type=int, default=None)
-    parser.add_argument("--only", nargs="+", help="Style IDs, film IDs with _ae, balance, wb_auto or wb_pick")
+    parser.add_argument("--only", nargs="+", help="base, style IDs, films with _ae, balance, "
+                        "balance_detail, balance_auto_*, wb_auto or wb_pick")
     parser.add_argument("--kelvin", type=int, help="Enter a manual RAW temperature before testing styles")
     args = parser.parse_args()
     if args.kelvin is not None and (not 2000 <= args.kelvin <= 12000 or
-                                    set(args.only or []) & {"balance", "wb_auto", "wb_pick"}):
+                                    any(key.startswith(("balance", "wb_")) or key == "base" for key in args.only or [])):
         parser.error("Use 2000 to 12000 K with a digital direction or film")
     args.out = args.out.resolve()
     if args.out.is_relative_to(APP.parent):

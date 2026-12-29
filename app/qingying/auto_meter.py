@@ -13,6 +13,34 @@ import numpy as np
 from . import engine
 
 _Y = np.array([.2126, .7152, .0722], np.float32)
+_EDITOR_EDGE = 1800
+
+
+def editor_reference(doc):
+    """Match desktop and batch RAW metering on a full-backed preview.
+
+    A resized full demosaic and a reduced RAW decode can disagree,
+    particularly in low light. Cache only on this preview, never globally.
+    A caller explicitly supplying a native document retains native metering.
+    """
+    meta = doc.metadata
+    if (not meta.get("raw") or meta.get("preview_only") or meta.get("raw_decoded_kelvin")
+            or not doc.path or len(doc.source_hash) != 64):
+        return doc
+    # Use the recorded dimensions, independent of whether the full
+    # document behind a reduced preview is still alive.
+    edge = max(meta.get("original_width", 0), meta.get("original_height", 0))
+    # engine._read_raw uses a reduced sensor decode only above this size.
+    if edge < 2 * _EDITOR_EDGE or max(doc.width, doc.height) >= edge:
+        return doc
+    cached = getattr(doc, "_balance_reference", None)
+    if cached is not None and cached.source_hash == doc.source_hash:
+        return cached
+    preview = engine.load_proxy(doc.path, _EDITOR_EDGE)
+    if preview.source_hash != doc.source_hash:
+        raise ValueError("原片内容已变更，无法进行自动光色校正")
+    doc._balance_reference = preview
+    return preview
 
 
 def _ramp(value, low, high):

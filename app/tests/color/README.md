@@ -544,3 +544,35 @@ The other eight mobile/daylight and 15 previous natural RAWs retained
 all 138 digital outputs. At matching crops the darker clothing and night
 faces still show source noise. The grade limits additional saturation,
 without enabling denoise or smoothing the source. 147 tests passed.
+
+## RAW Balance integration boundary
+
+On hp109 at 31f7786 the desktop and stdio produced identical unedited
+and Studio images. Automatic Balance diverged. The desktop and batch
+commands used an 1800 px RAW proxy but MCP used an 1800 px resize of
+the full decode. Exposure differed (+0.30 vs +0.31), as did contrast
+(1.7 vs 1.5) and shoulder (33.1 vs 31.6). Do not compare exports with
+different settings as a passing result. Keep the integration limited to
+the standalone Balance analysis path. Other intents, UI, image decoding,
+manual WB and MCP interfaces need no change. Verify source identity when
+a command needs a second RAW decode.
+
+The editor reference now caches one verified camera proxy on a reduced
+document when its full RAW decode is large enough for the two methods
+to differ. Native analysis explicitly given the full sensor raster stays
+native. A reduced, non-proxy RAW may need one additional local decode for
+Balance. Desktop or batch camera proxies, small sensors, in-memory inputs
+and explicit Kelvin decodes bypass it. The reference is independent of
+the existence of a live full-size parent. A changed source hash aborts
+the first read. There is no new recipe key or MCP option.
+
+    python app/tests/color/interop.py ../input ../warm --id hp109 --depth 16 --edge 1800 --only base auto_studio balance balance_detail balance_auto_studio
+    python app/tests/color/interop.py ../input ../backlit --id hp008 --depth 16 --edge 1600 --only base auto_studio balance balance_detail balance_auto_studio
+
+All ten pairs matched. The warm photo now meters +0.30 EV and shoulder
+33.1 in both paths. The detail checkbox set chroma denoise to 58 for
+hp109 and 9.8 for hp008. Inspected the crops including skin, scarf
+and sunglasses. The backlit combination revealed excessive additive
+fill when applying Studio after Balance. Re-ran the 27 non-chart RAW
+previews and counted no new Balance peaks or blacks. 161 focused tests
+passed and one optional external portrait test was skipped.
