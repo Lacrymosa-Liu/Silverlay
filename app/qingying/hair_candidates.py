@@ -8,7 +8,7 @@ import math
 import cv2
 import numpy as np
 
-from . import stray_lines
+from . import stray_lines, stray_textile
 from .hair import _stroke_coverage
 
 
@@ -125,6 +125,23 @@ def _isolation(gray, rgb, line, field):
         if dense > .50 or (ratio.min() > 1.33 and (line.signal < 7. or dense > .10)):
             return
         if contrast > 63. and (line.sigma > 1.2 or texture > 5.):
+            return
+    # A box may contain a whole pinstriped lapel. Use the same repeated
+    # ridge veto as automatic cleanup, including on otherwise quiet cloth.
+    if stray_textile.repeated(gray, q, line.sign):
+        return
+    # Pale grout and rigging can be thin, symmetrical and very clean.
+    # Restrict this veto to weak, nearly straight shadows on bright banks.
+    if line.sign > 0 and contrast < 24. and np.median(rails) > 230.:
+        spread = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]
+        if spread < .012*length*math.sqrt(length):
+            return
+    # A coloured rim or chain can have matching banks but a broad,
+    # strongly tinted centre. Keep narrow backlit filaments eligible.
+    if contrast > 19. and line.sigma > .85:
+        near = stray_lines.sample(rgb, q, normal, [-4., -3., 0., 3., 4.])
+        change = .25*(near[:, 0]+near[:, 1]+near[:, 3]+near[:, 4])-near[:, 2]
+        if np.ptp(np.median(change, axis=0))*255. > (.30 if contrast > 65. else .55)*contrast:
             return
     return float(support * min(1., line.signal/5.) / (1.+gap+.24*max(0., crowd-1.)))
 
