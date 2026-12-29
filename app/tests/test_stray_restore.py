@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from qingying.hair import apply_hair_cleanup
-from qingying.stray_restore import estimate
+from qingying.stray_restore import estimate, paint
 
 
 def _path():
@@ -56,3 +56,26 @@ def test_unapproved_pixels_cannot_explain_a_texture_or_fill_a_gap():
     assert not usable[y[mask] < 6].any()
     np.testing.assert_array_equal(usable, other)
     np.testing.assert_array_equal(a[usable], b[other])
+
+
+@pytest.mark.parametrize("sign", [-1., 1.])
+def test_sharpened_filament_does_not_leave_dotted_rails(sign):
+    y, x = np.mgrid[:80, :54]
+    image = np.full((*y.shape, 3), .5, np.float32)
+    image[:, 27] -= sign*.41
+    image[::2, 25] += sign*.17
+    image[1::2, 29] += sign*.17
+    # Equally strong opposite colour, too far from the filament to be
+    # its halo. An unrelated high-contrast line is also inside the stroke.
+    image[:, 23] += sign*.20
+    image[30:44, 26] += sign*.32
+    ink = (abs(x-27) <= 4).astype(np.float32)
+    empty = np.zeros_like(ink)
+    dark, bright = (ink, empty) if sign > 0 else (empty, ink)
+    u, v, delta = paint(image, np.ones_like(x, bool), dark, bright, 4., 100.)
+    out = image.copy()
+    out[v, u] += delta
+    assert np.max(abs(out[6:-6, [25, 27, 29]]-.5)) < .002
+    np.testing.assert_array_equal(out[:, 23], image[:, 23])
+    np.testing.assert_array_equal(out[30:44, 26], image[30:44, 26])
+    np.testing.assert_array_equal(out[ink == 0], image[ink == 0])

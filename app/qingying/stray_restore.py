@@ -216,7 +216,20 @@ def paint(rgb, allowed, dark, bright, radius, strength):
     delta = values-rgb[y, x]
     sign = np.where(dark[y, x] >= bright[y, x], 1., -1.).astype(np.float32)
     change = sign*(delta @ np.float32([.299, .587, .114]))
-    t = np.clip((change+.18)/.073, 0., 1.)
+    tolerance = .18
+    if (change < -.107).any():
+        # Strong in-camera sharpening can leave a broken row of dark dots
+        # beside a bright filament (or the inverse). Admit a stronger
+        # undershoot only within two pixels of a much taller supported
+        # peak, in the same signed footprint. Do not open up the mask.
+        disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        peak = np.zeros_like(ink)
+        peak[y, x] = np.maximum(0., change)*ink[y, x]*supported
+        a = cv2.dilate(peak*(dark >= bright), disk)
+        b = cv2.dilate(peak*(bright > dark), disk)
+        near = np.where(sign > 0., a[y, x], b[y, x])
+        tolerance = np.clip(.073+.64*near, .18, .28)
+    t = np.clip((change+tolerance)/.073, 0., 1.)
     weight = ink[y, x]*(t*t*(3.-2.*t))*(strength*.01)
     use = supported & (weight > 0.)
     if use.any():
