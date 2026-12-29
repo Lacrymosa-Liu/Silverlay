@@ -307,3 +307,32 @@ def test_only_an_explicit_click_opens_the_chosen_delivery_folder(app, studio, pa
     click(app, queue.folder)
     assert len(urls) == 1 and "无法打开" in queue.edit_note.text()
     assert str(out) not in queue.edit_note.text() and not errors
+
+
+def test_reviewed_job_copies_update_the_right_queue_rows(app, studio, paths):
+    from dataclasses import replace
+    from qingying import batch
+    from qingying.dialogs import QueueWindow
+
+    w, errors = studio
+    open_set(app, w, paths)
+    w._batch_mode = "auto"
+    queue = QueueWindow(w, "逐张精修")
+    first, second = w.job_items(paths[1:3])
+    queue.start([first, second])
+    queue.update_row(0, 2, batch.Result(first, "working"))
+    checked = replace(first, sha256="b"*64)
+    complete = batch.Result(checked, "done", updated=checked)
+    queue.update_row(1, 2, complete)
+    assert queue.table.item(0, 1).text() == "已完成" and queue.bar.value() == 1
+    queue.update_row(1, 2, batch.Result(second, "working"))
+    queue.update_row(2, 2, batch.Result(replace(second, number=999), "done"))
+    assert queue.table.item(1, 1).text() == "处理中"
+    result = replace(second, sha256="c"*64)
+    warning = batch.Result(result, "warning", updated=result, message="已保留比例")
+    queue.finish([complete, warning])
+    app.processEvents()
+    assert queue.table.item(1, 1).text() == "需复核" and queue.bar.value() == 2
+    assert queue.detail.toPlainText() == warning.message
+    queue.hide()
+    assert not errors

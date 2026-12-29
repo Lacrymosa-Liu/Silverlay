@@ -1070,7 +1070,9 @@ class QueueWindow(Panel):
         self.running=True
         self.rows=[]
         self.table.setRowCount(len(items))
-        self.index={id(item):i for i,item in enumerate(items)}
+        # A reviewed trial attaches its verified digest to a new Item.
+        # The stable source and delivery number still identify its row.
+        self.index={(item.path,item.number):i for i,item in enumerate(items)}
         self.bar.setRange(0,len(items))
         self.bar.setValue(0)
         self.summary.setText(f"正在处理  ·  0 / {len(items)}")
@@ -1095,7 +1097,7 @@ class QueueWindow(Panel):
     def update_row(self,n,total,result):
         if not self.running:
             return
-        index=self.index.get(id(result.item))
+        index=self.index.get((result.item.path,result.item.number))
         if index is None:
             return
         status={"done":"已完成","verified":"已核验","failed":"失败","skipped":"已跳过","working":"处理中",
