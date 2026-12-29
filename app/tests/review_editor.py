@@ -1,0 +1,212 @@
+"""Record real desktop interactions using local photos, without publishing any files.
+
+From app/: python tests/review_editor.py --out /tmp/review photo.jpg [others ...]
+The output includes identifiable screenshots and finished photos. Keep it private.
+Pass one image for an individual export, two or more for the library and sync dialog.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+from time import monotonic, sleep
+from unittest.mock import patch
+
+from PIL import Image
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
+
+
+def digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def review(app, window, files, dest, size, report):
+    from qingying import style_cards
+    from qingying.dialogs import AutoPanel, ExportPanel, Groups
+
+    errors = []
+    window.error = errors.append
+
+    def wait_for(predicate, limit=120):
+        end = monotonic() + limit
+        while monotonic() < end:
+            app.processEvents()
+            if errors:
+                raise RuntimeError(errors)
+            if predicate():
+                return
+            sleep(.005)
+        raise TimeoutError((window.active_job, window.jobs, window.revision, window.display_revision))
+
+    def settle():
+        wait_for(lambda: not (window.active_job or window.jobs or window.needs_render
+                              or window.timer.isActive() or window.refine_timer.isActive()
+                              or window._auto_timer.isActive()))
+
+    def capture(name, widget=window):
+        app.processEvents()
+        image = widget.grab()
+        if not image.save(str(dest / f"{name}.png")):
+            raise OSError(name)
+        step = {"name": name, "size": widget.size().toTuple()}
+        if widget is window and window.doc and window.canvas.isVisible():
+            panel = window.tabs.currentWidget()
+            step.update(canvas=window.canvas.size().toTuple(), faces=len(window.faces),
+                        photo=window.canvas.image_rect().getRect(),
+                        scroll=panel.verticalScrollBar().maximum(),
+                        horizontal=panel.horizontalScrollBar().maximum(),
+                        history=window.history_index, revision=window.revision,
+                        rendered=window.display_revision)
+            for key in ("balanced_strength", "auto_shape", "smart_film_strength", "action_row"):
+                control = getattr(window, key)
+                if control.isVisible():
+                    step[key] = [control.visibleRegion().boundingRect().height(), control.height()]
+        report["steps"].append(step)
+
+    def click(button):
+        assert button.isVisible() and button.isEnabled(), button.accessibleName()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        app.processEvents()
+
+    def modal(button, kind, name, export=False):
+        # Use the actual modal event loop. Record callback errors outside Qt.
+        def inspect():
+            dialog = QApplication.activeModalWidget()
+            try:
+                assert isinstance(dialog, kind), type(dialog)
+                if export:
+                    dialog.directory.setText(str(dest / "exports"))
+                capture(name, dialog)
+                if export:
+                    click(dialog.ok)
+                else:
+                    dialog.reject()
+            except Exception as exc:
+                errors.append(repr(exc))
+                if dialog:
+                    dialog.reject()
+
+        QTimer.singleShot(180, inspect)
+        click(button)
+        settle()
+
+    window.resize(*size)
+    window.show()
+    settle()
+    capture("01-start")
+    first = next(b for b in window.findChildren(QPushButton) if b.text() == "导入照片" and b.isVisible())
+    start = monotonic()
+    with patch.object(QFileDialog, "getOpenFileNames", return_value=(files[:1], "")):
+        click(first)
+    settle()
+    assert window.doc and window.current_path == files[0]
+    report["import_s"] = round(monotonic() - start, 3)
+    if window.portrait.get("face"):
+        wait_for(lambda: all(tile.thumbnail or tile.error for tile in window.tiles))
+    report["portraits_s"] = round(monotonic() - start, 3)
+    capture("02-portrait")
+    assert window.canvas.before.save(str(dest / "original.png"))
+    if window.portrait.get("face"):
+        click(window.balanced_button)
+        settle()
+        capture("03-applied")
+        assert window.canvas.after.save(str(dest / "portrait.png"))
+        click(window.compare_button)
+        click(window.face_zoom_button)
+        settle()
+        capture("04-loupe")
+        click(window.face_zoom_button)
+        click(window.compare_button)
+    click(window.dir_actions["film"])
+    cards = window.card_lists["film"]
+
+    def films_ready():
+        return all(cards.item(i).data(style_cards.IMAGE) for i in range(6))
+
+    wait_for(films_ready)
+    before = window.signature()
+    QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton,
+                     pos=cards.visualItemRect(cards.item(0)).center())
+    settle()
+    wait_for(films_ready)
+    after = window.signature()
+    assert before != after
+    capture("05-film")
+    assert window.canvas.after.save(str(dest / "film.png"))
+    click(window.compare_button)
+    capture("06-split")
+    click(window.compare_button)
+    click(window.nav_buttons[0])
+    capture("07-skin")
+    click(window.undo_button)
+    settle()
+    assert window.signature() == before
+    click(window.redo_button)
+    settle()
+    assert window.signature() == after
+    if len(files) > 1:
+        with patch.object(QFileDialog, "getOpenFileNames", return_value=(files[1:], "")):
+            click(window.open_button)
+        settle()
+        window.focus_path(files[0])
+        settle()
+        click(window.select_button)
+        click(window.mode_buttons[0])
+        QTest.qWait(1200)
+        capture("08-gallery")
+        click(window.mode_buttons[1])
+        click(window.nav_buttons[2])
+        click(window.dir_actions["full"])
+        settle()
+        capture("09-multi")
+        modal(window.sync_button, Groups, "10-sync")
+        modal(window.batch_auto_button, AutoPanel, "11-batch")
+    modal(window.export_button, ExportPanel, "12-export", export=True)
+    capture("13-queue", window.batch_dialog)
+    assert len(window.batch_log) == len(files)
+    for row in window.batch_log:
+        assert row["status"] == "done" and digest(row["source"]) == row["sha256"]
+        with Image.open(row["output"]) as photo:
+            photo.load()
+            assert list(photo.size) == row["size"] and photo.info.get("icc_profile")
+            # ICC creation timestamps can vary between otherwise identical exports.
+            rgb = hashlib.sha256(photo.convert("RGB").tobytes()).hexdigest()
+        report["exported"].append(dict(number=row["number"], size=row["size"], rgb=rgb,
+                                       seconds=row["seconds"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--size", default="1366x720")
+    parser.add_argument("photos", type=Path, nargs="+")
+    args = parser.parse_args()
+    width, height = map(int, args.size.split("x"))
+    files = [str(p.resolve(strict=True)) for p in args.photos]
+    sources = [digest(file) for file in files]
+    dest = args.out.resolve()
+    dest.mkdir(parents=True, exist_ok=False)
+    os.environ["SILVERLAY_HOME"] = str(dest / "local")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from main import application, shutdown
+    report = {"sources": sources, "steps": [], "exported": []}
+    app, window = application([])
+    try:
+        review(app, window, files, dest, (width, height), report)
+        assert sources == [digest(file) for file in files]
+        report["verified"] = True
+    finally:
+        shutdown(app, window)
+        (dest / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"Verified {len(files)} export(s). Private results saved in {dest}")
+
+
+if __name__ == "__main__":
+    main()
