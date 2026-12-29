@@ -393,3 +393,23 @@ parameter edits, without a canvas eyedropper. For both WB operations the
 script checks the desktop control against the calculation, then applies
 the same parameters in MCP. Balance uses its dedicated apply_auto tool.
 Inspected the rendered targets, flash-lit face and bright shirt.
+
+## Editable Balance endpoints
+
+Re-run the Balance column with 22 development JPEGs, 15 non-chart RAWs
+and `--native --edge 8192 --ids w1 c4 f2 e4 g1 d2`. Compare every pixel
+in the PNGs against the matching unedited export. Count a new peak when
+the highest channel moves from below 255 to 255. Count a new black when
+the highest channel moves from above 0 to 0. These counts do not measure
+the recovery of detail already lost in a source.
+
+After budgeting for editable contrast, vibrance and shadow offsets,
+all 22 development previews had zero new peaks and blacks. The same
+photos had 79,980 and 639,460 respectively at b899d9a. At native size,
+the six selected frames had 4,572 and 54 at 8576e37 and zero of both
+after this change. Inspected the eye in g1, the red rim of the light
+in c4 and facial highlights in f2 at 1:1, plus full-frame portraits,
+street scenes, the garden, backlit trees and metal against dark fabric.
+The 15 RAW previews still have seven isolated new peaks on 6645, 1955
+and 1974, down from 9,162. The metering proxy can miss tiny reflections.
+74 tests passed across automatic metering and RAW balance.

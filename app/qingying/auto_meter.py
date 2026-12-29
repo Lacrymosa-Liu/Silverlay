@@ -80,6 +80,42 @@ def white_balance(doc):
     return _cast(*_sample(doc))
 
 
+def _reserve_highlights(samples, patch, strength):
+    """Check the final editable stack on a small set of measured highlights.
+
+    A linear shoulder alone cannot budget for the later display contrast,
+    shadows and vibrance. Reuse the editor's colour pass on bright samples
+    from each channel, including lights that have relatively low luminance.
+    """
+    from . import recipe
+    count = min(128, len(samples))
+    rows = np.argpartition(samples, -count, axis=0)[-count:].ravel()
+    highlights = engine.Document("", samples[rows][None])
+    params = recipe.default_params()
+    # Match the final editable slider precision in analysis.analyze_document.
+    params.update({key: round(float(value), 2 if key == "exposure" else 1)
+                   for key, value in patch.items()})
+
+    def safe(amount):
+        params["highlight_rolloff"] = amount
+        # Leave one percent for brighter subpixel detail lost in the proxy.
+        return engine._render_color(highlights, params, None).max() < .99
+
+    low = params["highlight_rolloff"]
+    if safe(low):
+        return
+    # Let a very weak correction approach identity. The square root accounts
+    # for the renderer's feathered shoulder at low slider settings.
+    high = 60. * math.sqrt(strength)
+    for _ in range(7):
+        middle = (low + high) * .5
+        if safe(middle):
+            high = middle
+        else:
+            low = middle
+    patch["highlight_rolloff"] = math.ceil(high * 10) / 10.
+
+
 def balance(doc, strength):
     """Return absolute, editable light controls and neutral confidence."""
     linear, valid = _sample(doc)
@@ -90,7 +126,8 @@ def balance(doc, strength):
     patch = {}
     if confidence:
         patch.update(temperature=temperature * s, tint=tint * s)
-    rgb = engine.linear_to_srgb(linear[valid])
+    samples = linear[valid]
+    rgb = engine.linear_to_srgb(samples)
     lum = rgb @ _Y
     p01, p10, median, p85, p95, p99 = np.percentile(lum, [1, 10, 50, 85, 95, 99])
     if p99 - p01 < .025:
@@ -123,8 +160,16 @@ def balance(doc, strength):
     vivid = _ramp(np.percentile(peak - rgb.min(axis=1), 80), .09, .44)
     shadows = (6. + 15. * dark) * (1. - _ramp(p10, .16, .38)) * (1. - .46 * high_iso)
     rolloff = _ramp(projected, .84, .99) * (20. + 32. * max(0., exposure) + 8. * vivid)
-    patch.update(exposure=exposure * s, contrast=contrast * s,
+    # A tiny shadow (e.g. a pupil) may disappear from a reduced preview.
+    # Anchor black analytically. Invert the contrast pivot in
+    # engine._tone_strip and round down so pure black stays black.
+    contrast = round(contrast * s, 1)
+    offset = .5 * contrast / (100. + contrast)
+    blacks = math.floor(offset / .0015 * 10.) / 10.
+    patch.update(exposure=exposure * s, contrast=contrast,
                  shadows=shadows * s, highlights=-9. * _ramp(p95, .69, .96) * s,
-                 blacks=-2. * floor_room * s, whites=3. * top_room * s,
+                 blacks=blacks, whites=3. * top_room * s,
                  highlight_rolloff=rolloff * s, vibrance=(7. - 6. * vivid) * s)
+    if projected > .84 and s:
+        _reserve_highlights(samples, patch, s)
     return patch, confidence

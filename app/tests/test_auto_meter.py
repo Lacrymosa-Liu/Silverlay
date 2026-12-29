@@ -144,3 +144,40 @@ def test_consistent_chromaticity_in_subdued_light_is_useful():
     doc = engine.Document("", linear)
     temp, tint, confidence = auto_meter.white_balance(doc)
     assert confidence > .8 and temp > 10 and abs(tint) < 1
+
+
+@pytest.mark.parametrize("strength", [10, 35, 85, 100])
+@pytest.mark.parametrize("light", [[.997, .72, .68], [.69, .997, .72], [.71, .67, .997], [.01, .19, .995]])
+def test_final_editable_stack_reserves_single_channel_speculars(strength, light):
+    rgb = ramp(.13, .27)
+    rgb[20:28, 120:151] = light
+    doc = frame(rgb)
+    patch = balance(doc, strength)["patch"]
+    out = engine.render(doc, patch)
+    assert patch["exposure"] > 0 and patch["contrast"] > 0 and patch["vibrance"] > 0
+    assert .96 < out[21, 130].max() < .998
+    assert out[21, 130].argmax() == np.argmax(light)
+    assert out[120].mean() > rgb[120].mean()
+
+
+def test_midtone_only_balance_does_not_invoke_the_highlight_check(monkeypatch):
+    def unexpected(*args):
+        pytest.fail("midtones have ample headroom")
+
+    monkeypatch.setattr(auto_meter, "_reserve_highlights", unexpected)
+    assert balance(frame(ramp(.12, .34)))["patch"]["exposure"] > 0
+
+
+@pytest.mark.parametrize("strength", [20, 50, 85, 100])
+def test_scarce_near_black_detail_survives_on_a_light_background(strength):
+    rgb = ramp(.48, .80)
+    # Black and the first four steps occupy far less than one percent.
+    rgb[73:76, 107:112] = np.arange(5, dtype="f4")[None, :, None] / 255.
+    doc = frame(rgb)
+    patch = balance(doc, strength)["patch"]
+    assert patch["contrast"] > 0.
+    output = engine.render(doc, patch)
+    strip = output[74, 107:112, 0]
+    assert strip[0] == 0.
+    assert np.rint(strip[1] * 255.) >= 1.
+    assert (np.diff(strip) > 0).all()
