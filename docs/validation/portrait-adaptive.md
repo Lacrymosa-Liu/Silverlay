@@ -1243,3 +1243,34 @@ combined tree (9 tests).
 ```sh
 python -m pytest -q tests/test_portrait_highlights.py tests/test_portrait_pigment.py
 ```
+
+### Private Beta 1 handoff and recovery
+
+Work stopped on request, without a new test round. The last code tree is
+`94179b115e83bdc5566969bc87029a9174a76ec4`. This closing documentation
+commit changes no product files. The branch starts at
+`b899d9abd5ae024f27b568a0deecf615eace9135`. The pre-surface product
+checkpoint is `d41c95841e89417f3d54b986e737b7d062260ef7`.
+For inspection use a separate worktree at the desired SHA. Do not reset
+the integration branch. To isolate the last fixes, the highlight change
+is `e0c14c6a4f4d9757ae8f76e9fea6e72e356e594d` and the pattern fix is
+`94179b115e83bdc5566969bc87029a9174a76ec4`.
+
+At closeout the earlier 7d49972 development run had exported 121 of 150
+full-resolution originals and 118 had visual notes. The 40 author-separated
+blind originals remain sealed. No claim of full blind acceptance or of
+a complete integrated desktop rerun. Existing review books refer to
+57223c6 and 7d49972. The private sources and comparison assets are
+excluded from Git. The original user-reported pink-hair file was not
+available. AM21 is an independent substitute.
+
+Known gaps include missed profiles and heavy occlusions, no movement on
+the small sunglasses face in BQ23, occasional over-even skin or stronger
+liner on already polished portraits, and residual background motion near
+hair or beard boundaries (GA14, GA27). No validation on Windows or GPU.
+Two thumbnail callback tests also failed on the original baseline.
+If work resumes, use the private manifests and only complete entries
+with result.json. Keep the original run and version separate from the
+final code tree. First unfinished checks are the combined surface export,
+JC21 from normal onwards and the remaining native reviews. No blind
+originals should be used for tuning.
