@@ -159,3 +159,25 @@ resizing, blur, ±11% RGB, and vertical offsets of 5 px. These isolate
 the path logic from face detection. The amber-lit side part was still
 declined on some variants. The native 011 and 013 crops looked too dense
 at 85, motivating separate control of the centre and shoulders.
+
+## Variable-width transfer
+
+The fill now follows the locally measured width on a smoothed track.
+Each shoulder favours that side's current native donor. A narrower
+recess preserves the irregular central roots. In the full-size 011
+crop this retained the bright fine roots inside a denser brown part.
+013 retained a faint centre instead of becoming a dark patch.
+
+To replay all four independent fill positions use `--looks part35,part65,part,part100`
+on `part24`. In each of the 14 eligible shots we held the area fixed
+to pixels darkened by more than one code at 100. Average the decrease
+in sRGB luma (0.299 R + 0.587 G + 0.114 B) over that area, then across
+shots, using the saved 8-bit PNGs. At 35, 65, 85 and 100 the decreases
+were 6.20, 11.52, 15.06 and 17.72 codes. The largest individual reversal
+between adjacent settings was 0.30 code after quantisation. The other
+10 shots matched the original at all four strengths. Float monotonicity,
+current-image donors and alpha/forehead protection are tested separately.
+
+The part, part-flow, grooming, studio, lustre ribbons and alpha gate
+tests passed (83). The new transfer test checks the recessed centre,
+opposite donor preferences and bounded summed opacity.

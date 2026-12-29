@@ -261,7 +261,6 @@ def _validate(x, y, peak, gray, warm, red, sem):
 
 def _field(gray, warm, sem, x, y):
     """Build a tapered transfer from native hair a measured distance away."""
-    profile = _blur(np.interp(np.arange(_H), y, x)[:, None], 2.5)
     offset = np.arange(-40, 41)
     line = gray[y[:, None], x[:, None]+offset]
     flanks = np.maximum(line[:, :20].mean(1), line[:, -20:].mean(1))
@@ -270,9 +269,17 @@ def _field(gray, warm, sem, x, y):
     right = np.min(np.where(outside & (offset >= 0), offset, 40), axis=1)
     width = float(np.clip(np.median(right-left), 6., 31.))
     shift = int(np.clip(round(1.32*width+7.), 18, 47))
+    # A peak can sit on one shoulder of a part, particularly in raking
+    # light. Track its two edges as well as its peak. Smooth in the vertical
+    # direction to keep a single crossing strand from pinching the field.
+    def profile(samples):
+        return _blur(np.interp(np.arange(_H), y, samples)[:, None], 3.5)
+
+    extent = profile(np.clip(right - left, .65 * width, 1.35 * width))
+    centre = profile(x + np.clip(.35 * (left + right), -.3 * width, .3 * width))
     yy, xx = np.ogrid[:_H, :_W]
-    dx = np.float32(xx)-profile
-    rolloff = smooth((width*.96+9.-np.abs(dx))/(width*.58+7.))
+    dx = np.float32(xx) - centre
+    rolloff = smooth((extent * .86 + 7. - np.abs(dx)) / (extent * .55 + 5.))
     taper = min(23., max(13., .89*width))
     rolloff *= smooth((yy-y[0]+10.)/taper)*smooth((y[-1]+13.-yy)/taper)
     hair, skin, accessory, bg = cv2.split(np.float32(sem)/255.)
@@ -283,14 +290,14 @@ def _field(gray, warm, sem, x, y):
     use = smooth(cv2.distanceTransform(donor, cv2.DIST_L2, 5)/10.)
     # End the part at the root. Keep uncertainty from bleeding onto the
     # forehead or borrowing from a pin, hand, skin, background or veil.
-    mix = smooth(.5+dx/(width+.5))
+    mix = smooth(.5 + dx / (.58 * extent + 1.))
     base = _blur(gray, 3.8)
     refs, weights = [], []
     for direction, share in ((-1, 1.-mix), (1, mix)):
         ref = np.roll(base, -direction*shift, 1)
         valid = np.roll(use, -direction*shift, 1)
         quality = smooth((gray-ref+3.)/16.)
-        weights.append((share*.86+.07)*valid*quality)
+        weights.append((share*.94+.03)*valid*quality)
         refs.append(ref)
     total = weights[0]+weights[1]
     norm = 1./np.maximum(total, 1.e-4)
@@ -303,6 +310,10 @@ def _field(gray, warm, sem, x, y):
     warmth = .78 + .22*smooth((warm+5.)/13.)
     fade = smooth(distance/np.clip(width*.82, 12., 27.))
     amount = rolloff*fade*light*smooth(total/.56)*(1.-shine)*warmth
+    # Tuck the two sides in more than the central slit. Keep its original
+    # irregular fine roots visible even at the highest slider position.
+    core = smooth(1. - np.abs(dx) / (.34 * extent + 1.8))
+    amount *= 1. - .38 * core
     alpha = np.stack([w*norm*amount for w in weights], axis=-1).astype(np.float32)
     alpha = _blur(alpha, 1.45)*safe[..., None]
     # A bun, an isolated reflection or a strand crossing the apex should

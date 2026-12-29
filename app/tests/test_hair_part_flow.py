@@ -87,3 +87,18 @@ def test_secondary_path_recovers_real_split_beside_brighter_reflection(side):
 @pytest.mark.parametrize("mode", ["reflection", "dye"])
 def test_secondary_path_requires_exposed_scalp_with_compatible_colour(mode):
     assert part._fit(*_competing_ridges(mode, 1)).field is None
+
+
+def test_transfer_preserves_a_narrow_irregular_core_and_keeps_donors_on_their_side():
+    layer = part._fit(*_scene("split"))
+    rows = np.arange(80, 190)
+    centre = np.rint(part._CX + .09 * (rows - 128.)).astype(int)
+
+    def at(offset):
+        return layer.field[rows - layer.y, centre + offset - layer.x].mean(axis=0)
+
+    core, left, right = at(0), at(-9), at(9)
+    assert .4 < core.sum() < min(left.sum(), right.sum()) - .15
+    assert left[0] > .8 and left[1] < .1
+    assert right[1] > .8 and right[0] < .1
+    assert np.all(layer.field >= 0.) and layer.field.sum(axis=2).max() < 1.00001

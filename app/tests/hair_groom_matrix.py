@@ -27,6 +27,11 @@ LOOKS = {
 }
 
 
+DEFAULT_LOOKS = tuple(LOOKS)
+for strength in (35, 65, 100):
+    LOOKS[f"part{strength}"] = {"hair_part_fill": strength}
+
+
 def _bands(rgb, inside, scale):
     # Measure tone and texture independently of edit magnitude. The narrow
     # band stays at pixel scale, the lock-sized band follows the head size.
@@ -88,7 +93,8 @@ def main():
     parser.add_argument("photos", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--edge", type=int, default=1280, help="0 for native, otherwise longest preview edge")
-    parser.add_argument("--looks", type=lambda v: v.split(","), default=list(LOOKS))
+    parser.add_argument("--looks", type=lambda v: v.split(","), default=DEFAULT_LOOKS,
+                        help="Comma-separated controls, optionally part35, part65, part100")
     args = parser.parse_args()
     if not set(args.looks) <= set(LOOKS):
         parser.error("Choose comma-separated looks from " + ", ".join(LOOKS))
