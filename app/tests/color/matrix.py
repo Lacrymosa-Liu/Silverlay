@@ -41,9 +41,15 @@ def arguments(*, charts=False):
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
+        parser.add_argument("--input-ev", type=float, metavar="EV",
+                            help="Meter the 1800 px decoded input after a simulated exposure change")
+
     args = parser.parse_args()
     if not charts and args.edge < 32:
         parser.error("--edge must be at least 32")
+    if not charts and args.input_ev is not None:
+        if args.native or not -3. <= args.input_ev <= 3.:
+            parser.error("--input-ev requires a preview and a change between -3 and +3 EV")
     if any(args.out.resolve().is_relative_to(p.resolve()) for p in (ROOT, args.app.parent)):
         parser.error("Keep private photos and comparison outputs outside the checkout")
     return args
@@ -129,10 +135,18 @@ def compare(args, source):
         raise ValueError(f"Unexpected source digest for {source['id']}")
     folder = args.out / source["id"]
     folder.mkdir()
-    full = engine.load_document(path)
+    if args.input_ev is None:
+        full = reference = engine.load_document(path)
+    else:
+        # Recompute every automatic decision for the shifted input. Use the
+        # unshifted regions only for like-for-like measurements. Do not
+        # reopen the original RAW or reuse its caches when metering the shift.
+        reference = engine.load_proxy(path, 1800)
+        linear = np.minimum(1., reference.rgb * 2.**args.input_ev)
+        full = engine.Document("", linear, alpha=reference.alpha, metadata=reference.metadata.copy())
     doc = full if args.native else engine.prepare_preview(full, args.edge)
     results, frames = {}, {}
-    for name, params in recipes(args, doc):
+    for name, params in recipes(args, full if args.input_ev is not None else doc):
         target = folder / (name + ".png")
         if args.native:
             engine.export_document(doc, params, target, max_edge=args.edge, profile="srgb", depth=8)
@@ -146,11 +160,11 @@ def compare(args, source):
             rgb = np.asarray(im.convert("RGB"))
         frame = frames[name] = samples(rgb)
         if name == "base":
-            stack, _ = segmentation._semantic(full)
+            stack, _ = segmentation._semantic(reference)
             # Measurements only, never used as ground truth for identity or complexion.
             mask = cv2.resize(stack, frame.shape[1::-1], interpolation=cv2.INTER_LINEAR)
             regions = {"face": mask[..., 3] > 220, "background": mask[..., 0] > 220}
-            if "bracket" in args.sets:
+            if "bracket" in args.sets or args.input_ev is not None:
                 regions["skin"] = mask[..., 2].astype("uint16") + mask[..., 3] > 220
         results[name] = dict(patch=params, pixels_sha256=hashlib.sha256(rgb).hexdigest(),
                              **metrics(frames["base"], frame, regions))
@@ -167,6 +181,8 @@ def compare(args, source):
     report = dict(id=source["id"], sha256=source["sha256"], split=source["split"],
                   size=list(im.size), native=args.native, profile="sRGB", depth=8, results=results,
                   pair_mean_rgb_255=pairs)
+    if args.input_ev is not None:
+        report["input_ev"] = args.input_ev
     if "bracket" in args.sets:
         changes = {}
         for name in groups["ev+00"]:

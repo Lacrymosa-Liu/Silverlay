@@ -62,6 +62,51 @@ def flat_measurements(args, before, after):
     return result
 
 
+def exposure_series(before, after):
+    """Use fixed measurement regions and compare the same shifted inputs."""
+    def reports(root):
+        groups = {}
+        for path in sorted(root.glob("*/*/report.json")):
+            report = json.loads(path.read_text("utf8"))
+            key, ev = report["id"], report["input_ev"]
+            bracket = groups.setdefault(key, {})
+            assert ev not in bracket, (key, ev)
+            bracket[ev] = report
+        return groups
+
+    def metrics(frames):
+        edits = [r["results"] for r in frames]
+        looks = [k for k in edits[0] if k.startswith("auto_")]
+        assert len(looks) == 6
+        controls = [e["balance"]["patch"] for e in edits]
+        if any("skin" not in e["base"] for e in edits):
+            raise ValueError(f'{frames[0]["id"]} needs at least 100 high-confidence skin samples')
+        samples = [[e[k]["skin"] for k in ["balance", *looks]] for e in edits]
+        assert len({m["pixels"] for row in samples for m in row}) == 1
+        light = np.array([[m["mean_l"] for m in row] for row in samples])
+        steps = np.diff(light, axis=0)
+        return dict(shadows_range=float(np.ptp([p["shadows"] for p in controls])),
+                    largest_balance_step=float(np.abs(steps[:, 0]).max()),
+                    minimum_step=float(steps.min()), reversals=int((steps < 0).sum()),
+                    steps=steps.size)
+
+    base, candidate = reports(before), reports(after)
+    assert base and base.keys() == candidate.keys()
+    result = {}
+    expected = sorted(next(iter(base.values())))
+    for key, old in base.items():
+        new = candidate[key]
+        levels = sorted(old)
+        assert len(levels) > 1 and levels == sorted(new) == expected, key
+        for ev in levels:
+            for field in ("sha256", "split", "size", "profile", "depth"):
+                assert old[ev][field] == new[ev][field] == old[levels[0]][field], (key, ev, field)
+            assert old[ev]["results"]["base"] == new[ev]["results"]["base"], (key, ev)
+        result[key] = dict(input_ev=levels, before=metrics([old[e] for e in levels]),
+                           after=metrics([new[e] for e in levels]))
+    return result
+
+
 def audit(args):
     ids = sorted(path.parent.name for path in args.before.glob("*/report.json"))
     assert ids and ids == sorted(p.parent.name for p in args.after.glob("*/report.json"))
@@ -70,6 +115,7 @@ def audit(args):
     for key in ids:
         before, after = read(args.before, key), read(args.after, key)
         assert before["id"] == after["id"] == key
+        assert before.get("input_ev") == after.get("input_ev"), key
         for field in ("sha256", "split", "native", "size", "profile", "depth"):
             assert before[field] == after[field], (key, field)
         old, new = before["results"], after["results"]
@@ -106,9 +152,13 @@ if __name__ == "__main__":
     parser.add_argument("after", type=Path)
     parser.add_argument("--same", nargs="+", choices=["legacy", "film", "finish", "adaptive"], default=[])
     parser.add_argument("--flat", action="store_true")
+    parser.add_argument("--series", action="store_true",
+                        help="Compare exposure subdirectories with --input-ev --sets balance adaptive")
     parser.add_argument("--endpoints", nargs="+", metavar="STYLE",
                         help="Check all pixels for new clipping or black, before then after")
     options = parser.parse_args()
-    if not (options.same or options.flat or options.endpoints):
-        parser.error("Choose --same, --flat or --endpoints")
-    print(json.dumps(audit(options), indent=2, allow_nan=False))
+    normal = options.same or options.flat or options.endpoints
+    if bool(normal) == options.series:
+        parser.error("Use --series alone, or choose --same, --flat or --endpoints")
+    result = exposure_series(options.before, options.after) if options.series else audit(options)
+    print(json.dumps(result, indent=2, allow_nan=False))

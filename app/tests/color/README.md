@@ -924,3 +924,30 @@ sunset changes were 17.7 to 26.3 and 20.3 to 28.7. The brightest 15%
 of foreground pixels in mp096 were darker than those in mp014, despite
 similar broad outdoor highlights. Check shadow detail and noise directly
 before treating a near-black subject like the other backlit portraits.
+
+### Exposure changes before metering
+
+```bash
+for ev in -.5 -.25 -.1 0 .1 .25 .5; do
+  python app/tests/color/matrix.py ../input "../old/$ev" --app ../base/app --split series --sets balance adaptive --input-ev "$ev" --edge 720
+  python app/tests/color/matrix.py ../input "../new/$ev" --split series --sets balance adaptive --input-ev "$ev" --edge 720
+done
+python app/tests/color/audit.py ../old ../new --series
+```
+
+Use the same test harness with both app checkouts. This multiplies the
+1800 px editor decode in linear light and clips at one *before* analysis.
+It simulates a light change, including loss of highlight information.
+It cannot simulate changes to the sensor noise or more captured photons.
+Even the zero step must specify `--input-ev 0` to use the same decode.
+The original high-confidence skin regions are for measurements only.
+A fresh document drives the automatic controls and the six digital
+directions at each level. All directions start at the same exposure and
+use their own rendering pass. No Balance or detail edit precedes them.
+
+The report checks the same base RGB and exposure levels, then tracks
+mean L* over the same visible skin sample, including the face. It needs
+at least 100 such samples. The earlier `--sets bracket` test instead moves
+the user's exposure slider and keeps the original as a reference.
+Repeating with `--split open_shade --ids mp026 mp028 mp087` adds three
+particularly dark subjects. Keep each output set in a fresh directory.
