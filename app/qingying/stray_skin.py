@@ -179,7 +179,7 @@ def _candidate(line, masks, size, rgb, gray):
                 (line.sigma > 1.35 and line.signal < 4.5) or
                 (line.sign > 0 and (length < .11 or near > .034))):
             return
-    return _stroke(line, material, size, rgb, kind, anchored)
+    return _stroke(line, material, size, rgb, gray, kind, anchored)
 
 
 def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
@@ -215,7 +215,7 @@ def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
           or (line.signal < 2. and (length < .12 or line.sigma > 1. or line.skew > .4*line.contrast))
           or line.sigma > 1.18 or vertical < .47):
         return
-    return _stroke(line, material, size, rgb, kind, True, pixel)
+    return _stroke(line, material, size, rgb, gray, kind, True, pixel)
 
 
 def _wisps(window, masks, size, rgb, gray):
@@ -249,12 +249,12 @@ def _wisps(window, masks, size, rgb, gray):
         channels = np.median(change, axis=0)
         if channels.min() < .35*line.contrast or np.ptp(channels) > .38*line.contrast:
             continue
-        path = _stroke(line, material, size, rgb, kind, True, pixel, trim=True, wisp=True)
+        path = _stroke(line, material, size, rgb, gray, kind, True, pixel, trim=True, wisp=True)
         if path is not None:
             yield path
 
 
-def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False, wisp=False):
+def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=False, wisp=False):
     q, contrast = line.points, line.contrast
     radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))*pixel
     temple = wisp and kind == _FACE
@@ -289,6 +289,8 @@ def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False, 
             return
         q, left, right, reliable, banks = (a[ok] for a in (q, left, right, reliable, banks))
     if banks.mean() < .78:
+        return
+    if kind == _CLOTH and stray_textile.repeated(gray, q, line.sign):
         return
     delta = (rgb[left[:, 1], left[:, 0]]-rgb[right[:, 1], right[:, 0]])*255.
     # Luminance alone misses a colour boundary with equal brightness.
@@ -394,7 +396,7 @@ def _follow(active, evidence, masks, size, rgb, gray):
             y, x = np.rint(q).astype(int).T[::-1]
             if kind == _FACE and yy[y, x].mean() < .05 and _within_fringe(gray, new, size):
                 continue
-            tail = _stroke(new, material, size, rgb, kind, True, pixel)
+            tail = _stroke(new, material, size, rgb, gray, kind, True, pixel)
             if tail is None or not tail.strength[0]:
                 continue
             for weights in (path.strength[::-direction], tail.strength):
@@ -440,11 +442,11 @@ def _measure(source, face, others):
         textile.append((xy, sign))
         tip = stray_textile.rooted(rgb, gray, cloth, masks[2], masks[3], fr.unit, xy, sign)
         if tip is not None:
-            path = _stroke(tip, material, fr.unit, rgb, _CLOTH, True, trim=True)
+            path = _stroke(tip, material, fr.unit, rgb, gray, _CLOTH, True, trim=True)
             if path is not None:
                 tips.append(path)
     for line in stray_textile.patterned(rgb, gray, cloth, masks[2], masks[3], fr.unit, textile):
-        path = _stroke(line, material, fr.unit, rgb, _CLOTH, True, trim=True)
+        path = _stroke(line, material, fr.unit, rgb, gray, _CLOTH, True, trim=True)
         if path is not None:
             tips.append(path)
     active, count = _connect(paths, material, gray, fr.unit)

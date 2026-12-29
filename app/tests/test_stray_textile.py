@@ -112,3 +112,45 @@ def test_join_requires_collinearity_a_crossed_stripe_and_full_permission(sign, v
     second = arm(87., 54. if veto == 'shift' else 46.,
                  -sign if veto == 'different_polarity' else sign)
     assert bool(stray_textile._pair(first, second, domain, image, 580.)) == (veto == 'none')
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('offsets,veto', [
+    ((0.,), False),
+    ((0., 27.), False),
+    ((-19., 0., 47.), False),
+    ((-33., 0., 29.), True),
+    ((0., 22., 46.), True),
+    ((-69., -35., 0.), True),
+])
+def test_parallel_fabric_requires_persistence_and_a_shared_spacing(sign, offsets, veto):
+    y, x = np.indices((104, 241), np.float32)
+    axis = 123.+.092*y+.0004*(y-42.)**2
+    q = np.column_stack((axis[10:90, 0], y[10:90, 0]))
+    field = 85.+np.random.default_rng(91).normal(0., .64, x.shape).astype(np.float32)
+    for offset in offsets:
+        field -= sign*9.*np.exp(-.5*((x-axis-offset)/1.35)**2)
+    assert stray_textile.repeated(field, q, sign) is veto
+    # An occasional glint on a distant thread is not a parallel stripe.
+    field[40:] = 85.-sign*9.*np.exp(-.5*((x-axis)/1.35)**2)[40:]
+    assert not stray_textile.repeated(field, q, sign)
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_repeated_suit_stripes_touching_hair_cannot_seed_an_extension(monkeypatch, sign):
+    _, face, _, clean, _, _ = _scene(monkeypatch, 'cloth')
+    y, x = np.indices(clean.shape[:2], np.float32)
+    t = y-633.
+    active = (t >= 0) & (t < 113)
+    axis = 198.-.045*t-.00045*t*t
+
+    def render(offsets):
+        tracks = sum(np.exp(-.5*((x-axis-d)/1.13)**2) for d in offsets)
+        image = clean-(sign*.069*active*tracks)[..., None]
+        doc = engine.Document('', engine.srgb_to_linear(image))
+        return image, engine.render(doc, {'hair_stray_face': 100}, portrait_state={'face': face})
+
+    single, out = render([0.])
+    assert np.max(abs(single-out)) > .04
+    woven, out = render([-58., -30., 0., 28.])
+    np.testing.assert_allclose(out, woven, atol=2e-5)

@@ -47,7 +47,7 @@ def test_unresolved_marks_and_protected_paths_stay_in_denominators():
         assert list(group.values()) == [expected]
 
 
-@pytest.mark.parametrize('file_name', ['fine.json', 'cloth.json', 'texture.json'])
+@pytest.mark.parametrize('file_name', ['fine.json', 'cloth.json', 'texture.json', 'structure.json'])
 def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_name):
     data = Path(__file__).resolve().parents[2] / 'docs' / 'validation' / 'flyaways'
     ids, digests = {}, set()

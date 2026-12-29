@@ -7,6 +7,35 @@ import numpy as np
 from . import stray_lines
 
 
+def repeated(gray, q, sign):
+    """Veto a pinstripe, including one that happens to meet a lock.
+
+    Look for two similarly strong, persistent ridges at a common pitch
+    in a straightened strip. A second hair or a transverse stripe alone
+    cannot establish a repeat. Allow modest foreshortening around folds.
+    """
+    normal = stray_lines.normals(q, 4.)
+    strip = sign*stray_lines.sample(gray, q, normal, np.arange(-100, 101))
+    center = strip[:, 4:-4]
+    power = np.minimum(strip[:, 8:], strip[:, :-8])-center
+    peaks = np.median(power, axis=0)
+    mid = len(peaks)//2
+    height = peaks[mid]
+    if height < 2.:
+        return False
+    similar = (peaks > max(2., .46*height)) & (peaks < 1.70*height)
+    strong = (power > max(1., .21*height)).mean(0) > .72
+    top = (peaks[1:-1] > peaks[:-2]) & (peaks[1:-1] >= peaks[2:])
+    offsets = np.flatnonzero(top & (similar & strong)[1:-1])+1-mid
+    offsets = offsets[abs(offsets) > 8]
+    if len(offsets) < 2:
+        return False
+    pitch = offsets[:, None]
+    # The tested stripe can be an outer member or the middle of the three.
+    error = np.minimum(abs(pitch+offsets), abs(2*pitch-offsets))
+    return bool(np.any(error < .22*abs(pitch)))
+
+
 def compact(gray, xy, sign):
     """Measure within the gap between strands instead of on the next one.
 
