@@ -233,6 +233,7 @@ class Directions:
                                  tip="用当前照片预览六款胶片")
         film_row.addWidget(self.film_gallery)
         self.direction_area,content=box("directionBody",True,(2,0,2,0),4)
+        self.portrait_content=content
         layout.addWidget(self.direction_area)
         head,row=box("panelbar",gap=5)
         self.dir_status=label("人像风格","fileInfo")
@@ -850,6 +851,23 @@ class Directions:
         self.enlarge.setVisible(show)
         self.recommend_button.setVisible(self.direction_tab=="full" and show and not self._follow_subject)
         return scope and show
+
+    def _short_directions(self, short):
+        # Keep the adjustment and apply controls within reach. The remaining
+        # options share the portrait page's existing scroll area.
+        content=self.portrait_content
+        fixed=self.direction_footer_layout
+        if short:
+            content.insertWidget(content.indexOf(self.auto_group),self.controls_row)
+            content.addWidget(self.film_quick)
+            self.action_row.layout().addWidget(self.more_options)
+        else:
+            fixed.insertWidget(fixed.indexOf(self.action_row),self.controls_row)
+            fixed.addWidget(self.film_quick)
+            self.controls_row.layout().addWidget(self.more_options)
+        self.controls_row.setVisible(self.direction_tab=="full")
+        self.film_quick.setVisible(self.direction_tab=="full")
+        self.more_options.show()
 
     def _update_selection(self):
         tab=self.direction_tab

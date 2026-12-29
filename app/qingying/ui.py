@@ -301,7 +301,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Silverlay")
-        self.resize(1520, 950); self.setMinimumSize(1060, 690); self.setStyleSheet(STYLE)
+        self.resize(1520, 950); self.setMinimumSize(900, 420); self.setStyleSheet(STYLE)
         self.setAcceptDrops(True)
         self.doc = self.preview = self.fast_preview = None
         self.original_cache = {}; self.mask_cache = {}; self.render_tier = None
@@ -374,10 +374,12 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._add_control(styles,"portrait_style_amount","整套美颜强度",0,100)
         styles.addWidget(self._button("关闭一键美颜",lambda:self._select_style("portrait","none")))
         film_page=self.film_presets_layout
-        film_page.addWidget(shell.label("保留人像精修和手动调色，替换创意滤镜。","muted"))
+        self.film_note=shell.label("保留人像精修和手动调色，替换创意滤镜。","muted")
+        film_page.addWidget(self.film_note)
         self._style_cards(film_page,"film",self._style_catalog("film"))
         self.smart_film_presets=self._film_preset_combo(film_page)
         self.smart_film_strength=Adjustment("胶片混合强度",0,100)
+        self.smart_film_strength.setToolTip(self.film_note.text())
         self.smart_film_strength.slider.key="film_amount"
         self.smart_film_strength.reset_value=default_params()["film_amount"]
         self.smart_film_strength.changing.connect(lambda value:self._param("film_amount",value))
@@ -579,6 +581,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.density_button.setVisible(index!=2)
         self._adjustment_density()
         for i,button in self.nav_buttons.items():button.setChecked(i==index)
+        if index in self.nav_buttons:
+            self.tool_rail.ensureWidgetVisible(self.nav_buttons[index],0,4)
         title,hint=self.MODE_TEXT.get(index,("",""));self.mode_title.setText(title);self.mode_hint.setText(hint)
         if index!=1 and self.canvas.tool in ("hairline","hair_cleanup","hair_fill","hair_restore"):
             self.brush_mode.setCurrentIndex(0)

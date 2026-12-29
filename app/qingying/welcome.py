@@ -83,6 +83,7 @@ class FilmChoice(QAbstractButton):
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumHeight(122)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self):
@@ -114,7 +115,10 @@ class FilmChoice(QAbstractButton):
             p.setBrush(QColor("#252b3d" if on else "#202226"))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         p.save()
-        p.translate(self.width()/2-3, 64 if self.isDown() else 62)
+        space = self.height() - 62
+        scale = min(1., space / 100)
+        p.translate(self.width()/2-3, 6+space/2+(2 if self.isDown() else 0))
+        p.scale(scale, scale)
         _canister(p, self.key)
         p.restore()
         font = QFont(self.font())
@@ -122,12 +126,12 @@ class FilmChoice(QAbstractButton):
         font.setWeight(QFont.Weight.DemiBold)
         p.setFont(font)
         p.setPen(QColor("#c7d3ff" if on else "#f0f1f4"))
-        p.drawText(QRectF(0, 114, self.width(), 23), Qt.AlignmentFlag.AlignCenter, self.text())
+        p.drawText(QRectF(0, space, self.width(), 23), Qt.AlignmentFlag.AlignCenter, self.text())
         font.setPixelSize(12)
         font.setWeight(QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor("#bac8fc" if on else "#abaeb6"))
-        p.drawText(QRectF(0, 137, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.caption)
+        p.drawText(QRectF(0, space+23, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.caption)
         if on:
             p.setPen(QPen(QColor("#bac8ff"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(12, 16), QPointF(16, 20))
@@ -139,6 +143,11 @@ def welcome(owner):
     root, layout = box("empty", margins=(32, 24, 32, 24))
     layout.addStretch()
     panel, content = box("welcomeActions", True, gap=10)
+    owner.start_layout = content
+    owner.start_gaps = []
+    def gap(distance):
+        content.addSpacing(distance)
+        owner.start_gaps.append((content.itemAt(content.count()-1), distance))
     panel.setFixedWidth(824)
     layout.addWidget(panel)
     layout.addStretch()
@@ -160,9 +169,9 @@ def welcome(owner):
     owner.recent_button = button("最近项目与恢复", owner.recent_menu, "history")
     row.addWidget(owner.recent_button)
     content.addWidget(projects)
-    content.addSpacing(25)
+    gap(25)
     content.addWidget(hline())
-    content.addSpacing(19)
+    gap(19)
 
     title, row = box("actions", gap=10)
     title.setFixedHeight(34)
@@ -173,7 +182,7 @@ def welcome(owner):
     content.addWidget(title)
     tray, row = box("stocks", gap=8)
     content.addWidget(tray)
-    content.addSpacing(8)
+    gap(8)
     footer, actions = box("actions", gap=16)
     description = label("", "count")
     description.setWordWrap(True)

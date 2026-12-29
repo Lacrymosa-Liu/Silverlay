@@ -730,3 +730,136 @@ def test_paired_trims_and_long_names_remain_accessible_at_both_densities(studio,
                 assert control.label.width()+1 >= control.label.fontMetrics().horizontalAdvance(control.label.text())
         click(w.density_button)
     assert w.history_index == 0
+
+
+def fully_visible(widget):
+    assert widget.isVisible() and not widget.size().isEmpty(), widget.accessibleName()
+    region = widget.visibleRegion().boundingRect()
+    assert region.size() == widget.size(), (widget.accessibleName(), region, widget.size())
+
+
+def test_short_work_area_keeps_photos_controls_and_scroll_targets_accessible(studio, tmp_path):
+    from PySide6.QtWidgets import QToolButton
+
+    w = studio
+    for width, height in ((1097, 523), (960, 452), (900, 420)):
+        w.resize(width, height)
+        QTest.qWait(30)
+        assert w.size().toTuple() == (width, height)
+        for widget in (w.start_import, w.start_apply, *w.start_films.values()):
+            fully_visible(widget)
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    w.open_paths([photo(tmp_path, "b.png")])
+    settle(w)
+    click(w.select_button)
+    assert w.sync_button.isEnabled() and "1" in w.sync_button.text()
+    history = next(b for b in w.tool_rail.findChildren(QToolButton) if b.text() == "历史")
+    for size in ((1097, 523), (960, 452), (900, 420), (1060, 690), (960, 452)):
+        w.resize(*size)
+        QTest.qWait(45)
+        short = size[1] < 650
+        assert w.size().toTuple() == size
+        assert w.filmstrip.isVisible() != short
+        assert w.tools_more.isVisible() == (size[0] < 1050)
+        assert w.toolbar_tools["grid"].isVisible() != w.tools_more.isVisible()
+        host = w.inspector_heading if short else w.sidebar.layout()
+        assert host.indexOf(w.inspector_foot) >= 0
+        assert "1" in w.sync_button.text() and w.sync_button.isEnabled()
+        assert w.more_options.parent() == (w.action_row if short else w.controls_row)
+        assert w.film_quick.parent() == (w.direction_area if short else w.direction_footer)
+        for widget in (w.nav_buttons[7], w.dir_actions["film"], w.undo_button, w.redo_button,
+                       w.before_button, w.compare_button, w.preset_button, w.sync_button,
+                       w.balanced_strength, w.balanced_button, w.more_options, w.batch_auto_button,
+                       w.export_button, w.show_strip):
+            fully_visible(widget)
+        click(w.more_options)
+        QTest.qWait(25)
+        assert w.auto_group.isVisible()
+        panel = w.tabs.currentWidget()
+        assert panel.horizontalScrollBar().maximum() == 0
+        panel.ensureWidgetVisible(w.auto_checks["include_detail"], 0, 2)
+        fully_visible(w.auto_checks["include_detail"])
+        fully_visible(w.more_options)
+        click(w.more_options)
+        click(w.dir_actions["film"])
+        QTest.qWait(40)
+        assert w.smart_film_strength.compact == short
+        if size[1] >= 452:
+            assert panel.verticalScrollBar().maximum() == 0
+        panel.ensureWidgetVisible(w.smart_film_strength, 0, 2)
+        fully_visible(w.smart_film_strength)
+        assert panel.horizontalScrollBar().maximum() == 0
+        click(w.dir_actions["full"])
+        w.tool_rail.ensureWidgetVisible(history, 0, 2)
+        fully_visible(history)
+        w.tabs.setCurrentIndex(3)
+        w.tabs.setCurrentIndex(2)
+        QTest.qWait(30)
+        fully_visible(w.nav_buttons[2])
+    # Explicit filmstrip choices survive moving between small and large displays.
+    click(w.show_strip)
+    assert w.filmstrip.isVisible()
+    w.resize(1920, 1080)
+    w.resize(960, 452)
+    QTest.qWait(50)
+    assert w.filmstrip.isVisible()
+    click(w.mode_buttons[0])
+    w.gallery_tools.ensureWidgetVisible(w.xmp_button, 0, 2)
+    QTest.qWait(30)
+    fully_visible(w.xmp_button)
+    assert w.gallery_tools.horizontalScrollBar().maximum() == 0
+
+
+def test_narrow_toolbar_menu_forwards_actions_and_checked_state(studio, tmp_path):
+    w = studio
+    w.resize(960, 452)
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    fully_visible(w.tools_more)
+    for expected in (False, True):
+        w.hidden_tools.aboutToShow.emit()
+        actions = {a.text(): a for a in w.hidden_tools.actions()}
+        assert set(actions) == {b.toolTip() for b in w.toolbar_tools.values() if b.isHidden()}
+        grid = actions[w.toolbar_tools["grid"].toolTip()]
+        assert grid.isEnabled() and grid.isChecked() == w.canvas.show_grid == expected
+        grid.trigger()
+        assert w.canvas.show_grid != expected
+    assert w.history_index == 0
+
+
+@pytest.mark.parametrize("height", [571, 500])
+def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, tmp_path, monkeypatch, height):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QRect
+    from qingying.dialogs import AutoPanel, ExportPanel, Groups
+
+    w = studio
+    w.resize(960, height-48)
+    w.open_paths([photo(tmp_path), photo(tmp_path, "b.png")])
+    settle(w)
+    monkeypatch.setattr(w, "screen", lambda: SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 960, height)))
+    for dialog in (Groups(w, "sync", 1), AutoPanel(w, 2), ExportPanel(w)):
+        try:
+            dialog.show()
+            QTest.qWait(50)
+            assert dialog.height() <= height-48 and dialog.width() <= 960
+            view = dialog.settings_scroll
+            assert view is not None and not view.horizontalScrollBar().maximum()
+            fully_visible(dialog.ok)
+            view.setFocus()
+            for _ in range(3):
+                QTest.keyClick(view, Qt.Key.Key_PageDown)
+            assert view.verticalScrollBar().value() == view.verticalScrollBar().maximum()
+            fully_visible(dialog.ok)
+            if isinstance(dialog, AutoPanel):
+                fully_visible(dialog.proof)
+            if isinstance(dialog, ExportPanel):
+                fully_visible(dialog.sidecar)
+            for _ in range(3):
+                QTest.keyClick(view, Qt.Key.Key_PageUp)
+            assert not view.verticalScrollBar().value()
+            fully_visible(dialog.ok)
+        finally:
+            dialog.reject()

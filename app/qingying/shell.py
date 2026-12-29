@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent,Qt,QSize
-from PySide6.QtWidgets import (QButtonGroup,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QSizePolicy,
+from PySide6.QtWidgets import (QButtonGroup,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QScrollArea,QSizePolicy,
                                QSlider,QStackedWidget,QTabWidget,QToolButton,QVBoxLayout,QWidget)
 from . import theme
 from .canvas import PhotoCanvas
@@ -131,6 +131,18 @@ def hline():
     return w
 
 
+def side_scroll(content, width, name):
+    view = QScrollArea()
+    view.setObjectName(name)
+    view.setWidgetResizable(True)
+    view.setFixedWidth(width)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    view.setFrameShape(QFrame.Shape.NoFrame)
+    view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    view.setWidget(content)
+    return view
+
+
 def topbar(o,parent):
     w,row=box("topbar",margins=(16,0,14,0),gap=7)
     o.topbar=w
@@ -207,6 +219,22 @@ def toolbar(o,parent):
         b=tool(glyph,fn,tip,check)
         o.toolbar_tools[key]=b
         row.addWidget(b)
+    o.tools_more=tool("dots",None,"更多工具")
+    o.hidden_tools=QMenu(o.tools_more)
+    o.tools_more.setMenu(o.hidden_tools)
+    def update_menu():
+        o.hidden_tools.clear()
+        for source in o.toolbar_tools.values():
+            if not source.isHidden():
+                continue
+            action=o.hidden_tools.addAction(source.icon(),source.toolTip())
+            action.setEnabled(source.isEnabled())
+            action.setCheckable(source.isCheckable())
+            action.setChecked(source.isChecked())
+            action.triggered.connect(lambda _=False,b=source:b.click())
+    o.hidden_tools.aboutToShow.connect(update_menu)
+    o.tools_more.hide()
+    row.addWidget(o.tools_more)
     row.addStretch(1)
     o.undo_button=tool("undo",o.undo,"撤销  Ctrl+Z")
     o.redo_button=tool("redo",o.redo,"重做  Ctrl+Shift+Z")
@@ -234,8 +262,8 @@ def toolbar(o,parent):
 def gallery(o,combo):
     w,row=box("library")
     left,col=box("panelbar",True,(15,20,15,16),6)
-    left.setFixedWidth(202)
-    row.addWidget(left)
+    o.gallery_tools=side_scroll(left,202,"galleryTools")
+    row.addWidget(o.gallery_tools)
     col.addWidget(label("项目照片","sectionTitle"))
     col.addSpacing(10)
     o.facets={}
@@ -367,6 +395,8 @@ def build(o):
     topbar(o,outer)
     # Two equal navigation destinations and a multi-frame comparison view.
     o.workspace_stack=QStackedWidget()
+    # A hidden gallery or welcome page must not impose its size on the editor.
+    o.workspace_stack.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
     outer.addWidget(o.workspace_stack,1)
     o.workspace_stack.addWidget(gallery(o,ScrollComboBox))
     editor,body=box("editor")
@@ -385,6 +415,7 @@ def build(o):
     o.editor_left,lv=box("imagearea",True)
     body.addWidget(o.editor_left,1)
     o.canvas=PhotoCanvas()
+    o.canvas.setMinimumHeight(144)
     toolbar(o,lv)
     o.canvas.zoom_changed.connect(o._zoom_changed)
     o.canvas.stroke_finished.connect(o._stroke)
@@ -394,6 +425,7 @@ def build(o):
     o.canvas.hint.connect(lambda s:o.statusBar().showMessage(s,9000))
     o.canvas.point_picked.connect(o.consume_pick)
     o.canvas_stack=QStackedWidget()
+    o.canvas_stack.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
     o.welcome=welcome(o)
     o.canvas_stack.addWidget(o.welcome)
     o.canvas_stack.addWidget(o.canvas)
@@ -406,6 +438,7 @@ def build(o):
     o.sidebar.setFixedWidth(334)
     body.addWidget(o.sidebar)
     head,row=box("panelbar",margins=(4,1,2,1),gap=5)
+    o.inspector_heading=row
     o.mode_title=label("一键","modeTitle")
     row.addWidget(o.mode_title)
     row.addStretch()
@@ -462,8 +495,10 @@ def build(o):
     o.direction_footer.hide()
     ins.addWidget(o.direction_footer)
     ins.addStretch()
-    ins.addWidget(hline())
+    o.inspector_line=hline()
+    ins.addWidget(o.inspector_line)
     foot,r=box("panelbar",margins=(1,1,3,0),gap=7)
+    o.inspector_foot=foot
     o.preset_button=button("预设",o.preset_menu,"stack","normal","保存、导入和管理预设")
     o.sync_button=button("同步到选中",o.sync_dialog,"sync","normal","选择要同步的参数分组  Ctrl+Shift+S")
     r.addWidget(o.preset_button,1)
@@ -472,10 +507,9 @@ def build(o):
     # Keep the direction switcher reachable during an automatic adjustment.
     # The destination can be selected while the current edit finishes.
     o.edit_regions=(o.person_bar,o.tabs,o.direction_footer,foot)
-    rail,rv=box("rail",True,(5,6,5,6),3)
-    o.tool_rail=rail
-    rail.setFixedWidth(60)
-    body.addWidget(rail)
+    rail,rv=box("rail",True,(3,6,3,6),3)
+    o.tool_rail=side_scroll(rail,60,"toolRail")
+    body.addWidget(o.tool_rail)
     o.nav_buttons={}
     o.nav_group=QButtonGroup(o)
     for i,name,ic in [(2,"智能","detailFace"),(0,"肤质","skin"),(5,"五官","features"),(1,"头发","hair"),
@@ -493,8 +527,11 @@ def build(o):
         b.clicked.connect(lambda _,index=i:o.tabs.setCurrentIndex(index))
         o.nav_group.addButton(b,i)
         o.nav_buttons[i]=b
-    for i in (2,3,4,6,None,0,5,1,8,7):
-        rv.addWidget(o.nav_buttons[i] if i is not None else hline())
+    for i in (2,7,3,4,6,None,0,5,1,8):
+        if i is None:
+            rv.addWidget(hline())
+        else:
+            rv.addWidget(o.nav_buttons[i],0,Qt.AlignmentFlag.AlignHCenter)
     rv.addWidget(hline())
     for glyph,text,fn in (("crop","裁剪",o.edit_frame),("history","历史",o.edit_history)):
         b=QToolButton()
@@ -505,7 +542,7 @@ def build(o):
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         b.setFixedSize(48,46)
         b.clicked.connect(fn)
-        rv.addWidget(b)
+        rv.addWidget(b,0,Qt.AlignmentFlag.AlignHCenter)
     rv.addStretch()
     o.recipe_open_button=button("打开配方",o.open_recipe_dialog)
     o.recipe_open_button.setParent(o)

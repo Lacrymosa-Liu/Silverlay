@@ -140,13 +140,24 @@ class Commands:
         if not hasattr(self,"search_button"):
             return
         width=event.size().width()
-        self.brand_en.setVisible(True)
+        height=event.size().height()
+        self.brand_en.setVisible(width>=1040)
+        self.topbar.setFixedHeight(44 if height<670 else 52)
+        for b in self.mode_buttons:
+            b.setFixedHeight(self.topbar.height()-1)
+        self.canvas_toolbar.setFixedHeight(38 if height<670 else 42)
+        compact=width<1050
+        for key in ("grid","heal","clone","mask","push","picker"):
+            self.toolbar_tools[key].setVisible(not compact)
+        self.tools_more.setVisible(compact)
+        self._fit_short_window(height<650)
         self.focus_button.setText("专注" if width>=1160 else "")
         self.search_button.setText("搜索工具    Ctrl F" if width>=1280 else "")
         self.search_button.setObjectName("search" if width>=1280 else "icon")
         self.project_button.setMaximumWidth(176 if width>=1280 else 116)
         self.photo_info.setMaximumWidth(max(0,min(width-1100,330)))
         self.sidebar.setFixedWidth(324 if width<1340 else 340 if width<1720 else 354)
+        self._sync_strip()
         hidden=self.tiles_area.isHidden()
         self._fit_preset_tiles()
         if self.tiles_area.isHidden()!=hidden:
@@ -155,6 +166,29 @@ class Commands:
             self.card_lists["film"].reflow()
         for b in self.nav_buttons.values():
             b.setFixedHeight(47 if event.size().height()<780 else 53)
+
+    def _fit_short_window(self,short):
+        if getattr(self,"_short_window",False)==short:
+            return
+        self._short_window=short
+        self.start_layout.setSpacing(4 if short else 10)
+        for spacer,amount in self.start_gaps:
+            spacer.changeSize(0,3 if short else amount)
+        margin=8 if short else 24
+        self.welcome.layout().setContentsMargins(32,margin,32,margin)
+        self.start_layout.invalidate()
+        self.mode_hint.setVisible(not short)
+        self.inspector_line.setVisible(not short)
+        self.preset_button.setText("" if short else "预设")
+        self._sync_caption()
+        if short:
+            self.inspector_heading.insertWidget(2,self.inspector_foot)
+        else:
+            self.sidebar.layout().addWidget(self.inspector_foot)
+        self.inspector_foot.show()
+        self.film_note.setVisible(not short)
+        self.smart_film_strength.set_compact(short)
+        self._short_directions(short)
 
     def _fit_preset_tiles(self):
         if not getattr(self,"tiles",None):

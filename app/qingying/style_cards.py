@@ -102,7 +102,9 @@ class StyleCards(QListWidget):
             if canvas is not None and canvas.after is not None and canvas.after.width():
                 ratio=canvas.after.height()/canvas.after.width()
             preferred=round((w//n-9)*min(1.5,ratio))+30
-            h=max(108,min((self.window().height()-435)//rows,preferred))
+            short=self.window().height()<650
+            free=self.window().height()-(317 if short else 435)
+            h=max(70 if short else 108,min(free//rows,preferred))
         requested=QSize((w-1)//n,h)
         if self.gridSize()!=requested:
             self.setGridSize(requested)

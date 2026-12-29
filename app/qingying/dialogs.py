@@ -9,7 +9,7 @@ import time
 from PySide6.QtCore import Qt,QSize,QUrl,Signal
 from PySide6.QtGui import QColor,QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QFileDialog,QFormLayout,
-                              QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,
+                              QFrame,QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,QScrollArea,
                               QListWidgetItem,QMenu,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
                               QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
 
@@ -28,24 +28,59 @@ def choice(values):
 
 
 class Panel(QDialog):
-    def __init__(self,owner,title,subtitle="",width=480):
+    def __init__(self,owner,title,subtitle="",width=480,*,scrollable=False):
         super().__init__(owner)
         self.setWindowTitle("Silverlay  ·  "+title)
         self.owner=owner
         self.setMinimumWidth(width)
-        self.body=QVBoxLayout(self)
-        self.body.setContentsMargins(22,20,22,18)
-        self.body.setSpacing(12)
-        self.body.addWidget(label(title,"largeTitle"))
+        self.root=QVBoxLayout(self)
+        self.root.setContentsMargins(22,20,22,18)
+        self.root.setSpacing(12)
+        self.body=self.root
+        self.settings_scroll=None
+        available=(owner or self).screen().availableGeometry().height()-48 if scrollable else None
+        if scrollable and available<655:
+            # Keep the title, cancel and primary actions out of the scrolling
+            # area. Respect the work area of the window's current screen.
+            self.root.setContentsMargins(15,10,15,10)
+            self.root.setSpacing(7)
+            heading=QHBoxLayout()
+            heading.addWidget(label(title,"largeTitle"),1)
+            cue=label("向下滚动查看更多设置","hint")
+            heading.addWidget(cue)
+            self.root.addLayout(heading)
+            self.settings_scroll=QScrollArea()
+            self.settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.settings_scroll.setWidgetResizable(True)
+            self.settings_scroll.setAccessibleName(title+"设置")
+            self.settings_scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            content=QWidget()
+            self.body=QVBoxLayout(content)
+            self.settings_scroll.setWidget(content)
+            self.root.addWidget(self.settings_scroll,1)
+            bar=self.settings_scroll.verticalScrollBar()
+            def hint(*_):
+                cue.setVisible(bar.maximum()>0)
+                cue.setText("向上滚动查看前面的设置" if bar.value()==bar.maximum() else "向下滚动查看更多设置")
+            self.settings_scroll.setToolTip("滚轮或 Page Up / Page Down 查看更多设置")
+            bar.rangeChanged.connect(hint)
+            bar.valueChanged.connect(hint)
+            hint()
+            self.resize(width+12,max(350,available))
+        else:
+            self.root.addWidget(label(title,"largeTitle"))
         if subtitle:
             tip=label(subtitle)
             tip.setWordWrap(True)
             self.body.addWidget(tip)
 
     def footer(self,ok,fn=None,cancel="取消"):
-        self.body.addWidget(hline())
+        if self.settings_scroll:
+            self.body.setContentsMargins(2,2,10,3)
+        self.root.addWidget(hline())
         row=QHBoxLayout()
-        self.body.addLayout(row)
+        self.footer_row=row
+        self.root.addLayout(row)
         row.addStretch()
         row.addWidget(button(cancel,self.reject))
         self.ok=button(ok,fn or self.accept,style="primary")
@@ -126,7 +161,7 @@ class Groups(Panel):
         self.editor=owner if hasattr(owner,"params") else owner.owner
         title={"sync":"同步参数","save":"保存预设","people":"同步到照片中的所有人"}[purpose]
         note="" if purpose=="sync" else "人物定位、人物方案、裁剪和手动笔迹保留在各自照片中。"
-        super().__init__(owner,title,note,574)
+        super().__init__(owner,title,note,574,scrollable=True)
         self.body.setContentsMargins(22,15,22,14)
         self.body.setSpacing(6)
         if purpose=="sync":
@@ -348,7 +383,7 @@ class AutoPanel(Panel):
     def __init__(self,owner,n):
         from . import beauty,treatments
         from .ui import Adjustment
-        super().__init__(owner,"批量精修","",574)
+        super().__init__(owner,"批量精修","",574,scrollable=True)
         self.body.setSpacing(9)
         self.selection=SelectionPreview(owner)
         self.body.addWidget(self.selection)
@@ -425,7 +460,7 @@ class AutoPanel(Panel):
         self.proof=button("试修对照",self.review,"compare","normal",
             "在应用前并排试修，逐张指定人物方案、保留当前比例或跳过处理。")
         self.proof.setAutoDefault(False)
-        self.body.itemAt(self.body.count()-1).layout().insertWidget(0,self.proof)
+        self.footer_row.insertWidget(0,self.proof)
         self.amount.changing.connect(self.changed)
         self.changed()
 
@@ -492,7 +527,7 @@ class ExportPanel(Panel):
         from . import export_resume
         from .delivery_ui import DeliveryPreview
         from .ui import ScrollSlider
-        super().__init__(owner,"导出照片","",856)
+        super().__init__(owner,"导出照片","",856,scrollable=True)
         self.body.setSpacing(8)
         self.body.setContentsMargins(20,15,20,15)
         self.ledger=export_resume.Scope.current(owner)

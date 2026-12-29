@@ -221,6 +221,14 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
                 self.start_film_status.setText("本机胶片组件不可用。仍可导入照片进行精修。")
                 self.start_apply.setToolTip(self.film_backend_text)
 
+    def _sync_caption(self):
+        targets=getattr(self,"_sync_targets",0)
+        if getattr(self,"_short_window",False):
+            text=f"同步 {targets}" if targets else "同步"
+        else:
+            text=f"同步到 {targets} 张" if targets else "同步到选中"
+        self.sync_button.setText(text)
+
     def _selection_ui(self,origin=None):
         if self.selection_lock:
             return
@@ -247,7 +255,8 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self.select_button.setText("清空" if n and n==len(self.shown) else "全选")
         targets=n-int(self.current_path in picked)
         self.sync_button.setEnabled(bool(self.doc and targets))
-        self.sync_button.setText(f"同步到 {targets} 张" if self.doc and targets else "同步到选中")
+        self._sync_targets=targets if self.doc else 0
+        self._sync_caption()
         self.sync_button.setToolTip(f"从主图同步至 {targets} 张目标照片   Ctrl+Shift+S" if self.doc and targets
                                    else "按住 Ctrl 选择目标照片，主图保持不变")
         self.sync_button.setAccessibleName(self.sync_button.toolTip())
@@ -488,7 +497,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
     def _sync_strip(self):
         gallery=self.workspace_stack.currentIndex()==0
         context=self._strip_context()
-        visible=not gallery and self._strip_preferences.get(context,context!="single")
+        visible=not gallery and self._strip_preferences.get(context,context!="single" and self.height()>=650)
         self.show_strip.setVisible(not gallery)
         if visible!=self._strip_visible:
             self.filmstrip.setVisible(visible)
