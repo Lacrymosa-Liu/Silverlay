@@ -668,8 +668,13 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         self.film_stock.setEnabled(self.film_available)
         self.film_auto_exposure.setEnabled(self.film_available)
         self.film_stock.setToolTip(self.film_backend_text)
+        self._sync_film_selection()
+
+    def _sync_film_selection(self):
         from .film_presets import selected
         preset=selected(self.params)
+        self._highlight_cards("film",preset)
+        stock=self.params["film_stock"]
         enabled=self.film_available and self.doc is not None
         if hasattr(self,"smart_film_strength"):
             self.smart_film_strength.setEnabled(enabled and self.params["film_enabled"])
@@ -681,7 +686,9 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         for combo in (getattr(self,"home_film_presets",None),getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
             if combo is not None:
                 combo.blockSignals(True)
-                combo.setItemText(0,"胶片预设" if combo is self.home_film_presets and not custom else label)
+                title="胶片预设" if combo is self.home_film_presets and not custom else label
+                if combo.itemText(0)!=title:
+                    combo.setItemText(0,title)
                 combo.setCurrentIndex(max(0,combo.findData(preset)))
                 combo.setEnabled(enabled)
                 combo.blockSignals(False)

@@ -258,6 +258,50 @@ def test_film_strength_visible_and_all_three_selectors_reflect_custom_or_undone_
     assert all("自定义" not in c.currentText() for c in combos)
 
 
+def test_film_drag_keeps_canonical_cards_and_finishes_on_exact_revision(app,window,monkeypatch):
+    calls=[];mock_renderer(monkeypatch,calls)
+    window.film_available=True
+    window._sync_controls()
+    window.dir_actions["film"].click()
+    window._apply_film_preset("portrait_portra")
+    cards=window.card_lists["film"]
+
+    def finished():
+        return (window.canvas.edit_ready and window.display_revision==window.revision
+                and all(cards.item(i).data(Qt.ItemDataRole.UserRole+1) for i in range(6)))
+
+    wait_for(app,finished)
+    generation=window.thumbnail_generation
+    count=len(calls)
+    index=window.history_index
+    full_syncs=[]
+    original=window._sync_controls
+    monkeypatch.setattr(window,"_sync_controls",lambda:(full_syncs.append(True),original()))
+    slider=window.smart_film_strength.slider
+    slider.setSliderDown(True)
+    for amount in (65,32,21,44):
+        slider.setValue(amount)
+        assert window.preview_marker.isVisible()
+        assert not window.canvas.edit_ready
+        assert window.controls["film_amount"].number.value()==amount
+        assert window.history_index==index
+    slider.setSliderDown(False)
+    wait_for(app,finished)
+    assert not full_syncs and not window.preview_marker.isVisible()
+    assert window.history_index==index+1
+    assert window.thumbnail_generation==generation and len(calls)==count
+    assert not cards.selectedItems()
+    window.undo()
+    wait_for(app,finished)
+    assert slider.value()==85 and cards.item(0).isSelected()
+    assert window.thumbnail_generation==generation
+    # A base exposure change must still invalidate all six previews.
+    window._param("exposure",.6);window.commit()
+    wait_for(app,finished)
+    assert window.thumbnail_generation>generation
+    assert all(request[3]["exposure"]==.6 for request in window.thumbnail_requests)
+
+
 def test_film_is_independent_of_applied_and_mixed_portrait_direction(app,window,monkeypatch):
     from qingying import film_presets, mix
     mock_renderer(monkeypatch,[])

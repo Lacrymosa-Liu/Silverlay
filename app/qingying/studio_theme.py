@@ -170,6 +170,7 @@ QDialog#xmpPanel QCheckBox {background:transparent;padding:3px 6px 3px 0px;}
 QTableView#xmpRows::item {padding-left:5px;}
 QHeaderView::section {border:0;border-bottom:1px solid #35373d;padding:5px;background:#24262b;color:#a1a4ad;}
 QStatusBar {background:#16171a;border-top:1px solid #2b2d31;color:#9699a3;font-size:11px;}
+QStatusBar QLabel#previewState {color:#C1CCFF;padding:0 8px;}
 QStatusBar QLabel,QStatusBar QCheckBox {font-size:11px;color:#a0a3ad;background:transparent;}
 QProgressBar {height:6px;border:0;border-radius:3px;background:#33353a;text-align:center;}
 QProgressBar::chunk {border-radius:3px;background:#9BAEFF;}

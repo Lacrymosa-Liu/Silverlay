@@ -736,7 +736,13 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             self.thumbnail_timer.stop()
             return
         source=self._thumbnail_source()
-        context=self._thumbnail_digest((source,self.params,self.portrait,self.direction_tab=="film"))
+        basis=self.params
+        if self.direction_tab=="film":
+            # Every film card replaces these fields. Adjusting the active
+            # print cannot change the six canonical example renders.
+            from .film import FILM_DEFAULTS
+            basis={k:v for k,v in basis.items() if k not in FILM_DEFAULTS and k not in ("filter_style","filter_amount")}
+        context=self._thumbnail_digest((source,basis,self.portrait,self.direction_tab=="film"))
         if context!=self.thumbnail_context:
             self.thumbnail_context=context;self.thumbnail_generation+=1;self.thumbnail_requests=[]
             self.thumbnail_eligible=time.monotonic()+.17
@@ -1031,7 +1037,13 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         if key in recipes.GRADE_RANGES:self.refresh_wheel()
         if key in recipes.OPTICS_RANGES:self._sync_optics()
         if key=="lut_amount":self._set_lut_caption()
-        if materialized or key in self._layer_controls():self._sync_controls()
+        if key in ("film_amount","film_exposure","film_print_warmth","film_print_tint",
+                   "film_contrast","film_grain","film_halation"):
+            # Both slider copies are current. Only selection and custom-film
+            # labels depend on these values. Rebuilding every face control
+            # here used to stall the main thread on each mouse move.
+            self._sync_film_selection()
+        elif materialized or key in self._layer_controls():self._sync_controls()
         else:self._sync_style_effects()
         self.request_render()
 
@@ -1085,6 +1097,20 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.undo_button.setEnabled(not self.locked() and self.history_index>0); self.redo_button.setEnabled(not self.locked() and self.history_index<len(self.history)-1)
         self.update_title()
 
+    def _highlight_cards(self,kind,selected):
+        cards=self.card_lists[kind]
+        previous=cards.blockSignals(True)
+        try:
+            for i in range(cards.count()):
+                item=cards.item(i)
+                applied=item.data(Qt.ItemDataRole.UserRole)==selected
+                if item.isSelected()!=applied:
+                    item.setSelected(applied)
+                if item.data(style_cards.APPLIED)!=applied:
+                    item.setData(style_cards.APPLIED,applied)
+        finally:
+            cards.blockSignals(previous)
+
     def _sync_controls(self):
         self.syncing=True
         state=getattr(self,"portrait",None) or {}
@@ -1118,19 +1144,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         for sid,b in self.lip_swatches.items():
             b.setChecked(sid==lip);b.setIcon(theme.swatch_icon(None if sid=="original" else theme.LIP_CHIPS[sid],sid==lip))
         names=dict([("original","原唇色"),*LIP_SHADES]);self.lip_shade_name.setText(f"当前：{names.get(lip,'旧版 / 自定义')}")
-        for kind,cards in self.card_lists.items():
-            if kind=="film":
-                from .film_presets import selected as selected_film
-                selected=selected_film(self.params)
-            else:
-                selected=self.params.get("portrait_style" if kind=="portrait" else "filter_style","none")
-            cards.blockSignals(True);cards.clearSelection()
-            for i in range(cards.count()):
-                item=cards.item(i)
-                applied=item.data(Qt.ItemDataRole.UserRole)==selected
-                item.setSelected(applied)
-                item.setData(style_cards.APPLIED,applied)
-            cards.blockSignals(False)
+        self._highlight_cards("portrait",self.params.get("portrait_style","none"))
+        self._highlight_cards("filter",self.params.get("filter_style","none"))
         style=PORTRAIT_STYLES.get(self.params.get("portrait_style"),{})
         self.style_description.setText(style.get("description","选择你想要的人像感觉"))
         self._sync_style_effects()
@@ -1348,13 +1363,20 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _stop_drag(self):
         self._drag_session=None
+        self._refresh_style_thumbnails()
         if self.doc is not None and self.display_revision!=self.revision and not self.locked():
             self.timer.stop()
             self.refine_timer.stop()
             self.needs_render=True
             self._start_next()
 
+    def _preview_state(self,message=""):
+        if self.preview_marker.text()!=message:
+            self.preview_marker.setText(message)
+            self.preview_marker.setVisible(bool(message))
+
     def request_render(self):
+        self._preview_state("正在更新预览")
         self.revision+=1; self.needs_render=True
         self.canvas.edit_ready=False
         self.last_edit_time=time.monotonic()
@@ -1362,7 +1384,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         if not self.timer.isActive():
             self.timer.start(8 if self._drag_session is not None else 20)
         self._history_buttons()
-        self._refresh_style_thumbnails()
+        if self._drag_session is None:
+            self._refresh_style_thumbnails()
 
     def _refine_preview(self):
         if self.doc is None or self._drag_session is not None:return
@@ -1405,6 +1428,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             if revision!=self.revision and session.plan(self.params,self.portrait)!=plan:
                 return
             self.canvas.set_feedback(patch)
+            self._preview_state("快速预览 · 松开后更新细节")
         return work,show,"实时调整  ·  松开后更新细节与取样"
 
     def _cached_mask(self,doc,state,params,force):
@@ -1600,6 +1624,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                     render_cache.keep_view(detail_key,before,after,small,stats)
                 self.display_revision=rid;self.render_tier=tier
                 self.canvas.edit_ready=rid==self.revision
+                if self.canvas.edit_ready:
+                    self._preview_state()
                 self.canvas.radius_scale=framing.radius_factor(*original_size,frame)
                 if self.canvas.face_bookmark is not None and self.canvas.frame!=frame:
                     self.canvas.inspected_person=None
@@ -1681,8 +1707,10 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             if message=="cancelled":self._start_next();self._schedule_thumbnails();return
             self.canvas.pixel_pending=False
             self.canvas.set_feedback(None)
-            if kind=="render" and self.canvas.loading_name:
-                self.canvas.set_loading("")
+            if kind=="render":
+                self._preview_state("预览未更新")
+                if self.canvas.loading_name:
+                    self.canvas.set_loading("")
             if kind=="render" and self._handle_lut_failure():
                 self._start_next()
                 return

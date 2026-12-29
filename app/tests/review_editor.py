@@ -12,11 +12,12 @@ import json
 import os
 from pathlib import Path
 import sys
+from statistics import median
 from time import monotonic, sleep
 from unittest.mock import patch
 
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
 
@@ -26,7 +27,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report):
+def review(app, window, files, dest, size, report, benchmark):
     from qingying import style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
@@ -73,6 +74,34 @@ def review(app, window, files, dest, size, report):
         assert button.isVisible() and button.isEnabled(), button.accessibleName()
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         app.processEvents()
+
+    def measure_film_drag():
+        # Time real mouse-event dispatch plus paint, not photo rendering FPS.
+        track = window.smart_film_strength.slider
+        durations = []
+        history = window.history_index
+        y = track.height() // 2
+        start = monotonic()
+        QTest.mousePress(track, Qt.MouseButton.LeftButton, pos=QPoint(12, y))
+        for i in range(1, 41):
+            tick = monotonic()
+            point = QPoint(12 + round((track.width()-32)*i/40), y)
+            QTest.mouseMove(track, point)
+            app.processEvents()
+            durations.append(1000*(monotonic()-tick))
+        QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=point)
+        release = monotonic()
+        settle()
+        report["film_drag_ms"] = dict(steps=len(durations), median=round(median(durations), 2),
+                                      p95=round(sorted(durations)[37], 2),
+                                      gesture=round(1000*(release-start)),
+                                      after_release=round(1000*(monotonic()-release)))
+        assert window.history_index == history+1
+        assert window.params["film_amount"] == track.value()
+        assert window.display_revision == window.revision
+        capture("05-film-adjusted")
+        click(window.undo_button)
+        settle()
 
     def modal(button, kind, name, export=False):
         # Use the actual modal event loop. Record callback errors outside Qt.
@@ -138,6 +167,9 @@ def review(app, window, files, dest, size, report):
     after = window.signature()
     assert before != after
     capture("05-film")
+    if benchmark:
+        measure_film_drag()
+        assert window.signature() == after
     assert window.canvas.after.save(str(dest / "film.png"))
     click(window.compare_button)
     capture("06-split")
@@ -185,6 +217,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", default="1366x720")
+    parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
     width, height = map(int, args.size.split("x"))
@@ -199,7 +232,7 @@ def main():
     report = {"sources": sources, "steps": [], "exported": []}
     app, window = application([])
     try:
-        review(app, window, files, dest, (width, height), report)
+        review(app, window, files, dest, (width, height), report, args.benchmark)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:

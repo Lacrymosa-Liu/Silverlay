@@ -463,3 +463,6 @@ def build(o):
     o.workspace_stack.setCurrentIndex(1)
     o.mode_buttons[1].setChecked(True)
     o.statusBar().setSizeGripEnabled(False)
+    o.preview_marker=label("","previewState")
+    o.preview_marker.hide()
+    o.statusBar().addPermanentWidget(o.preview_marker)

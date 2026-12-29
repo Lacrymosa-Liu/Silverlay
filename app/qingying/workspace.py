@@ -931,6 +931,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         return answer==QMessageBox.StandardButton.Discard
 
     def _reset_workspace(self):
+        self._preview_state()
         self.focus_view=False
         self._reset_lut_choices()
         self.revision+=1
