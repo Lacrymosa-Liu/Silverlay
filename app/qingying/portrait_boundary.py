@@ -42,7 +42,8 @@ def _line_clearance(guide, background):
     # only a few code values. Boost this band without clipping bright paint
     # or magnifying noise near an already strong edge.
     fine = guide - cv2.GaussianBlur(guide, (0, 0), 3.)
-    rms = np.sqrt(cv2.blur(fine * fine, (15, 15)))
+    # Box-filter roundoff can produce a tiny negative sum on a flat wall.
+    rms = np.sqrt(np.maximum(0., cv2.blur(fine * fine, (15, 15))))
     enhanced = .5 * guide + .25 + fine * (.105 / np.maximum(.013, rms))
     mono = np.rint(np.clip(enhanced, 0., 1.) * 255).astype(np.uint8)
     # Mortar joints, rails and small lettering break into short segments.

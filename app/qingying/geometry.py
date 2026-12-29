@@ -313,7 +313,7 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
         dy[ya-y0:yb-y0, xa-x0:xb-x0] += displacement_y
     if boundary is not None and automatic and len(fields) == len(automatic):
         boundary.for_face(face).constrain(dx, dy, width, height, x0, y0)
-    attenuation = _safety_scale(dx, dy, width, height, contour=False)
+    attenuation = _safety_scale(dx, dy, width, height, contour=False, automatic=bool(automatic) and not liquify)
     dx *= attenuation
     dy *= attenuation
     dx += np.arange(x0, x1, dtype=np.float32)[None, :]
@@ -548,7 +548,7 @@ def _manual_displacement(liquify,width,height):
     return dx,dy
 
 
-def _finish_displacement(dx,dy,protect,width,height,*,contour=False):
+def _finish_displacement(dx,dy,protect,width,height,*,contour=False,automatic=False):
     if protect:
         factor=1-_protection_mask(protect,width,height);dx*=factor;dy*=factor
     # Fix borders and fade movement nearby. Applied once after restore/protection.
@@ -569,12 +569,39 @@ def _finish_displacement(dx,dy,protect,width,height,*,contour=False):
         edge *= edge*(3-2*edge)
         dx[ys,xs] *= edge
         dy[ys,xs] *= edge
-    scale = _safety_scale(dx, dy, width, height, contour=contour)
+    scale = _safety_scale(dx, dy, width, height, contour=contour, automatic=automatic)
     dx*=scale;dy*=scale
     return dx,dy
 
 
-def _safety_scale(dx, dy, width, height, *, contour):
+def _cell_bound(dx, dy, contour):
+    """Bound each bilinear cell before taking a maximum across the image.
+
+    Each partial varies linearly between the two parallel edges of the
+    cell. Combining their local absolute maxima is conservative throughout
+    that cell. Global maxima from different parts of the image need not
+    occur together, e.g. at a near-vertical jaw and a horizontal rail.
+    """
+    def slopes(values):
+        x = np.abs(np.diff(values, axis=1))
+        y = np.abs(np.diff(values, axis=0))
+        return np.maximum(x[1:], x[:-1]), np.maximum(y[:, 1:], y[:, :-1])
+
+    peak = 0.
+    step = max(8, min(256, 250_000 // dx.shape[1]))
+    for start in range(0, len(dx)-1, step):
+        rows = slice(start, start+step+1)
+        xx, xy = slopes(dx[rows])
+        yx, yy = slopes(dy[rows])
+        if contour:
+            bound = .5 * (xx + yy + np.hypot(xx-yy, xy+yx))
+        else:
+            bound = np.maximum(xx+xy, yy+yx)
+        peak = max(peak, float(bound.max(initial=0)))
+    return peak
+
+
+def _safety_scale(dx, dy, width, height, *, contour, automatic=False):
     """Final global bound, shared with the historical linear sampler."""
     xx,xy = _max_difference(dx,1),_max_difference(dx,0)
     yx,yy = _max_difference(dy,1),_max_difference(dy,0)
@@ -589,6 +616,10 @@ def _safety_scale(dx, dy, width, height, *, contour):
         bound = .5 * (xx + yy + math.hypot(xx-yy, xy+yx))
     else:
         bound=max(xx+xy,yy+yx)
+    # Keep the historical response of manual strokes. Pay for a tighter local
+    # bound only when the inexpensive test would reduce a portrait edit.
+    if automatic and bound > .8 and min(dx.shape) >= 2:
+        bound = _cell_bound(dx, dy, contour)
     largest=max(float(np.abs(dx).max(initial=0)),float(np.abs(dy).max(initial=0)))
     return min(1.,.8/max(bound,1e-8),min(width,height)*.15/max(largest,1e-8))
 
@@ -716,7 +747,7 @@ def apply_geometry(rgb_display, face, params, liquify=None, alpha=None, protect=
         else:
             _add_constrained(dx, dy, fields, room, width, height)
     contour = any(f.kind == "contour" for fields, _ in groups for f in fields)
-    dx,dy=_finish_displacement(dx,dy,protection,width,height,contour=contour)
+    dx,dy=_finish_displacement(dx,dy,protection,width,height,contour=contour,automatic=bool(groups) and not strokes)
     touched=(dx!=0)|(dy!=0)
     if not np.any(touched):return rgb.copy(),None if a is None else a.copy()
     xx=np.arange(width,dtype=np.float32)[None,:];yy=np.arange(height,dtype=np.float32)[:,None]

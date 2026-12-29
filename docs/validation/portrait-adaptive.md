@@ -280,3 +280,22 @@ initial comparison also found two minor reversals in head width near the
 upper end, up to 0.31 percentage points. Investigate that interaction
 separately from the location of these fields. The focused tests passed
 386 cases.
+
+### Fold limiter follow-up
+
+The inexpensive bound combined maxima from different parts of the
+image. When it would attenuate an automatic edit, refine the same 0.8
+bound per bilinear cell in overlapping strips. This preserves the
+mathematical bound, and the same scalar remains authoritative for the
+whole map. Pure and mixed push/restore strokes retain their previous
+response. A brush used only for protection supports the refined check.
+
+On the same eight source documents at the 896 px guide size, all four
+measured widths were correctly ordered on every photo. In the two
+weakest progressions, going from +45 to +85 now increases measured upper
+width from 2.159 to 2.517% and 3.314 to 3.929%. Previously the latter
+ended at 3.321% at this size. All eight +85 width cases now have scale
+1.0. A turned face still has much less room (0.844 to 0.915%). The
+sampled 900 px intervals and 896 px intervals are separate experiments.
+The 135 focused cases include both cell norms, brush consistency, a
+strip seam, alpha, pose and zero displacement at the frame.

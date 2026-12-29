@@ -50,8 +50,8 @@ def _limits(face, params, report, pose=None):
     """Observe the production cap. Sample inverse travel at fixed photograph sites."""
     original = geometry._safety_scale
 
-    def observe(dx, dy, width, height, *, contour):
-        scale = original(dx, dy, width, height, contour=contour)
+    def observe(dx, dy, width, height, *, contour, automatic=False):
+        scale = original(dx, dy, width, height, contour=contour, automatic=automatic)
         x0 = y0 = 0
         if dx.shape != (height, width):
             # Only the historical linear sampler allocates an ROI.

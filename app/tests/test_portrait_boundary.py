@@ -221,3 +221,36 @@ def test_wrong_background_label_in_mesh_cannot_cancel_nose_but_paint_can():
     after = measure_field(face, locked)["delta_pct"]
     assert abs(after["nose"]) < .01
     assert after["eyes"] == pytest.approx(delta["eyes"], abs=.03)
+
+
+@pytest.mark.parametrize("contour", [False, True])
+def test_separated_slopes_do_not_throttle_a_distant_feature(contour):
+    dx = np.zeros((563, 55), np.float32)
+    dx[:130, 16:40] = .62
+    dx[:130] *= np.linspace(1., 0., 130)[:, None]
+    dx[335:405] = .6
+    dy = np.zeros_like(dx)
+    dy[247:270] = .61
+    assert geometry._safety_scale(dx, dy, 55, 563, contour=contour) < 1.
+    assert geometry._safety_scale(dx, dy, 55, 563, contour=contour, automatic=True) == 1.
+
+
+@pytest.mark.parametrize("contour", [False, True])
+def test_cell_bound_covers_every_corner_even_across_strips(contour):
+    dx, dy = np.random.default_rng(7341).normal(0., .22, (2, 518, 17)).astype(np.float32)
+    dx[256, 9] = 3.
+    peak = geometry._cell_bound(dx, dy, contour)
+    scale = geometry._safety_scale(dx, dy, 17, 518, contour=contour, automatic=True)
+    assert 0 < scale < 1 and scale * peak <= .800001
+    du = np.stack([dx, dy], axis=-1)
+    for h in (0, 1):
+        x = np.diff(du[h:h+517], axis=1)
+        for v in (0, 1):
+            y = np.diff(du[:, v:v+16], axis=0)
+            jac = np.stack((x, y), axis=-1)
+            if contour:
+                loss = np.abs(np.linalg.eigvalsh((jac + jac.swapaxes(-2, -1))*.5))
+            else:
+                loss = np.abs(jac).sum(axis=-1)
+            assert loss.max() <= peak + 1e-6
+            assert np.linalg.det(np.eye(2) + scale * jac).min() > 0.
