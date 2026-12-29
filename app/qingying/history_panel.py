@@ -61,6 +61,8 @@ def _value(owner,k,v):
         l,t,r,b=v["bounds"]
         return f"{(r-l)*100:.0f}% × {(b-t)*100:.0f}%"
     if k=="face" and v:
+        if not v.get("bbox"):
+            return "已选人物"
         x,y,w,h=v["bbox"]
         return f"{(x+w*.5)*100:.0f}% / {(y+h*.5)*100:.0f}%"
     if k in ("kind","qualifier"):
@@ -109,7 +111,7 @@ def _layer_delta(owner,old,new):
 
 
 def describe(owner,previous,current):
-    """Use actual changed parameters for the list. No inference of a preset name."""
+    """Use recorded operations or actual changes, never infer a preset name."""
     if previous is None:
         return "初始状态",[]
     old,s=previous
@@ -158,6 +160,21 @@ def describe(owner,previous,current):
         title+=f"   ·   {len(keys)} 项"
     else:
         title="参数调整"
+    step=getattr(owner,"_direction_history",{}).get(id(p))
+    if step and step.params is p and any(not owner._look_layer_key(k) for k in keys):
+        choices=step.auto[2]
+        scope=choices.get("scope","full")
+        if step.mixed:
+            title="分项微调"
+        elif scope=="full":
+            name="仅人像" if step.controls["person"] else "人像精修"
+            if not t.get("face") or choices.get("intent")=="balance":
+                name="全图调整"
+            title=f"{name}   ·   整体力度 {step.controls['strength']:g}"
+        elif scope=="makeup":
+            title=f"妆容浓度   {choices['makeup_strength']:g}"
+        elif scope in ("outline","shape"):
+            title=("下颌" if scope=="outline" else "脸型")+f"   ·   塑形力度 {choices['shape']:g}"
     return title,rows
 
 

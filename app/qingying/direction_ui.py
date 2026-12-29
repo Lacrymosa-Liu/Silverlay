@@ -6,7 +6,7 @@ from copy import deepcopy
 from typing import NamedTuple
 import time
 
-from PySide6.QtCore import Qt,QTimer
+from PySide6.QtCore import Qt,QTimer,QSignalBlocker
 from PySide6.QtGui import QImage,QPixmap,QPainter,QPainterPath,QPen,QColor
 from PySide6.QtWidgets import (QGridLayout,QCheckBox,QButtonGroup,QHBoxLayout,
                               QVBoxLayout,QWidget,QSizePolicy,QDialog,QApplication)
@@ -123,6 +123,18 @@ def _example(doc,source,cache,baseline,faces,options,profile,cancel,*,suggest=Fa
     return (picture,report.get("recommendation")) if suggest else picture
 
 
+class DirectionStep(NamedTuple):
+    """Session-only UI context. Deliberately never retain a preview or a widget."""
+    source: tuple
+    params: dict
+    auto: tuple
+    origin: tuple | None
+    mixed: tuple | None
+    report: dict
+    applied: dict
+    controls: dict
+
+
 class Directions:
     def direction_bar(self,ins):
         self.direction_tab="full"
@@ -142,6 +154,7 @@ class Directions:
         self._amount_by_tab={}
         self._keep_group=False
         self._next_direction=None
+        self._direction_history=OrderedDict()
         self.dir_bar,row=box("directionBar",margins=(2,2,2,2),gap=2)
         self.dir_actions={}
         self.dir_group=QButtonGroup(self)
@@ -194,6 +207,7 @@ class Directions:
             tile.set_image(pending=True)
             tile.setChecked(False)
         if clear_cache:
+            self._direction_history.clear()
             self._dir_cache.clear()
             self.thumbnail_cache.clear()
             self.thumbnail_errors.clear()
@@ -672,6 +686,65 @@ class Directions:
         match=self._last_auto
         return bool(match and match[0] is self.preview and match[1]==self.current_path
                     and (self._same_portrait_edit((self.params,self.portrait),match[3]) or self._mixed()))
+
+    def _remember_direction(self):
+        if not self._auto_current():
+            return
+        # The parameter object survives a photo switch even when detection
+        # refreshes the face metadata. A new edit at the same index must not
+        # inherit an abandoned redo branch. Keep the same bound as undo.
+        params=self.history[self.history_index][0]
+        amounts=dict(self._amount_by_tab)
+        amounts[self.direction_tab]=(self.auto_shape.number.value(),self.auto_paint.number.value())
+        controls=dict(intent=self.auto_intent.currentData(),makeup=self.auto_makeup.currentData(),
+                      look=self.look_id,form=self.form_id,follow=self._follow_subject,
+                      suggestion=self._suggestion,group=self._keep_group,keep=self.keep_color.isChecked(),
+                      person=self.just_person.isChecked(),outline=self.outline_only.isChecked(),
+                      checks={k:w.isChecked() for k,w in self.auto_checks.items()},
+                      strength=self.balanced_strength.number.value(),amounts=amounts)
+        step=DirectionStep((self.current_path,self.doc.source_hash),params,self._last_auto[2:],
+                           self._auto_origin,self._last_mix[1:] if self._mixed() else None,
+                           self.last_report.get(self.current_path,{}),dict(self._applied_tiles),controls)
+        self._direction_history[id(params)]=step
+        self._direction_history.move_to_end(id(params))
+        if len(self._direction_history)>80:
+            self._direction_history.popitem(last=False)
+
+    def _restore_direction_step(self):
+        self._auto_timer.stop()
+        self._sync_subject()
+        params=self.history[self.history_index][0]
+        step=self._direction_history.get(id(params))
+        if not step or step.params is not params or step.source!=(self.current_path,self.doc.source_hash):
+            return
+        expected=step.mixed[0] if step.mixed else step.auto[1]
+        if not self._same_portrait_edit((self.params,self.portrait),expected):
+            return
+        self._direction_history.move_to_end(id(params))
+        self._auto_origin=step.origin
+        self._last_auto=(self.preview,self.current_path,*step.auto)
+        self._last_mix=(self._last_auto,*step.mixed) if step.mixed else None
+        self._applied_tiles=dict(step.applied)
+        self.last_report[self.current_path]=step.report
+        c=step.controls
+        self.look_id,self.form_id=c["look"],c["form"]
+        self._follow_subject,self._suggestion=c["follow"],c["suggestion"]
+        self._keep_group=c["group"]
+        with QSignalBlocker(self.auto_intent):
+            self.auto_intent.setCurrentIndex(self.auto_intent.findData(c["intent"]))
+        self.auto_makeup.setCurrentIndex(self.auto_makeup.findData(c["makeup"]))
+        self.keep_color.setChecked(c["keep"])
+        self.just_person.setChecked(c["person"])
+        self.outline_only.setChecked(c["outline"])
+        for key,value in c["checks"].items():
+            self.auto_checks[key].setChecked(value)
+        self._amount_by_tab=dict(c["amounts"])
+        amounts=self._amount_by_tab
+        shape,paint=amounts.get(self.direction_tab,amounts.get("full",(74,100)))
+        self.balanced_strength.set_value(c["strength"])
+        self.auto_shape.set_value(shape)
+        self.auto_paint.set_value(paint)
+        self._dir_dirty=True
 
     def _auto_configure(self,*_):
         if not hasattr(self,"tiles_area"):

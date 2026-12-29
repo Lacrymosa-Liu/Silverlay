@@ -376,3 +376,108 @@ def test_releasing_strength_before_switch_applies_once_and_blocks_stale_export(s
     settle(w)
     assert applied == [92, 55, 43] and w.params["exposure"] == .43
     assert w.direction_tab == "film" and w.history_index == 3
+
+
+def test_history_restores_portrait_strength_scope_and_report_across_photos(studio, tmp_path):
+    w = studio
+    source = tmp_path / "portrait.png"
+    assert welcome.read_examples()["original"].save(str(source))
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    assert w.portrait["face"]
+    click(w.balanced_button)
+    settle(w)
+    first = w.snapshot()
+    track = w.balanced_strength.slider
+    track.setSliderDown(True)
+    track.setValue(55)
+    track.setSliderDown(False)
+    settle(w)
+    second = w.snapshot()
+    report = w.last_report[str(source)]
+    assert first != second
+    click(w.just_person)
+    settle(w)
+    third = w.snapshot()
+    assert second != third and not w._last_auto[4]["include_light"]
+    click(w.undo_button)
+    settle(w)
+    assert w.snapshot() == second and w._auto_current()
+    assert not w.just_person.isChecked() and w.last_report[str(source)] == report
+    assert w._last_auto[4] == w._choices()
+    assert "整体力度 55" in w.undo_button.toolTip()
+    assert "仅人像" in w.redo_button.accessibleName()
+    click(w.undo_button)
+    settle(w)
+    assert w.snapshot() == first and track.value() == 92
+    assert w._last_auto[4] == w._choices()
+    assert "整体力度 55" in w.redo_button.toolTip()
+    click(w.redo_button)
+    settle(w)
+    assert w.snapshot() == second and track.value() == 55 and w._auto_current()
+    click(w.redo_button)
+    settle(w)
+    assert w.snapshot() == third and w.just_person.isChecked()
+    assert w._last_auto[4] == w._choices()
+    click(w.undo_button)
+    settle(w)
+    w._apply_film_preset("portrait_portra")
+    settle(w)
+    assert w._auto_current() and not w.redo_button.isEnabled()
+    with_film = w.snapshot()
+    other = photo(tmp_path, "other.png")
+    w.open_paths([other])
+    settle(w)
+    w.focus_path(other)
+    settle(w)
+    assert not w._auto_current()
+    w.balanced_strength.set_value(29)
+    w.focus_path(str(source))
+    settle(w)
+    assert w.snapshot() == with_film and track.value() == 55
+    assert w._auto_current() and w._last_auto[4] == w._choices()
+    assert w.balanced_button.text() == "分项微调"
+    click(w.dir_reset)
+    settle(w)
+    assert not w._auto_current() and w.params["film_enabled"]
+    assert w.params["skin_smooth"] == 0
+    click(w.undo_button)
+    settle(w)
+    assert w.snapshot() == with_film and w._auto_current()
+    assert w.last_report[str(source)] == report
+    w._reset_workspace()
+    assert not w._direction_history
+
+
+def test_failed_analysis_keeps_the_last_confirmed_edit_and_finishes_navigation(studio, tmp_path, monkeypatch):
+    from qingying import batch
+
+    def attempt(doc, params, state, faces, **options):
+        if options["strength"] == 28:
+            raise ValueError("analysis unavailable")
+        patch = {"exposure": .92}
+        return {**params, **patch}, state, {"patch": patch}
+
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    monkeypatch.setattr(batch, "auto_pair", attempt)
+    w = studio
+    errors = []
+    w.error = errors.append
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.balanced_button)
+    settle(w)
+    first = w.snapshot()
+    slider = w.balanced_strength.slider
+    slider.setSliderDown(True)
+    slider.setValue(28)
+    slider.setSliderDown(False)
+    click(w.dir_actions["film"])
+    settle(w)
+    assert errors == ["analysis unavailable"]
+    assert w.direction_tab == "film" and w.export_button.isEnabled()
+    click(w.dir_actions["full"])
+    assert slider.value() == 92 and w._auto_current()
+    assert w.snapshot() == first and w.history_index == 1

@@ -19,7 +19,7 @@ from unittest.mock import patch
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
+from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QToolButton
 
 
 def digest(path):
@@ -27,7 +27,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report, benchmark):
+def review(app, window, files, dest, size, report, benchmark, portrait_history):
     from qingying import style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
@@ -103,7 +103,7 @@ def review(app, window, files, dest, size, report, benchmark):
         click(window.undo_button)
         settle()
 
-    def modal(button, kind, name, export=False):
+    def modal(button, kind, name, export=False, prepare=None, accept=None):
         # Use the actual modal event loop. Record callback errors outside Qt.
         def inspect():
             dialog = QApplication.activeModalWidget()
@@ -111,9 +111,13 @@ def review(app, window, files, dest, size, report, benchmark):
                 assert isinstance(dialog, kind), type(dialog)
                 if export:
                     dialog.directory.setText(str(dest / "exports"))
+                if prepare:
+                    prepare(dialog)
                 capture(name, dialog)
                 if export:
                     click(dialog.ok)
+                elif accept:
+                    click(accept(dialog))
                 else:
                     dialog.reject()
             except Exception as exc:
@@ -124,6 +128,55 @@ def review(app, window, files, dest, size, report, benchmark):
         QTimer.singleShot(180, inspect)
         click(button)
         settle()
+
+    def check_portrait_history():
+        from qingying.history_panel import History
+        from qingying.mix_ui import Breakdown
+
+        start = window.history_index
+        initial = window.signature()
+        track = window.balanced_strength.slider
+        amount = track.value()
+        point = QPoint(6+round((track.width()-12)*.55), track.height()//2)
+        QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=point)
+        click(window.dir_actions["film"])
+        settle()
+        assert window.direction_tab == "film"
+        click(window.dir_actions["full"])
+        assert window._auto_current() and window._last_auto[4]["strength"] == track.value()
+        assert window.history_index == start+1 and window.signature() != initial
+        capture("03-strength")
+
+        def adjust(dialog):
+            if "texture" in dialog.mix.groups:
+                dialog.groups.setCurrentIndex(dialog.groups.findData("texture"))
+            dialog.amount.number.setValue(45)
+            wait_for(lambda: dialog.confirm.isEnabled() and dialog.after is not None)
+            report["portrait_history"] = dict(start=amount, adjusted=track.value(),
+                                               group=dialog.groups.currentData(), mix=45)
+
+        modal(window.balanced_button, Breakdown, "03-mix", prepare=adjust, accept=lambda d: d.confirm)
+        assert window._mixed() and window.history_index == start+2
+        mixed = window.signature()
+        history = next(b for b in window.tool_rail.findChildren(QToolButton) if b.text() == "历史")
+
+        def choose(dialog):
+            dialog.steps.setCurrentRow(start)
+            wait_for(dialog.split.isEnabled)
+            dialog.split.click()
+
+        modal(history, History, "03-history", prepare=choose, accept=lambda d: d.ok)
+        assert window.signature() == initial and track.value() == amount
+        for _ in range(2):
+            click(window.redo_button)
+            settle()
+        assert window.signature() == mixed and window._mixed()
+        assert window._last_mix[2][report["portrait_history"]["group"]] == 45
+        capture("03-redo")
+        for _ in range(2):
+            click(window.undo_button)
+            settle()
+        assert window.signature() == initial and window._auto_current() and track.value() == amount
 
     window.resize(*size)
     window.show()
@@ -138,6 +191,8 @@ def review(app, window, files, dest, size, report, benchmark):
     report["import_s"] = round(monotonic() - start, 3)
     if window.portrait.get("face"):
         wait_for(lambda: all(tile.thumbnail or tile.error for tile in window.tiles))
+    elif portrait_history:
+        raise RuntimeError("The first photo needs a detected face for --portrait-history")
     report["portraits_s"] = round(monotonic() - start, 3)
     capture("02-portrait")
     assert window.canvas.before.save(str(dest / "original.png"))
@@ -146,6 +201,8 @@ def review(app, window, files, dest, size, report, benchmark):
         settle()
         capture("03-applied")
         assert window.canvas.after.save(str(dest / "portrait.png"))
+        if portrait_history:
+            check_portrait_history()
         click(window.compare_button)
         click(window.face_zoom_button)
         settle()
@@ -218,6 +275,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", default="1366x720")
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
+    parser.add_argument("--portrait-history", action="store_true",
+                        help="Exercise strength, mix and history dialogs on the first detected portrait")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
     width, height = map(int, args.size.split("x"))
@@ -232,7 +291,7 @@ def main():
     report = {"sources": sources, "steps": [], "exported": []}
     app, window = application([])
     try:
-        review(app, window, files, dest, (width, height), report, args.benchmark)
+        review(app, window, files, dest, (width, height), report, args.benchmark, args.portrait_history)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:

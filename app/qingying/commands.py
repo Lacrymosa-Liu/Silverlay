@@ -239,6 +239,25 @@ class Commands:
         if accepted and row>=0 and row!=self.history_index:
             self._restore_edit(row)
 
+    def _history_labels(self):
+        # Render requests can arrive for every slider move. Only compute the
+        # neighbouring step names when the undo position actually changes.
+        i=self.history_index
+        nearby=tuple(self.history[n] if 0<=n<len(self.history) else None for n in (i-1,i,i+1))
+        previous=getattr(self,"_labelled_history",None)
+        if previous and all(a is b for a,b in zip(previous,nearby)):
+            return
+        self._labelled_history=nearby
+        from .history_panel import describe
+        for index,widget,action,key in ((0,self.undo_button,"撤销","Ctrl+Z"),
+                                        (1,self.redo_button,"重做","Ctrl+Shift+Z")):
+            left,right=nearby[index:index+2]
+            name=action
+            if left and right:
+                name+=" · "+describe(self,left,right)[0]
+            widget.setAccessibleName(name)
+            widget.setToolTip(name+"  "+key)
+
     def after_history(self):
         from .catalog import has_edits
         self._state_changed()
@@ -246,6 +265,7 @@ class Commands:
             self.edited.add(self.current_path)
         else:
             self.edited.discard(self.current_path)
+        self._restore_direction_step()
         self._sync_controls()
         if self.active_filter=="edited":self.filter_photos()
 

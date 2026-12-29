@@ -1071,6 +1071,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.history=self.history[:self.history_index+1]+[snap]
         if len(self.history)>80:self.history=self.history[-80:]
         self.history_index=len(self.history)-1
+        self._remember_direction()
         if self.current_path:
             if catalog.has_edits(snap):self.edited.add(self.current_path)
             else:self.edited.discard(self.current_path)
@@ -1095,6 +1096,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _history_buttons(self):
         self.undo_button.setEnabled(not self.locked() and self.history_index>0); self.redo_button.setEnabled(not self.locked() and self.history_index<len(self.history)-1)
+        self._history_labels()
         self.update_title()
 
     def _highlight_cards(self,kind,selected):
@@ -1321,6 +1323,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             self._sync_face_list()
             self.brush_mode.setCurrentIndex(0)
             self.mark_loaded(path,self.doc,found_faces)
+            if stored and not recipe:
+                self._restore_direction_step()
             if recipe:self._state_changed()
             if initial_film and not stored and not recipe and self.film_available:
                 # The request belongs to this verified load only. A cancelled
@@ -1702,6 +1706,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                 error=("cancelled","")
         if error:
             message,detail=error
+            if kind=="analysis":
+                self._restore_direction_step()
+                self._sync_controls()
             if kind=="load":
                 path=self._loading_path
                 self._loading_path=None
