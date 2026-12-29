@@ -102,12 +102,17 @@ def _protect_gaze(proposal,stats):
     visible=max(stats.get("eye_visibility_left",1.),stats.get("eye_visibility_right",1.))
     eye_obstruction=_clamp((stats.get("hand_eyes",0.)-.1)/.49)
     mouth_obstruction=_clamp((stats.get("hand_lips",0.)-.18)/.58)
-    if stats.get("cut_mouth") or stats.get("occluded_features"):
+    if stats.get("covered_nose") or stats.get("hand_nose",0.)>.38:
+        for k in ("nose_light","nose_lines","nasolabial"):
+            if k in proposal:
+                proposal[k]=0.
+    if stats.get("cut_mouth") or stats.get("occluded_features") or stats.get("covered_lips"):
         mouth_obstruction=1.
-    if stats.get("cut_eyes") or stats.get("occluded_features"):
+    if (stats.get("cut_eyes") or stats.get("occluded_features") or
+            stats.get("covered_left_eye") or stats.get("covered_right_eye")):
         eye_obstruction=1.
     if mouth_obstruction:
-        for k in ("lip_brighten","lip_saturation","lip_tint","lip_lines","teeth_whiten"):
+        for k in ("lip_brighten","lip_saturation","lip_tint","lip_lines","teeth_whiten","mouth_lines","marionette_lines"):
             if k in proposal:
                 proposal[k]*=1.-mouth_obstruction
         if mouth_obstruction>=1.:
@@ -120,10 +125,14 @@ def _protect_gaze(proposal,stats):
         if k in proposal:
             proposal[k]*=visible
     if "brow_define" in proposal:
-        proposal["brow_define"]*=1.-.5*stats.get("eye_frame_risk",0.)
+        proposal["brow_define"]*=(1.-eye_obstruction)*(1.-.5*stats.get("eye_frame_risk",0.))
+    if eye_obstruction>=1.:
+        for k in ("orbital_depth","under_eye","eye_bags"):
+            if k in proposal:
+                proposal[k]=0.
 
 
-def _portrait_patch(stats,intent,strength,shape):
+def _portrait_patch(stats,intent,strength):
     beauty = intent in ("glow","studio")
     soft = intent=="glow"
     sculpt = intent=="editorial"
@@ -175,11 +184,6 @@ def _portrait_patch(stats,intent,strength,shape):
         "lip_brighten":(10+10*darkness)*g,"lip_saturation":(15 if beauty else 7)*g,
         "lip_lines":13*g,"blush":(12 if beauty else 0)*g,
     }
-    if shape and stats["shape_ok"]:
-        # Explicit creative option. Never reset a user's unrelated local warps.
-        k = shape/100.*(.8+.2*g)*_clamp(1.20-stats["yaw_proxy"]*1.7)
-        p.update(face_slim=31*k,jaw_width=-13*k,eye_size=18*k,
-                 cheekbone_width=-6*k,eye_width=6*k,nose_width=-9*k)
     return p
 
 
@@ -187,14 +191,16 @@ _cache=OrderedDict()
 _cache_lock=threading.Lock()
 
 
-def _measure(doc,proxy,state):
+def _measure(doc,proxy,state,select_visible=True):
     # Profile selection on the same source must not re-detect its face or
     # re-measure skin six times. Only immutable source observations are shared.
     cache_key=None
     face=state.get("face")
+    use_support=bool(face and select_visible and not state.get("strokes") and len(doc.source_hash)==64)
+    others=[row["face"] for row in state.get("people",())] if use_support else []
     if len(doc.source_hash)==64:
         cache_key=(doc.source_hash,doc.width,doc.height,doc.metadata.get("preview_only",False),
-                   json.dumps([face,state.get("strokes",[])],separators=(",",":"),sort_keys=True))
+                   use_support,json.dumps([face,state.get("strokes",[]),others],separators=(",",":"),sort_keys=True))
         with _cache_lock:
             if cache_key in _cache:
                 _cache.move_to_end(cache_key)
@@ -209,8 +215,22 @@ def _measure(doc,proxy,state):
     if face and len(face["landmarks"])>=468:
         skin = make_skin_mask(y.shape,face,state.get("strokes",[]))
         skin[~valid] = 0.
-        if (skin>.62).sum()>=100:
-            stats = _skin_stats(rgb,y,skin,face)
+        # Keep the old exclusion for global white balance. A bright face
+        # covering must not become a newly admitted white reference.
+        observed=skin
+        if use_support:
+            try:
+                from .face_partition import source_support
+                support=source_support(doc,face,others)
+                # If the segmenter found no local face at all, keep the mesh
+                # meter and explicit per-person direction. The render guard
+                # and feature veto still honour strong contrary evidence.
+                if np.any((support.oval>0)&(support.semantic>.35)):
+                    observed=support.select(skin)
+            except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
+                pass
+        if (observed>.62).sum()>=100:
+            stats = _skin_stats(rgb,y,observed,face)
             if stats is not None:
                 from .beauty_marks import detect
                 marks=detect(doc,face)
@@ -249,29 +269,35 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     per_photo=look=="per_photo" or (look=="auto" and subject!="auto")
     style_id,form,palette=beauty.resolve(intent,"auto" if per_photo else look,face_preset,makeup)
     extras=dict(look=look,face_preset=face_preset,makeup_strength=makeup_strength)
-    if (intent in commercial.INTENTS or scope in ("shape","outline")) and form=="none":
+    if form=="none":
         shape=0.
     state = recipe.validate_portrait_state(state)
     face = state.get("face")
     if scope not in ("full","shape","makeup","outline"):
         raise ValueError("未识别的精修范围")
     proxy = engine.prepare_preview(doc,1100)
+    portrait_request=(scope!="full" or (include_face and intent!="balance"))
     (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
-     noise,color_noise,focus,vivid)=_measure(doc,proxy,state)
+     noise,color_noise,focus,vivid)=_measure(doc,proxy,state,portrait_request)
     warnings=[]
-    if stats and face and include_face and intent in commercial.INTENTS:
+    coverage={}
+    if face and portrait_request and len(getattr(doc,"source_hash","") or "")==64:
         try:
+            from .face_visibility import observe
+            from .segmentation import _semantic
             from .skin_guard import semantic_location_reliable
-            if len(getattr(doc,"source_hash",""))==64 and not semantic_location_reliable(doc,face):
+            if not semantic_location_reliable(doc,face):
                 stats=None
                 include_hair=False
                 warnings.append("人脸关键点与可见面部区域不一致，已跳过自动人像局部修饰")
-        except (ImportError,OSError,RuntimeError,ValueError):
+            elif stats:
+                coverage=observe(_semantic(doc)[0],face)
+        except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
             pass
     if stats:
         # The same cached face can be opened solo or in a multi-person recipe.
         stats["multiple_faces"]=bool(state.get("people") or face.get("face_count",1)>1)
-    if stats and (intent in commercial.INTENTS or scope!="full"):
+    if stats and (intent in commercial.INTENTS or scope!="full" or (shape and portrait_request)):
         stats["shape_ok"]=(stats["yaw_proxy"]<.49 and stats["roll_proxy"]<.38
                            and stats["width_proxy"]>=100. and stats["occlusion_hint"]<.045
                            and stats.get("eye_geometry_ok",True) and not stats.get("occluded_features")
@@ -282,10 +308,14 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 adapt(stats,inspect(doc,face))
             except (ImportError,OSError,RuntimeError):
                 stats["hand_unavailable"]=True
+    if stats and portrait_request:
+        from .face_visibility import adapt as adapt_visibility
+        adapt_visibility(stats,coverage)
     if stats and scope=="outline":
         from .fit_face import outline_eligible
         stats["outline_only"]=True
-        stats["shape_ok"]=outline_eligible(stats)
+        stats["shape_ok"]=(outline_eligible(stats) and not stats.get("covered_chin")
+                           and not stats.get("covered_lips"))
     suggestion=beauty.recommend(intent,stats,median=med)
     route={}
     if stats and include_face and intent in commercial.INTENTS and strength and scope=="full":
@@ -304,12 +334,28 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     profile=treatments.get(selected)
     fitted=None
     fit_summary={}
-    if (stats and stats.get("shape_ok") and form!="none" and shape and strength
-            and (scope in ("shape","outline") or (scope=="full" and include_face and intent in commercial.INTENTS))):
-        from .fit_face import fit,outline
-        solve=outline if scope=="outline" else fit
-        fitted,fit_summary=solve(face,proxy.width,proxy.height,form,stats,shape,profile.morph)
-        if not fit_summary["applied"]:
+    check_partial=(stats and not stats["shape_ok"] and coverage and scope in ("full","shape"))
+    if (stats and portrait_request and form!="none" and strength and scope!="makeup"
+            and ((shape and stats["shape_ok"]) or check_partial)):
+        from .fit_face import outline
+        from .face_visibility import exposed_eye,visible_fit
+        if check_partial:
+            side=exposed_eye(proxy,face,stats)
+            if side:
+                stats["exposed_eye"]=side
+        solve=outline if scope=="outline" else visible_fit
+        context={**stats,"fit_direction":selected}
+        fitted,fit_summary=solve(face,proxy.width,proxy.height,form,context,shape,profile.morph)
+        if fit_summary.get("partial"):
+            # The desktop uses shape_ok to enable the preview and slider.
+            # Report the active subset, but never run a full-face form on it.
+            stats["shape_ok"]=True
+            stats["partial_shape"]=True
+            if shape:
+                warnings.append(fit_summary["reason"]+"，保留其余比例")
+            elif scope=="full":
+                fitted={}
+        elif not fit_summary["applied"]:
             stats["shape_ok"]=False
     a = strength/85.
     if stats:
@@ -361,6 +407,8 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 proposal={k:0. for k in OUTLINE_KEYS}
             elif form=="none":
                 proposal=beauty.form_patch(form,stats,0.)
+            elif fit_summary.get("partial"):
+                proposal=fitted
             elif not stats["shape_ok"]:
                 from .fit_face import caution
                 warnings.append(caution(stats,outline=scope=="outline")+"，已保留原比例")
@@ -403,7 +451,9 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
             if intent in commercial.INTENTS:
                 proposal["skin_algorithm_version"]=3
             else:
-                proposal.update(_portrait_patch(stats,intent,strength,shape))
+                proposal.update(_portrait_patch(stats,intent,strength))
+                if fitted:
+                    proposal.update(fitted)
             if shape and not stats["shape_ok"]:
                 from .fit_face import caution
                 warnings.append(caution(stats,outline=scope=="outline")+"，已保留原比例")
@@ -415,14 +465,15 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     if intent in commercial.INTENTS and strength:
         frame=dict(median=float(med),p90=float(p90),clip=clip,exposure=exposure,
                    temperature=temp if include_light else 0.,tint=tint if include_light else 0.)
+        planned_shape=0. if fitted else shape
         try:
-            extra,scene_data=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=shape,
+            extra,scene_data=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=planned_shape,
                 include_light=include_light,include_face=include_face,include_detail=include_detail,
                 include_hair=include_hair,include_scene=include_scene,makeup=makeup,**extras)
         except (OSError,RuntimeError,ImportError) as e:
             # No segmentation: the other studio controls must still function.
             warnings.append(f"人物分割不可用，跳过语义分区修饰。{e}")
-            extra,_=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=shape,
+            extra,_=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=planned_shape,
                 include_light=include_light,include_face=include_face,include_detail=include_detail,
                 include_hair=False,include_scene=False,makeup=makeup,**extras)
             for key in (*recipe.HAIR_RANGES,"skin_guard","freckle_guard","body_match","body_tone","body_uniform","body_brighten"):
@@ -473,19 +524,13 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     if intent=="natural" and strength and stats and include_face:
         from .natural_finish import polish,artistic_finish,finish_harmony
         polish(proposal,stats,selected,strength,makeup)
-        shaped=artistic_finish(proposal,stats,selected,style_id,form,strength,shape,
-                               makeup=makeup,include_light=include_light,include_scene=include_scene,
-                               makeup_strength=makeup_strength)
+        # The photographed mesh has already been solved (or rejected).
+        # Apply the finishing light and surface without a second taper.
+        artistic_finish(proposal,stats,selected,style_id,form,strength,0.,
+                        makeup=makeup,include_light=include_light,include_scene=include_scene,
+                        makeup_strength=makeup_strength)
         finish_harmony(proposal,stats,selected,style_id,strength,include_light=include_light,
                        include_scene=include_scene,makeup=makeup)
-        if shaped:
-            stats["shape_ok"]=True
-            from .fit_face import predicted
-            measured=predicted(face,proxy.width,proxy.height,{},proposal)
-            fit_summary={"applied":True,"reason":"按上镜方向精细塑形","artistic":True}
-            if measured is not None:
-                fit_summary["predicted_delta_pct"]=measured
-            warnings=[notice for notice in warnings if not notice.endswith("已保留原比例")]
     if intent=="natural" and include_hair and strength and face and stats and scope=="full":
         from .hair_auto import plan as plan_hair
         from .commercial import scene_stats
@@ -527,7 +572,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     recipe.validate_params(patch)
     direction={}
     if stats and intent in commercial.INTENTS and include_face and strength:
-        direction={"look":style_id,"subject":subject,"face_preset":form if shape and stats["shape_ok"] else "none",
+        direction={"look":style_id,"subject":subject,"face_preset":form if shape and fit_summary.get("applied") else "none",
                    "makeup":palette if makeup_strength and not stats.get("occluded_features") else "none",
                    "makeup_strength":makeup_strength if not stats.get("occluded_features") else 0.}
     return {"intent":intent,"strength":strength,"shape":shape,"patch":patch,"direction":direction,"scope":scope,
@@ -543,8 +588,18 @@ def respect_pins(params,report):
     """
     patch=report["patch"]
     skip=set()
-    if params.get("face_key") and report.get("scope")=="full":
-        skip.add("face_key")
+    if report.get("scope")=="full":
+        if params.get("face_key"):
+            skip.add("face_key")
+        # Trims used to belong exclusively to the photographer. Preserve a
+        # prior choice on full auto. A dedicated shape pass can set/reset it.
+        side=report.get("measurements",{}).get("exposed_eye")
+        if side in ("left","right"):
+            key="eye_size_"+side
+            if key in patch and params.get(key) and params[key]!=patch[key]:
+                from .face_visibility import keep_eye_trim
+                report=keep_eye_trim(report,key)
+                patch=report["patch"]
     if params.get("lip_color")=="original" and report.get("scope")!="makeup":
         skip.update(("lip_tint","lip_color","lip_saturation","lip_brighten","lip_lines"))
     if skip.intersection(patch):

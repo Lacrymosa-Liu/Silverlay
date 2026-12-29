@@ -12,7 +12,7 @@ import numpy as np
 from .portrait_specs import SIDE_PAIRS
 from .portrait import _LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS
 from .portrait_features import _INNER_LIPS
-from .portrait_precision import _support
+from .portrait_precision import _support, guided_change, skin_blur
 from .skin_guard import broad_blur, ramp
 
 
@@ -152,6 +152,26 @@ def bounded_edit(rgb, face, mask, texture, params, checkpoint, *, repair=False):
     return destination
 
 
+def _preserve_pores(change, visible, span, detail):
+    """Keep low-contrast pore clusters from becoming tonal corrections.
+
+    The base of the guided filter still contains relief across several
+    pixels. Reduce only the narrow part of its proposed correction, using
+    the same post-repair skin support. Never reverse or amplify a change.
+    No original spot pixels are sampled here.
+    """
+    if detail <= 45. or span <= 96.:
+        return change
+    strength = .83 * float(ramp(detail, 45., 89.) * ramp(span, 96., 264.))
+    low = skin_blur(change, visible, max(.75, .0065*span))
+    band = change - low
+    # A strong local outlier can be a blemish or a specular edge. Retain
+    # the intended correction in that case, even at maximum detail.
+    keep = strength * (1. - ramp(np.abs(band), .011, .035))
+    part = np.clip(band, np.minimum(change, 0.), np.maximum(change, 0.))
+    return change - part * keep
+
+
 def skin_layers(rgb, tone, texture, face, params, checkpoint):
     """Correct medium-scale unevenness; treat native grain separately."""
     frame = _frame(rgb, face, tone)
@@ -165,22 +185,27 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
     brightness = params["skin_brighten"] * .01
     if smoothing:
         ratio = min(1., 928. / max(h, w))
+        selected = texture[rect]
         if ratio == 1.:
             small = light
         else:
-            small = cv2.resize(light, (max(1, round(w*ratio)), max(1, round(h*ratio))),
-                               interpolation=cv2.INTER_AREA)
+            size = (max(1, round(w*ratio)), max(1, round(h*ratio)))
+            # Premultiply before reducing so a strand excluded at native
+            # size cannot re-enter as a dark low-frequency skin sample.
+            numerator = cv2.resize(light*selected, size, interpolation=cv2.INTER_AREA)
+            selected = cv2.resize(selected, size, interpolation=cv2.INTER_AREA)
+            small = numerator/np.maximum(selected, 1e-5)
         sigma = max(.58, span * ratio * .00265)
         radius = max(2, round(span * ratio * .018))
-        base = broad_blur(small, sigma)
-        smooth = cv2.ximgproc.guidedFilter(base, base, radius, .0028)
-        change = np.clip(smooth - base, -.084, .084)
+        base = skin_blur(small, selected, sigma)
+        change = np.clip(guided_change(base, selected, radius, .0028), -.084, .084)
+        change = _preserve_pores(change, selected, span*ratio, params["skin_detail"])
         checkpoint()
         if ratio < 1.:
             change = cv2.resize(change, (w, h), interpolation=cv2.INTER_LINEAR)
             base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-        # Skin detail governs microcontrast only; leave the low frequency
-        # exposure layer and already clipped highlights alone.
+        # Handle sub-pore detail separately from the broader correction.
+        # Leave the exposure layer and clipped highlights alone.
         keep = (1. - params["skin_detail"] * .01) * .68
     output = rgb.copy()
     result = output[rect]
@@ -202,6 +227,34 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
         result[rows] *= gain[..., None]
         np.clip(result[rows], 0., 1., out=result[rows])
     return output
+
+
+def _grain_pressure(light, mask):
+    """Estimate poorly correlated pixel grain on visible, native skin.
+
+    Compare a unit-noise-gain mixed second difference with a broader
+    high pass. Optical detail tends to carry into adjacent pixels. Use
+    both an absolute L* floor and the relative energy, so a finely
+    textured, clean photo does not lose its requested contrast.
+    """
+    h, w = light.shape
+    if min(h, w) < 12:
+        return 0.
+    # Keep neighbouring samples adjacent even on very large originals.
+    step = max(1, int(np.ceil(np.sqrt((h*w)/190000.))))
+    centre = light[1:-1:step, 1:-1:step]
+    usable = (mask[1:-1:step, 1:-1:step] > .28) & (centre > 10.) & (centre < 96.)
+    if np.count_nonzero(usable) < 120:
+        return 0.
+    cross = (light[0:-2:step, 1:-1:step] + light[2::step, 1:-1:step]
+             + light[1:-1:step, 0:-2:step] + light[1:-1:step, 2::step])
+    corners = (light[0:-2:step, 0:-2:step] + light[2::step, 2::step]
+               + light[0:-2:step, 2::step] + light[2::step, 0:-2:step])
+    mixed = (4.*centre - 2.*cross + corners) / 6.
+    fine = .75*centre - .125*cross - .0625*corners
+    noise = 1.4826 * np.median(np.abs(mixed[usable]))
+    detail = 1.4826 * np.median(np.abs(fine[usable]))
+    return float(ramp(noise, .50, 1.52) * ramp(noise/(detail + .02), .70, 1.17))
 
 
 def native_skin_texture(source, edited, texture, face, amount, checkpoint):
@@ -238,12 +291,19 @@ def native_skin_texture(source, edited, texture, face, amount, checkpoint):
     red=ramp(a_delta-.50*np.maximum(b_delta,0.),1.65,5.5)
     # Strong point pigmentation and large residuals are not pore contrast.
     chroma=ramp(np.sqrt(a_delta*a_delta+b_delta*b_delta),3.7,12.)
-    strength=float(np.sqrt(max(0.,float(amount)*.01)))
-    desired=src_fine*(1.+.85*strength)
-    difference=np.clip(desired-dst_fine,-3.4,3.4)
-    # Restore only the same signed photographed detail. In particular do
-    # not sharpen unrelated interpolation pixels or create halos.
-    agree=(src_fine*difference)>0.
+    strength=float(np.sqrt(abs(float(amount))*.01))
+    if amount < 0.:
+        # Attenuate only the fine band still present after spot repair.
+        # Subtracting the source residual could invert a corrected blemish.
+        difference=-.82*strength*np.clip(dst_fine,-4.,4.)
+        agree=(src_fine*dst_fine)>0.
+    else:
+        grain=_grain_pressure(L,mask)
+        desired=src_fine*(1.+.85*strength*(1.-.55*grain))
+        difference=np.clip(desired-dst_fine,-3.4,3.4)*(1.-.57*grain)
+        # Restore only the same signed photographed detail. In particular do
+        # not sharpen unrelated interpolation pixels or create halos.
+        agree=(src_fine*difference)>0.
     visibility=ramp(np.abs(src_fine),.18,.72)*(1.-ramp(np.abs(src_fine),3.4,8.2))
     light=ramp(L,11.,28.)*(1.-ramp(L,82.,98.))
     weight=mask*visibility*light*(1.-red)*(1.-.80*chroma)

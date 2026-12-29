@@ -110,6 +110,25 @@ def _get_detector() -> Any:
     return _detector
 
 
+def _same_anchors(first, second, dimensions):
+    """Two boxes can overlap on close sitters. Check the features too."""
+    anchors = [33, 133, 263, 362, 1, 61, 291, 17]
+    a, b = (np.asarray(f["landmarks"], np.float32)[anchors] * dimensions
+            for f in (first, second))
+    scale = min(np.linalg.norm(p[0]-p[2]) for p in (a, b))
+    gap = np.linalg.norm(a-b, axis=1)
+    return scale > 0 and np.median(gap) < .10 * scale and gap.max() < .23 * scale
+
+
+def _iris_outside_mesh(points):
+    """Reject a second person's iris estimate attached to this face."""
+    core = points[:468]
+    low, high = core.min(axis=0), core.max(axis=0)
+    margin = .10 * (high-low)
+    iris = points[[468, 473]]
+    return bool(np.any((iris < low-margin) | (iris > high+margin)))
+
+
 def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
     """Return detected faces ordered largest first; no identity recognition.
 
@@ -135,6 +154,8 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
             landmarks = np.array([[point.x, point.y] for point in points], dtype=np.float32)
             if landmarks.size == 0 or not np.all(np.isfinite(landmarks)):
                 continue
+            if len(landmarks) == 478 and _iris_outside_mesh(landmarks):
+                continue
             # Keep this transient flag out of serialized face records.
             cut = bool((x0 > 0 and landmarks[:, 0].min() < .012)
                        or (y0 > 0 and landmarks[:, 1].min() < .012)
@@ -148,9 +169,14 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
             size = high-low
             if min(size) <= 0:
                 continue
-            found.append({"landmarks": landmarks.tolist(),
-                          "bbox": [float(low[0]), float(low[1]), float(size[0]), float(size[1])],
-                          "face_count": 0, "_crop_edge": cut})
+            face = {"landmarks": landmarks.tolist(),
+                    "bbox": [float(low[0]), float(low[1]), float(size[0]), float(size[1])],
+                    "face_count": 0, "_crop_edge": cut}
+            if len(landmarks) == 478 and any(
+                    len(other["landmarks"]) == 478 and same_face(face, other)
+                    and _same_anchors(face, other, (proxy_w, proxy_h)) for other in found):
+                continue
+            found.append(face)
         return found
 
     def same_face(first, second):
@@ -167,7 +193,10 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
         try:
             result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=proxy))
             faces = decode(result, (0, 0, proxy_w, proxy_h))
-            deadline = time.monotonic() + 2.0
+            # A wall-clock race in the five primary tiles could lose the same
+            # sitter on a busy machine. Only optional group expansion may
+            # time out. The primary pass has a fixed call budget instead.
+            group_deadline = time.monotonic() + 2.0
             if not faces and min(proxy_h, proxy_w) >= 96:
                 # Center first avoids a crop edge crossing a centered subject.
                 # Then four 65% tiles cover the corners with generous overlap.
@@ -175,8 +204,6 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
                 crops = [(.25, .25, .75, .75), (0, 0, .65, .65),
                          (.35, 0, 1, .65), (0, .35, .65, 1), (.35, .35, 1, 1)]
                 for bounds in crops:
-                    if time.monotonic() >= deadline:
-                        break
                     box = tuple(round(v*s) for v, s in zip(bounds, (proxy_w, proxy_h, proxy_w, proxy_h)))
                     x0, y0, x1, y1 = box
                     tile = np.ascontiguousarray(proxy[y0:y1, x0:x1])
@@ -194,10 +221,23 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
                     tile = np.ascontiguousarray(proxy[y0:y1,x0:x1])
                     output = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=tile))
                     return decode(output,box)
-                _refine_small_faces(faces,proxy_w,proxy_h,locate,same_face,deadline)
-                span = max((max(f["bbox"][2]*proxy_w,f["bbox"][3]*proxy_h) for f in faces),default=0.)
-                if len(faces)<5 and span < .24*longest and time.monotonic()<deadline:
-                    _recover_group(faces,proxy_w,proxy_h,locate,same_face,deadline)
+                # At most five independent sitters, each verified in up to
+                # three local crops. Never skip confirmation of a clipped ROI.
+                if len(faces) > 5:
+                    faces.sort(key=lambda f: f["bbox"][2]*f["bbox"][3], reverse=True)
+                    del faces[5:]
+                _refine_small_faces(faces,proxy_w,proxy_h,locate,same_face)
+                spans = [max(f["bbox"][2]*proxy_w,f["bbox"][3]*proxy_h) for f in faces]
+                group = len(faces) >= 2
+                nearby = max(spans, default=0.) < .24*longest
+                mixed = group and min(spans) < .22*longest and max(spans) < .45*longest
+                if len(faces) < 5 and (nearby or mixed):
+                    # Once a group is confirmed, a slow decode must not
+                    # change the set of people receiving automatic edits.
+                    # Keep speculative searches on the existing deadline.
+                    deadline = None if group else group_deadline
+                    if deadline is None or time.monotonic() < deadline:
+                        _recover_group(faces,proxy_w,proxy_h,locate,same_face,deadline)
         except Exception as exc:
             raise RuntimeError(f"人像定位失败：{exc}") from exc
     faces = sorted(faces, key=lambda item: item["bbox"][2]*item["bbox"][3], reverse=True)[:5]
@@ -207,7 +247,7 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
     return faces
 
 
-def _refine_small_faces(faces, width, height, locate, same_face, deadline):
+def _refine_small_faces(faces, width, height, locate, same_face, deadline=None):
     """Verify small detections when a tile can cut through the real forehead.
 
     A plausible mesh may extrapolate eyes onto a mouth at a crop edge. Agreeing
@@ -235,7 +275,7 @@ def _refine_small_faces(faces, width, height, locate, same_face, deadline):
         accepted = None
         seen = set()
         for zoom, offset in ((2.16, -.08), (2.68, .03), (3.34, -.18)):
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 break
             edge = min(width, height, max(96, round(span*zoom)))
             left = int(np.clip(round(x+.5*(w-edge)), 0, width-edge))
@@ -294,7 +334,7 @@ def _confirm_group_mesh(face, width, height, locate, same_face, deadline):
     reference = np.asarray(face["landmarks"], np.float32)[anchors]
     seen = set()
     for zoom in (1.93, 2.23):
-        if time.monotonic() >= deadline:
+        if deadline is not None and time.monotonic() >= deadline:
             break
         edge = min(width, height, max(56, round(zoom*span)))
         left = int(np.clip(round(x+.5*(w-edge)), 0, width-edge))
@@ -316,41 +356,72 @@ def _confirm_group_mesh(face, width, height, locate, same_face, deadline):
 def _recover_group(faces,width,height,locate,same_face,deadline):
     """Confirm small group members in overlapping tiles, then recenter.
 
-    The first pass nominates complete, unclipped candidates. Each candidate
-    must be recovered independently and pass a tight-crop mesh comparison.
-    Existing full-frame landmarks always win overlapping detections.
+    Each additional face must be recovered in an independent view and
+    pass a tight-crop mesh comparison. A tile touching an internal seam
+    can nominate a location, never the final landmarks. Existing full-frame
+    results always win overlapping detections.
     """
     longest = max(width,height)
     edge = min(width,height,round(.32*longest))
     def positions(size):
         count = max(1,int(np.ceil((size-edge)/(.625*edge))))
         return sorted(set(np.rint(np.linspace(0,size-edge,count+1)).astype(int).tolist()))
+    # A square preview needs at most 5 x 5 tiles. Each additional
+    # sitter needs one recentering and at most two local verifications.
+    # Charge rejected candidates too. Never trust an unconfirmed mesh
+    # just because the last allowed call returned a candidate.
+    remaining = 25 + 3 * (5 - len(faces))
+
     def crowded():
-        return len(faces)>=5 or time.monotonic()>=deadline
+        return (len(faces) >= 5 or remaining <= 0
+                or (deadline is not None and time.monotonic() >= deadline))
+
+    def sample(box):
+        nonlocal remaining
+        if crowded():
+            return ()
+        remaining -= 1
+        return locate(box)
+
+    def confirm(candidate):
+        x, y, w, h = np.asarray(candidate["bbox"]) * [width, height, width, height]
+        size = min(width, height, max(96, round(2.9 * max(w, h))))
+        xx = int(np.clip(round(x + .5*(w-size)), 0, width-size))
+        yy = int(np.clip(round(y + .5*(h-size)), 0, height-size))
+        for refined in sample((xx, yy, xx+size, yy+size)):
+            if (len(refined["landmarks"]) == 478 and same_face(candidate, refined)
+                    and not any(same_face(refined, f) for f in faces)
+                    and _confirm_group_mesh(refined, width, height, sample, same_face, deadline)):
+                faces.append(refined)
+                return
+
     boxes = [(x,y,x+edge,y+edge) for y in positions(height) for x in positions(width)]
     boxes.sort(key=lambda b:(b[0]+b[2]-width)**2 + (b[1]+b[3]-height)**2)
+    seams = []
     for box in boxes:
         if crowded():
             break
-        for candidate in locate(box):
+        for candidate in sample(box):
             if crowded():
                 return
-            if len(candidate["landmarks"])!=478 or any(same_face(candidate,f) for f in faces):
+            if (len(candidate["landmarks"]) != 478
+                    or any(same_face(candidate, f) for f in faces)):
                 continue
-            x,y,w,h = np.asarray(candidate["bbox"]) * [width,height,width,height]
-            margin = .012*edge
-            if (x<box[0]+margin or y<box[1]+margin or x+w>box[2]-margin or y+h>box[3]-margin
-                    or min(w,h)<max(20.,.019*longest)):
+            w, h = np.asarray(candidate["bbox"][2:]) * [width, height]
+            if min(w, h) < max(20., .019*longest):
                 continue
-            size = min(width,height,max(96,round(2.9*max(w,h))))
-            xx = int(np.clip(round(x+.5*(w-size)),0,width-size))
-            yy = int(np.clip(round(y+.5*(h-size)),0,height-size))
-            for refined in locate((xx,yy,xx+size,yy+size)):
-                if (len(refined["landmarks"])==478 and same_face(candidate,refined)
-                        and not any(same_face(refined,f) for f in faces)
-                        and _confirm_group_mesh(refined,width,height,locate,same_face,deadline)):
-                    faces.append(refined)
-                    break
+            if candidate.get("_crop_edge"):
+                if deadline is None and not any(same_face(candidate, f) for f in seams):
+                    seams.append(candidate)
+            else:
+                confirm(candidate)
+    # Give complete tiles priority. Use only the remaining calls for a
+    # confirmed group member who straddles two otherwise useful tiles.
+    for candidate in seams:
+        if crowded():
+            break
+        if not any(same_face(candidate, f) for f in faces):
+            confirm(candidate)
 
 
 def detect_face(rgb: np.ndarray) -> dict[str, Any] | None:

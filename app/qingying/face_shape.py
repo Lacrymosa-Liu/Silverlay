@@ -11,6 +11,18 @@ from .portrait_specs import EXTRA_GEOMETRY, POSE_KEYS, SIDE_PAIRS, pair_amounts
 _DETAIL = tuple(k for k in EXTRA_GEOMETRY if k not in POSE_KEYS)
 
 
+def mouth_support(pts, down, fw, fh):
+    """Fit a smile without stretching the nose above the raised corners."""
+    corners = (pts[61] + pts[291]) * .5
+    lips = (pts[0] + pts[17]) * .5
+    center = corners + down * (.64 * float((lips - corners) @ down))
+    width = np.clip(np.linalg.norm(pts[61] - pts[291]), fw * .2, fw * .54)
+    height = np.linalg.norm(pts[0] - pts[17])
+    clearance = min(float((center - pts[i]) @ down) for i in (2, 98, 327))
+    depth = np.clip(min(1.24 * height, clearance), fh * .069, fh * .18)
+    return center, (.89 * width, depth)
+
+
 def detail_fields(face, values, width: int, height: int):
     """Construct fields at the actual raster size; no shape edits by default."""
     from .geometry import _face_fields, _Field, FACE_KEYS, _OVAL
@@ -58,7 +70,7 @@ def detail_fields(face, values, width: int, height: int):
             if not any(amounts.values()):
                 continue
             parts = _face_fields(face, {**blank, **amounts}, width, height)
-            if group[0].startswith("eye_"):
+            if group[0].startswith("eye_") or group[0] in ("jaw_width", "face_width"):
                 fields.append(parts[i])
             else:
                 fields.extend(replace(part, side=sign) for part in parts)
@@ -86,6 +98,12 @@ def detail_fields(face, values, width: int, height: int):
         ):
             value = v(key)
             if value:
+                if key == "cheekbone_width":
+                    inner = (33, 98) if i == 0 else (263, 327)
+                    gap = min(sign * float((pts[ids[i]] - pts[j]) @ horiz) for j in inner)
+                    rx = np.clip(gap / fw, .11, rx)
+                    room = np.clip((gap / fw - .03) / .10, 0., 1.)
+                    value *= room * room * (3 - 2 * room)
                 shift(pts[ids[i]], (fw * rx, fh * ry), horiz * (sign * value * fw * amount))
 
         outer, inner = ((33, 133), (263, 362))[i]
@@ -103,17 +121,31 @@ def detail_fields(face, values, width: int, height: int):
         brow = np.mean(pts[([70, 63, 105, 66, 107], [336, 296, 334, 293, 300])[i]], axis=0)
         if (eye - brow) @ down < .12 * ew or np.linalg.norm(eye - brow) > 1.25 * ew:
             brow = eye - down * (.46 * ew)
-        brow_radii = (ew * 1.0, ew * .44)
-        shift(brow, brow_radii, down * (.098 * ew * v("brow_height")) +
-              horiz * (sign * ew * .102 * v("brow_spacing")))
+        # A short brow-to-lid interval must not turn a brow rotation into
+        # a shear across the iris. Limit both extent and travel together.
+        upper = (159, 386)[i]
+        clearance = float((pts[upper] - brow) @ down)
+        depth = np.clip(clearance, .18 * ew, .44 * ew)
+        room = min(1., depth / (.32 * ew))
+        brow_radii = (ew, depth)
+        shift(brow, brow_radii, room * (down * (.098 * ew * v("brow_height")) +
+              horiz * (sign * ew * .102 * v("brow_spacing"))))
         if v("brow_angle"):
-            add(brow, brow_radii, "rotate", (-sign * radians(6) * v("brow_angle"), 0), .55)
+            add(brow, brow_radii, "rotate", (-sign * radians(6) * v("brow_angle") * room, 0), .55)
 
     def value(key):
         return values.get(key, 0.) / 100.
 
-    nose_center = (pts[168] + pts[4]) * .5
-    nose_radius = (fw * .218, fh * .212)
+    # Size and lateral position should move the nasal base as well as
+    # the bridge. Anchor the centre to the observed alae, then stop the
+    # support before the upper lip to keep expression controls separate.
+    span = np.linalg.norm(pts[327] - pts[98])
+    alae = (pts[98] + pts[327]) * .5 if .075 * fw < span < .45 * fw else pts[4]
+    nose_center = pts[168] * .24 + alae * .76
+    eye_gap = min((nose_center - pts[i]) @ down for i in (133, 362))
+    lip_gap = (pts[0] - nose_center) @ down
+    depth = np.clip(min(eye_gap, lip_gap), .090 * fh, .235 * fh)
+    nose_radius = (np.clip(1.14 * span, .2 * fw, .34 * fw), depth)
     if value("nose_size"):
         scale = 1. + .105 * value("nose_size")
         add(nose_center, nose_radius, "scale", (scale, scale), .61)
@@ -122,10 +154,9 @@ def detail_fields(face, values, width: int, height: int):
         add(bridge, (fw * .146, fh * .134), "scale", (1 + .145 * value("nose_bridge"), 1), .50)
     shift(nose_center, nose_radius, horiz * (.025 * fw * value("nose_horizontal")))
 
-    mouth = (pts[61] + pts[291]) * .5
+    mouth, radii = mouth_support(pts, down, fw, fh)
     mw = max(float(np.linalg.norm(pts[61] - pts[291])), fw * .20)
     mh = max(float(np.linalg.norm(pts[0] - pts[17])), fh * .052)
-    radii = (.98 * mw, max(.13 * fh, 1.4 * mh))
     if value("mouth_size"):
         scale = 1. + .15 * value("mouth_size")
         add(mouth, radii, "scale", (scale, scale), .64)
