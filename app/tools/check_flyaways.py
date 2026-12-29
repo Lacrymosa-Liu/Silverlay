@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import csv
 import json
 from pathlib import Path
 import sys
+import tempfile
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps
 
 APP = Path(__file__).resolve().parents[1]
 DATA = APP.parent / 'docs' / 'validation' / 'flyaways'
@@ -16,6 +19,24 @@ DATA = APP.parent / 'docs' / 'validation' / 'flyaways'
 sys.path.append(str(APP))
 
 from qingying import batch, engine, hair, hair_candidates, hair_masks, model_runtime, stray_auto, stray_skin
+from tools import flyaway_measure
+
+
+@contextmanager
+def _input(path):
+    """Some Commons JPEGs are multi-picture objects, unsupported by Silverlay."""
+    with Image.open(path) as source:
+        if source.format != 'MPO':
+            yield path
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            selected = Path(tmp) / 'primary.png'
+            upright = ImageOps.exif_transpose(source).convert('RGB')
+            upright.save(selected, icc_profile=source.info.get('icc_profile'))
+            with Image.open(selected) as decoded:
+                np.testing.assert_array_equal(np.asarray(decoded), np.asarray(upright))
+            del upright
+            yield selected
 
 
 def _crop(pts, width, height):
@@ -92,6 +113,7 @@ def _score(key, photo, marks, args):
     faces = batch._detect(source)
     result = dict(id=key, faces=len(faces), size=[doc.width, doc.height])
     if not faces:
+        result['unanalysed_targets'] = len(marks.get('remove', []))
         return result
     selected, others = faces[0], faces[1:]
     state = dict(face=selected, people=[dict(face=f, params={}, strokes=[]) for f in others])
@@ -108,6 +130,19 @@ def _score(key, photo, marks, args):
     scale = np.asarray([doc.width / source.width, doc.height / source.height])
     result['keep'] = {}
     result['proposals_on_keep'] = {}
+    if args.fine:
+        result['protect'] = {}
+        for name, polarity, radius, points in marks.get('protect', []):
+            norm = np.asarray(points) / [source.width-1, source.height-1]
+            pts = norm * [doc.width-1, doc.height-1]
+            crop = _crop(pts, doc.width, doc.height)
+            stroke = dict(points=norm, radius=radius/source.width)
+            target = _selected(changed.shape, crop, stroke)
+            local = pts - [crop[1].start, crop[0].start]
+            info = flyaway_measure.describe(before[crop], local, polarity)
+            result['protect'][name] = dict(
+                polarity=polarity, region=marks['regions'][name], **info,
+                changed=int((changed[crop] & target).sum()), pixels=int(target.sum()))
     for name, rect in marks.get('keep', []):
         x0, y0, x1, y1 = np.rint(rect * np.tile(scale, 2)).astype(int)
         if not (0 <= x0 < x1 <= doc.width and 0 <= y0 < y1 <= doc.height):
@@ -156,6 +191,11 @@ def _score(key, photo, marks, args):
                 ref = previous['manual']
                 score['previous'] = _agreement(a, images[-1], ref, selected)
         score['agreement'] = _agreement(a, b, ref, selected)
+        if args.fine:
+            local = pts - [crop[1].start, crop[0].start]
+            score.update(region=marks['regions'][name])
+            score.update(flyaway_measure.describe(a, local, polarity))
+            score.update(flyaway_measure.recovery(a, b, ref, local, polarity))
         result['remove'][name] = score
         if args.crops:
             np.savez_compressed(args.out / f'{stem}.npz', original=a, automatic=b, manual=ref)
@@ -199,13 +239,19 @@ def main():
     parser.add_argument('--strength', type=int, default=100, choices=range(101), metavar='0..100')
     parser.add_argument('--crops', action='store_true', help='Save private inspection images')
     parser.add_argument('--review', action='store_true', help='Also score positive review boxes')
+    parser.add_argument('--fine', action='store_true',
+                        help='Additional short, faint, crossing and preservation annotations')
     parser.add_argument('--baseline', type=Path, help='Previous --crops directory at the same size')
     args = parser.parse_args()
     if args.edge < 0:
         parser.error('Preview edge must be positive or zero')
-    marks = json.loads((DATA / 'marks.json').read_text(encoding='utf8'))
+    marks = json.loads((DATA / ('fine.json' if args.fine else 'marks.json')).read_text(encoding='utf8'))
     with (DATA / 'sources.csv').open(encoding='utf8') as f:
-        photos = {r['id']: r for r in csv.DictReader(f) if r['split'] == args.split}
+        photos = {r['id']: r for r in csv.DictReader(f) if r['split'] == args.split
+                  and (not args.fine or r['id'] in marks)}
+    if args.fine:
+        with (DATA / 'fine_sources.csv').open(encoding='utf8') as f:
+            photos.update({r['id']: r for r in csv.DictReader(f) if r['split'] == args.split})
     ids = args.ids or list(photos)
     if set(ids) - photos.keys():
         parser.error('Unknown ID for this split')
@@ -220,7 +266,10 @@ def main():
                 digest = photos[key]['sha256']
                 if engine.hash_file(file) != digest:
                     raise ValueError(f'{key} source hash mismatch')
-                result = _score(key, file, marks.get(key, {}), args)
+                with _input(file) as decoded:
+                    result = _score(key, decoded, marks.get(key, {}), args)
+                    if decoded != file:
+                        result['input'] = 'MPO primary image decoded to RGB PNG'
                 if engine.hash_file(file) != digest:
                     raise ValueError(f'{key} source changed')
                 print(json.dumps(dict(strength=args.strength, **result)), file=log, flush=True)
@@ -228,6 +277,10 @@ def main():
                 rows.append(result)
         summary = _summary(rows)
         print(summary)
+        if args.fine:
+            summary['unanalysed_targets'] = sum(r.get('unanalysed_targets', 0) for r in rows)
+            summary['groups'] = flyaway_measure.by_group(rows)
+            print(summary['groups']['all'])
         (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf8')
     finally:
         model_runtime.close_all()
