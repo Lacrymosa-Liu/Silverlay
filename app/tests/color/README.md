@@ -838,3 +838,39 @@ a ceiling light (K-70 PEF and DNG) and dense autumn foliage (OM-5 ORF).
 All six new CC0 sources decoded successfully through the editor's 1800 px
 path. The K-70 DNG has no calibrated Kelvin estimate. The companion OM-5
 ORI is outside the product's supported extensions and is excluded.
+
+### Large warm or cool residuals
+
+When an as-shot RAW lacks near-neutrals, require the same direction in
+the mean colour, a fifth-power diffuse estimate and local texture with
+stable log channel ratios. Reject a second coherent light. Limit this
+estimate to half confidence and a partial trim of at most 24 temperature
+and 10 tint units. Manual Kelvin and rendered RGB inputs retain their own
+paths. Background reading on the statistical assumptions is available in
+[Edge-based Color Constancy](https://pubmed.ncbi.nlm.nih.gov/17784594/)
+and [On Finding Gray Pixels](https://arxiv.org/abs/1901.03198).
+
+Repeated the preceding cube commands. The three-format mean spread fell
+from 22.55 at 06cd218 to 16.03 (9.48 picked) on the editor previews and
+from 22.70 as shot to 16.09 with `--native`. The 30 extra gain trials went
+from 22.83 to 18.40, with 27 improvements and no regression above 0.1.
+All 18 exposure variants improved, with a maximum temperature span of 1.0
+and no tint changes across the brackets. The shaded cloth retains some
+blue. The 12 desktop and stdio 16-bit pairs at 1180 px matched, including
+all three picker results. Reviewed the faces of the cube at actual pixels.
+
+On the eight development charts the original mean remains 4.08. The 80
+gain checks averaged 7.09 (62 improved, none worse above 0.1). Of 27
+unmodified non-chart development RAWs in the original five groups, only
+1955, 3582, hp001, hp049 and hp109 received new Auto WB trims. Inspected
+the compositions and portrait crops. Mixed indoor light on hp109 remains
+warm and the face in open shade on hp049 remains cool. Run
+`matrix.py INPUT OUTPUT --split daylight --ids hp001 hp049 --sets balance adaptive stack`
+for the two backlit views. The strong blue light in the sky alone is
+insufficient for a reliable local correction on a face.
+
+The median estimator cost on 41 cached 520 px RAW samples, including the
+three formats and three cube frames, was 55 ms versus 43 ms before this
+fallback (five calls after warm-up, single-threaded OpenCV, cloud CPU,
+other checks running). The metering, RAW balance, adaptive grade and film
+exposure suites passed 212 tests.

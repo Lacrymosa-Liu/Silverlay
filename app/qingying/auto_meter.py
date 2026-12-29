@@ -191,12 +191,22 @@ def _meter_cast(doc, linear, valid):
     count = int(valid.sum())
     if not doc.metadata.get("raw") or doc.metadata.get("raw_decoded_kelvin") or count < 128:
         return spatial
+    repeated = _repeated_cast(linear, valid, count, spatial)
+    if repeated is not None:
+        return repeated
+    if spatial[2] or doc.alpha is not None or not valid.all():
+        return spatial
+    return _scene_cast(linear)
+
+
+def _repeated_cast(linear, valid, count, spatial):
+    """None means insufficient evidence. A definite conflict vetoes fallback."""
     peak = linear.max(axis=2)
     white = max(.18, float(np.percentile(peak[valid], 99)))
     pick = valid & (peak > .025 * white) & (peak < .985) & (linear.min(axis=2) > .65 * peak)
     rows, cols = np.nonzero(pick)
     if len(rows) < max(128, .01 * count):
-        return spatial
+        return None
 
     # In log RGB a change in exposure cancels from both coordinates. The
     # channel ratio bound above keeps them within +/- log(1/.65) < 28 bins.
@@ -228,14 +238,14 @@ def _meter_cast(doc, linear, valid):
     best = np.unravel_index(score.argmax(), score.shape)
     support = float(score[best])
     if support <= 1.:
-        return spatial
+        return None
     x, y = np.ogrid[:57, :57]
     far = (x - best[0])**2 + (y - best[1])**2 >= 6**2
     conflict = (density[far].max(axis=0) - density[best]).max()
     confidence = _ramp(support, 1., 2.25) * _ramp(1. - score[far].max() / support, .2, .55)
     confidence *= 1. - _ramp(conflict, .35, .70)
     if confidence < .07:
-        return spatial
+        return None
 
     # Refine on the unquantised samples close to the mode. Cap each
     # brightness band's influence and check for spatially scattered support.
@@ -264,10 +274,73 @@ def _meter_cast(doc, linear, valid):
     mix = _ramp(confidence, 0., .65)
     reliability = mix * confidence + (1. - mix) * spatial[2]
     if reliability < .07:
-        return spatial
+        return None
     trims = np.clip(estimate / [.0045, .003], [-27., -18.], [27., 18.])
     result = mix * (.70 * confidence) * trims + (1. - mix) * np.asarray(spatial[:2])
     return float(result[0]), float(result[1]), reliability
+
+
+def _scene_cast(linear):
+    """Small residual trim for a RAW beyond the near-neutral search cone.
+
+    Require agreement between grey world, diffuse highlights and textured
+    surfaces with little change in channel ratios across an intensity edge.
+    A lone blue wall, a black stage or a tiny lamp is not evidence of light.
+    """
+    skip = (0., 0., 0.)
+    photo, _ = _proxy(linear, None, 256)
+    if min(photo.shape[:2]) < 24:
+        return skip
+    peak = photo.max(axis=2)
+    white = float(np.percentile(peak, 95))
+    usable = (peak > .045 * white) & (peak < .98)
+    if white < .045 or usable.mean() < .16:
+        return skip
+    # Cap diffuse highlights without altering hue. Use a relative floor
+    # and ceiling so a small exposure change does not select new materials.
+    materials = photo[usable]
+    floor_ratio = materials.min(axis=1) / peak[usable]
+    variety = np.ptp(np.percentile(floor_ratio, [10, 80]))
+    if variety <= .12:
+        return skip
+    materials /= np.maximum(peak[usable] / (.9 * white), 1.)[:, None]
+    grey = materials.mean(axis=0)
+    diffuse = (materials**5).mean(axis=0)**.2
+    if grey.min() < .004:
+        return skip
+
+    # Log differences remove a common gain. Rank *local contrast* by the
+    # fraction that changes colour, not by how bright the surface is.
+    log_rgb = np.log(np.maximum(cv2.GaussianBlur(photo, (7, 7), 1.), 1e-6))
+    lap = cv2.Laplacian(log_rgb, cv2.CV_32F)
+    intensity = lap.mean(axis=2)
+    clean = usable & (photo.min(axis=2) > .30 * peak)
+    clean = cv2.erode(clean.astype("u1"), np.ones((3, 3), "u1")).astype(bool)
+    textured = clean & (np.abs(intensity) > .012)
+    if textured.sum() < 120:
+        return skip
+    signal = intensity[textured]
+    ratio = np.linalg.norm(lap[textured] - signal[:, None], axis=1) / np.abs(signal)
+    n = min(1400, max(96, int(.095 * ratio.size)))
+    stable = log_rgb[textured][np.argpartition(ratio, n)[:n]]
+    r, g, b = np.vstack((np.log([grey, diffuse]), stable)).T
+    axes = np.column_stack((.75 * (b - r), g - .5 * (r + b)))
+    edges = axes[2:]
+    cues = np.vstack((axes[:2], np.median(edges, axis=0)))
+    center = cues.mean(axis=0)
+    # Use only the common warm/cool component. Suppress a second light,
+    # tint-dominated theatrical lighting and strongly coloured subjects.
+    common = np.min(np.sign(center[0]) * cues[:, 0])
+    radius = np.linalg.norm(cues - center, axis=1).max()
+    opposed = np.mean(edges @ center < -.4 * (center @ center))
+    support = _ramp(common, .10, .40) * _ramp(variety, .12, .30)
+    support *= (1. - _ramp(radius, .10, .26)) * (1. - _ramp(opposed, .09, .24))
+    support *= (1. - _ramp(np.linalg.norm(center), .56, .80)) * (1. - _ramp(abs(center[1]), .14, .22))
+    confidence = .50 * support
+    if confidence < .07:
+        return skip
+    temp, tint = np.clip(.23 * center / [.0045, .003], [-24., -10.], [24., 10.])
+    return float(temp * support), float(tint * support), confidence
 
 
 def white_balance(doc):

@@ -171,6 +171,74 @@ def test_repeated_raw_neutrals_survive_colour_clutter_and_exposure_shifts(cast):
             assert controls[key] == patch[key]
 
 
+def textured_still_life():
+    """Vary intensity on both unpainted surfaces and coloured objects."""
+    y, x = np.indices((174, 244))
+    light = .22 + .17 * x / 244 + .065 * np.sin(x * .23) + .04 * np.cos(y * .35)
+    material = (x // 23 + y // 21) % 8
+    reflectance = np.ones((*light.shape, 3))
+    for i, colour in enumerate(([1., .33, .19], [.17, .74, .32], [.24, .28, 1.])):
+        reflectance[material == i] = colour
+    return (light[..., None] * reflectance).astype("f4"), material >= 3
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_broad_raw_cast_uses_texture_and_is_stable_across_a_one_stop_bracket(direction):
+    rgb, grey = textured_still_life()
+    rgb *= np.array([.63, .86, 1.26])[::direction]
+    assert auto_meter._cast(rgb, np.ones(grey.shape, bool))[2] == 0.
+    settings = []
+    for gain in (2.**-.5, 1., 2.**.5):
+        doc = engine.Document("", rgb * gain, metadata={"raw": True})
+        patch, confidence = raw_balance.automatic(doc)
+        assert .07 <= confidence <= .5
+        assert 0. < direction * patch["temperature"] <= 24.
+        assert abs(patch["tint"]) <= 10.
+        assert patch["raw_kelvin"] == 0
+        settings.append([patch["temperature"], patch["tint"]])
+        controls = balance(doc, 100)["patch"]
+        assert all(controls[key] == patch[key] for key in ("temperature", "tint"))
+        original = engine.render(doc, {})[grey]
+        corrected = engine.render(doc, patch)[grey]
+        residual = np.ptp(corrected, axis=1).mean() / np.ptp(original, axis=1).mean()
+        assert .5 < residual < .88  # retain part of the original light
+    assert np.ptp(settings, axis=0).max() < 1.
+
+
+@pytest.mark.parametrize("case", ["flat", "logo", "dark", "two_lights", "minority",
+                                  "tint", "alpha", "manual", "rgb", "small"])
+def test_broad_raw_cast_requires_clean_evidence_across_materials(case):
+    rgb, grey = textured_still_life()
+    cast = np.array([.63, .86, 1.26])
+    metadata = {"raw": True}
+    alpha = None
+    if case in ("flat", "logo"):
+        rgb[:] = ramp(.07, .46, grey.shape)
+        if case == "logo":
+            rgb[:38, :42] *= [1., .25, .65]
+    elif case == "dark":
+        rgb *= .0025
+    elif case in ("two_lights", "minority"):
+        width = 122 if case == "two_lights" else 52
+        rgb[:, :width] *= cast[::-1] / cast
+    elif case == "tint":
+        cast = np.array([.8, 1.30, .7])
+    elif case == "alpha":
+        alpha = np.ones(grey.shape, "f4")
+        alpha[10:14] = 0.
+    elif case == "manual":
+        metadata["raw_decoded_kelvin"] = 5200
+    elif case == "rgb":
+        metadata.clear()
+    elif case == "small":
+        rgb = rgb[:12].copy()
+    rgb *= cast
+    doc = engine.Document("", rgb, alpha=alpha, metadata=metadata)
+    assert auto_meter.white_balance(doc) == (0., 0., 0.)
+    with pytest.raises(ValueError, match="可靠"):
+        raw_balance.automatic(doc)
+
+
 @pytest.mark.parametrize("portion", [.08, .2, .35, .5])
 def test_second_coherent_light_vetoes_majority_cast_in_raw(portion):
     # Each light illuminates a complete ramp. A spatial median alone can
