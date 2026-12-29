@@ -89,6 +89,12 @@ QWidget#stripbar {border-top:1px solid #2c2e33;border-bottom:none;}
 QWidget#panelbar {background:#1c1d20;}
 QWidget#pickerbar {background:#1d1f22;}
 QLabel#muted,QLabel#modeHint {color:#999ca6;font-size:12px;}
+QWidget#empty, QWidget#examples, QWidget#welcomeActions, QWidget#stocks, QWidget#empty QWidget#actions {background:#141518;}
+QLabel#welcomeTitle {font-size:27px; font-weight:600; color:#f3f4fa;}
+QToolButton#stock {color:#bfc2cc; font-size:11px; border:1px solid transparent; padding:3px 0; border-radius:4px;}
+QToolButton#stock:hover {background:#282b32; color:white;}
+QToolButton#stock:focus {border-color:#7d8cbe;}
+QToolButton#stock:checked {border-color:#a3b3ff; color:#dce3ff; background:#282f44;}
 QLabel#modeTitle {color:#f4f4f5; font-size:16px;font-weight:600;}
 QLabel#brand {color:#F2F4FA;font-family:"Segoe UI","Inter","DejaVu Sans","Silverlay Sans SC",sans-serif;font-size:19px;font-weight:650;letter-spacing:-0.5px;}
 QLabel#brandEnglish {font-size:10px;letter-spacing:1.2px;color:#acafb6;font-weight:600;}

@@ -521,6 +521,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._hair_guide_toggle()
         self._sync_hair()
         self._display_tools()
+        self._workspace_chrome()
         self.sync_tool_buttons()
         self.thumbnails_active=index==2 and self.workspace_stack.currentIndex()==1
         self._auto_configure()
@@ -1174,7 +1175,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.commit()
         self.states[self.current_path]={"snapshot":self.snapshot(),"history":self.history.copy(),"history_index":self.history_index,"saved":self.saved_signature,"recipe":self.recipe_path}
 
-    def _load_path(self,path,recipe=None):
+    def _load_path(self,path,recipe=None,*,initial_film=None):
         if self.locked():return
         digest=self.records.get(path,{}).get("sha256","")
         stamp=self._import_stamps.get(path) if not digest else None
@@ -1293,6 +1294,14 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             self.brush_mode.setCurrentIndex(0)
             self.mark_loaded(path,self.doc,found_faces)
             if recipe:self._state_changed()
+            if initial_film and not stored and not recipe and self.film_available:
+                # The request belongs to this verified load only. A cancelled
+                # picker or failed decode cannot affect a later photograph.
+                self.tabs.setCurrentIndex(2)
+                self.change_direction_tab("film")
+                if initial_film!="preview":
+                    self._apply_film_preset(initial_film)
+                    return
             self._sync_controls()
             self.request_render()
         self.queue_job("load",work,loaded,"正在打开照片并自动定位人物…")
@@ -1625,6 +1634,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         exclusive=exclusive or self.locked()
         for action in getattr(self,"actions",[]):action.setEnabled(not exclusive)
         self.canvas.setEnabled(not exclusive)
+        self.welcome.setEnabled(not exclusive)
         for w in [self.open_button,self.recipe_open_button,self.filmstrip]:w.setEnabled(not exclusive)
         for w in [self.sidebar,self.save_button,self.export_button,self.undo_button,self.redo_button]:w.setEnabled(not exclusive and self.doc is not None)
         self.gallery.setEnabled(not exclusive)

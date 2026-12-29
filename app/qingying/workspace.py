@@ -192,9 +192,27 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
     def selected_paths(self):
         return [p for p in self.shown if p in self.selected]
 
+    def _workspace_chrome(self):
+        # Project and recovery actions remain reachable before the first import.
+        home=(not self.paths and self.doc is None and self.workspace_stack.currentIndex()==1
+              and not self.sidebar.isEnabled())
+        if home and not self.sidebar.isHidden():
+            self.start_import.setFocus()
+        self.home_help.setVisible(home)
+        self.canvas_stack.setCurrentIndex(0 if home else 1)
+        for widget in (*self.mode_buttons,self.open_button,self.queue_button,self.search_button,
+                       self.save_button,self.export_separator,self.export_button,self.canvas_toolbar,
+                       self.strip,self.sidebar,self.tool_rail):
+            widget.setVisible(not home)
+        if home:
+            self.start_apply.setEnabled(self.film_available)
+            if not self.film_available:
+                self.start_apply.setToolTip(self.film_backend_text)
+
     def _selection_ui(self,origin=None):
         if self.selection_lock:
             return
+        self._workspace_chrome()
         picked=self.selected_paths()
         rows=[self.view_index[p] for p in picked if p in self.view_index]
         self.selection_lock=True
@@ -485,7 +503,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         else:
             self.canvas.setFocus()
 
-    def focus_path(self,path,*,preserve=False,recipe_data=None):
+    def focus_path(self,path,*,preserve=False,recipe_data=None,initial_film=None):
         if self.locked() or path not in self.view_index:
             return
         if not self._check_import(path):
@@ -513,7 +531,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self.filmstrip.scrollToItem(self.filmstrip.item(row))
         self._selection_ui()
         if path!=self.current_path or recipe_data or not self.doc:
-            self._load_path(path,recipe_data)
+            self._load_path(path,recipe_data,initial_film=initial_film)
 
     def _switch_photo(self,index):
         if (self.selection_lock or self.filmstrip.modifying or self.locked()
@@ -545,6 +563,20 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         paths,_=QFileDialog.getOpenFileNames(self,"导入照片","",photo_filter())
         if paths:
             self.open_paths(paths)
+
+    def open_with_film(self,identifier):
+        """Start a single new photo with a chosen stock or the comparison tray."""
+        if self.locked() or self.paths or self.doc is not None or not self.film_available:
+            return
+        path,_=QFileDialog.getOpenFileName(self,"选择一张照片试用胶片","",photo_filter())
+        if not path:
+            return
+        try:
+            stamps={}
+            added,issues=catalog.discover([path],stamps=stamps)
+            self._add_imports(added,issues,stamps=stamps,initial_film=identifier or "preview")
+        except Exception as exc:
+            self.error(str(exc))
 
     def open_folder(self):
         if self.locked():
@@ -579,7 +611,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         except Exception as e:
             self.error(str(e))
 
-    def _add_imports(self,paths,issues,prefer_gallery=False,*,stamps=None):
+    def _add_imports(self,paths,issues,prefer_gallery=False,*,stamps=None,initial_film=None):
         self.import_issues=issues
         if not paths:
             old=next((p for p,issue in issues if issue=="重复" and p in self.records),None)
@@ -605,7 +637,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
             self.set_workspace(0)
         else:
             self._queued_open=iter(paths[1:])
-            self.focus_path(paths[0])
+            self.focus_path(paths[0],initial_film=initial_film)
         self.statusBar().showMessage(f"已导入 {len(paths)} 张"+(f"，跳过 {len(issues)} 项" if issues else ""),7000)
 
     def on_load_failure(self,path,message):

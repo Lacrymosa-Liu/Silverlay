@@ -126,14 +126,18 @@ def topbar(o,parent):
     row.addWidget(o.save_button)
     o.queue_button=tool("queue",o.show_queue,"处理队列")
     row.addWidget(o.queue_button)
-    row.addWidget(separator())
+    o.export_separator=separator()
+    row.addWidget(o.export_separator)
     row.addSpacing(3)
     o.export_button=button("导出",o.export_dialog,"export","primary","导出  Ctrl+Shift+E")
     row.addWidget(o.export_button)
+    o.home_help=button("快捷键与本地组件",o.about_dialog)
+    row.addWidget(o.home_help)
 
 
 def toolbar(o,parent):
     tools,row=box("canvasbar",margins=(10,4,10,4),gap=3)
+    o.canvas_toolbar=tools
     parent.addWidget(tools)
     tools.setFixedHeight(42)
     o.fit_button=tool("frame",lambda:o.canvas.set_native(False),"适合窗口  F",True)
@@ -308,33 +312,9 @@ def filmstrip(o,combo):
     return w
 
 
-def welcome(o):
-    w,v=box("empty",True,(20,14,20,14),8)
-    v.addStretch()
-    emblem=label("")
-    emblem.setPixmap(logo(60))
-    v.addWidget(emblem,0,Qt.AlignmentFlag.AlignHCenter)
-    v.addSpacing(8)
-    title=label("开始一个摄影项目","largeTitle")
-    v.addWidget(title,0,Qt.AlignmentFlag.AlignHCenter)
-    tip=label("将照片或文件夹拖到这里，原片保留在原位置")
-    v.addWidget(tip,0,Qt.AlignmentFlag.AlignHCenter)
-    v.addSpacing(15)
-    action,h=box("actions",gap=10)
-    h.addWidget(button("导入照片",o.open_dialog,"in","primary"))
-    h.addWidget(button("导入文件夹",o.open_folder,"folderadd","normal"))
-    v.addWidget(action,0,Qt.AlignmentFlag.AlignHCenter)
-    v.addSpacing(3)
-    v.addWidget(button("打开已有项目",o.open_studio_dialog,"open"),0,Qt.AlignmentFlag.AlignHCenter)
-    o.recent_button=button("最近的项目",o.recent_menu,"history")
-    v.addWidget(o.recent_button,0,Qt.AlignmentFlag.AlignHCenter)
-    v.addStretch()
-    v.addWidget(label("JPEG    PNG    TIFF    RAF    CR3    DNG    RAW","hint"),0,Qt.AlignmentFlag.AlignHCenter)
-    return w
-
-
 def build(o):
     from .ui import ScrollComboBox,Histogram
+    from .welcome import welcome
     root,outer=box("root",True)
     o.setCentralWidget(root)
     topbar(o,outer)
@@ -367,7 +347,8 @@ def build(o):
     o.canvas.hint.connect(lambda s:o.statusBar().showMessage(s,9000))
     o.canvas.point_picked.connect(o.consume_pick)
     o.canvas_stack=QStackedWidget()
-    o.canvas_stack.addWidget(welcome(o))
+    o.welcome=welcome(o)
+    o.canvas_stack.addWidget(o.welcome)
     o.canvas_stack.addWidget(o.canvas)
     lv.addWidget(o.canvas_stack,1)
     o.strip=filmstrip(o,ScrollComboBox)
@@ -438,6 +419,7 @@ def build(o):
     r.addWidget(o.sync_button,2)
     ins.addWidget(foot)
     rail,rv=box("rail",True,(5,6,5,6),3)
+    o.tool_rail=rail
     rail.setFixedWidth(60)
     body.addWidget(rail)
     o.nav_buttons={}
