@@ -1102,3 +1102,55 @@ photo edge does not imply every nearby contour mark is stationary.
 The final focused run passed 219 tests, including three crop directions,
 incomplete mouth falloff, obstructed eyes, missing hand evidence, failed
 anchor validation, full auto, shape reset and manual contour retention.
+
+## Repeatability on detected groups
+
+On a busy host, two confirmed faces could exhaust the optional two
+second budget before the first extra tile. On a glasses group this gave
+two subjects in one run and three in another. A second failure appeared
+in a three-subject photo. One of four meshes put its iris centre on a
+neighbour, extending 44% of the core face span past its own bounds. This
+invalid duplicate also changed the order of the subjects.
+
+Check the two iris centres against the 468-point mesh before clipping.
+Within a detector response, require agreement at eight facial anchors
+before merging overlapping boxes. In an established group of small or
+mixed-size heads, reserve at most 25 search calls and three more per
+vacant position up to the existing five-person limit. Rejected searches
+also consume calls. Complete views have priority. A detection split
+across two tiles can suggest a position with the spare budget only.
+Require both a new centred detection and independent close-up agreement
+before adding that person. A single or absent initial subject retains the
+speculative deadline.
+
+The development check used 16 local originals with SHA-256 verification.
+Run the model twice on the same oriented RGB guide from
+`analysis_image(engine.prepare_preview(doc, 1800), 1280)`. Patch only
+`portrait.time` in the isolated test process. Advance its monotonic clock
+by 3 seconds per read on the first pass and 0 on the second. Compare
+ordered SHA-256 hashes of float32 landmark arrays, count actual detector
+calls and inspect the boxes over the original guide.
+
+| Model calls across all guides | Expired clock | Idle clock |
+| --- | ---: | ---: |
+| Prior detector | 45 | 207 |
+| Revised detector | 232 | 232 |
+| Prior meshes including the erroneous duplicate | 38 | 39 |
+| Revised meshes | 39 | 39 |
+
+All 16 ordered results now agree between clocks. The three valid meshes
+from the four-mesh photo were bitwise retained. A group in coloured
+stage light gained a fifth person at a tile seam. The four prior meshes
+were unchanged. The other 14 guides match the prior idle-clock run
+exactly. Elapsed time ranged up to 1.63 s in this run. Host contention
+varies significantly and the fixed budget can cost more than a timeout.
+Distant bystanders, partial profiles and people beyond the five-person
+limit can remain undetected. The count is a consistency check, not recall.
+
+```sh
+python -m pytest -q tests/test_group_portraits.py tests/test_portrait_detection_budget.py tests/test_portrait_guardrails.py tests/test_studio_portrait.py::test_group_tile_candidates_require_a_second_local_confirmation
+```
+
+33 tests passed, including independent crop confirmation and duplicate,
+overlap, load and call-budget regressions. This stage measures detection
+only. A separate desktop check exercises the actual edits and inspector.
