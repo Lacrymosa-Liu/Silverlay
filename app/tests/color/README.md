@@ -951,3 +951,31 @@ at least 100 such samples. The earlier `--sets bracket` test instead moves
 the user's exposure slider and keeps the original as a reference.
 Repeating with `--split open_shade --ids mp026 mp028 mp087` adds three
 particularly dark subjects. Keep each output set in a fresh directory.
+
+### Recoverable dark subjects
+
+In deep shade, measure the spread that survives a small spatial average
+within the foreground. Compare it to the residual noise, and compare
+subject to ambient brightness with the sRGB transfer offset restored.
+Only the strength of the existing global fill changes. No spatial mask
+is applied to the pixels by this meter.
+
+Replayed the two commands above against 287a9d3. Seven unmerged photos,
+seven decoded exposure levels, Balance and six independent directions
+gave 343 edited renders per version. All 294 adjacent skin-lightness
+steps stayed positive in both versions. The minimum step was +0.13 then
++0.15 L*. Across the seven subjects the median within-series range of
+the proposed shadows slider fell from 22.7 to 3.9 points, maximum
+37.7 to 5.8. The largest adjacent Balance change on any subject fell
+from 3.93 to 1.46 L*. A full-pixel endpoint check of these 720 px
+renders found zero new peaks and zero new blacks in both versions.
+
+At 1100 px without synthetic shifts, patio shadows now measured 50.5
+and 55.7. The wide-view face sample in Balance went from L* 10.45 to
+14.82 and the closer sample from 17.61 to 17.88. The man in green in
+mp026 went from 9.05 to 12.96. The shadows remain dark. Reviewed these
+crops across all seven input levels and compared the original, Balance,
+Studio and the combination with detail. An earlier variant based on
+absolute tonal spread was unstable across exposure changes in mp026.
+The dedicated suites passed 220 tests, including flat and noisy
+silhouettes, narrow regions, transparent pixels and two preview scales.

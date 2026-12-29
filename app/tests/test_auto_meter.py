@@ -379,6 +379,43 @@ def test_unreliable_backlight_does_not_add_fill(mode):
     assert auto_meter._shade(image, valid, mask) == 0.
 
 
+@pytest.mark.parametrize("edge", [320, 520])
+def test_shadow_fill_recovers_large_scale_detail_across_input_exposures(edge):
+    y, x = np.mgrid[:edge * 3 // 4, :edge]
+    fg = ((x - edge * .32)**2 + (y - edge * .36)**2) < (.105 * edge)**2
+    mask = fg.astype("f4")
+    level = .085 + .019 * np.cos(x * 56. / edge) + .006 * np.sin(y * 73. / edge)
+    rgb = np.repeat(np.where(fg, level, .67)[..., None], 3, axis=2).astype("f4")
+    valid = np.ones_like(fg)
+    values = []
+    for ev in (-.5, -.25, 0., .25, .5):
+        shifted = engine.linear_to_srgb(engine.srgb_to_linear(rgb) * 2.**ev)
+        values.append(auto_meter._shade(shifted, valid, mask))
+    assert min(values) > .65 and np.ptp(values) < .10
+
+
+@pytest.mark.parametrize("pattern", ["flat", "silhouette", "thin", "noise", "confetti", "transparent"])
+def test_sky_and_noise_cannot_supply_detail_for_a_dark_subject(pattern):
+    rgb = ramp(.57, .87, (240, 320))
+    y, x = np.indices(rgb.shape[:2])
+    fg = (x - 90)**2 + (y - 143)**2 < 41**2
+    valid = np.ones_like(fg)
+    level = np.full(fg.shape, .074, dtype="f4")
+    if pattern == "silhouette":
+        level[:] = .012 + .009 * np.sin(y * .17)
+    elif pattern == "thin":
+        fg = (x == 125) & (y > 10)
+    elif pattern == "noise":
+        level += np.random.default_rng(9).normal(0, .017, level.shape)
+    elif pattern == "confetti":
+        level += .019 * (((x + y) % 2) * 2 - 1.)
+    elif pattern == "transparent":
+        level += .025 * np.sin(y * .22)
+        valid[fg] = False
+    rgb[fg] = level[fg, None]
+    assert auto_meter._shade(rgb, valid, fg.astype("f4")) < .10
+
+
 def test_balance_measures_light_without_requiring_semantics_or_face_geometry(monkeypatch):
     from qingying import segmentation
     image = ramp(.12, .96)

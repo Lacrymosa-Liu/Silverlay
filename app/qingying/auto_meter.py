@@ -117,6 +117,26 @@ def _shade(rgb, valid, protection, source=None):
     difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
     detail = _ramp(subject, .06, .19) * (1. - _ramp(subject, .34, .57))
     fill = _ramp(support * difference * detail, .12, .95)
+    if subject < .25 and background > .30 and fill < 1.:
+        # A smaller subject in deep shade can still have distinct tones.
+        # Count the range surviving a local average, excluding surrounding
+        # sky from every window. Random sensor noise alone is not detail.
+        side = 2 * max(1, round(max(mask.shape) / 160.)) + 1
+        local = np.zeros(mask.shape, np.float32)
+        local[foreground] = rgb[foreground] @ _Y
+        mass = cv2.blur(foreground.astype(np.float32), (side, side))[foreground]
+        means = cv2.blur(local, (side, side))[foreground] / mass
+        low, median, high = np.percentile(means, [15, 50, 85])
+        noise = np.median(np.abs(means - local[foreground]))
+        # Above the sRGB toe, adding the transfer function offset to
+        # each level keeps the ratios stable as the exposure varies.
+        contrast = (high - low) / (median + .055)
+        signal = _ramp(median, .014, .040) * _ramp((median + .055) / (background + .055), .10, .205)
+        information = _ramp(contrast, .06, .16)
+        information *= 1. - _ramp(noise / max(.001, high - low), .42, .85)
+        visible = support * signal * information * _ramp(background, .30, .52)
+        visible *= _ramp(background - subject, .15, .42) * (1. - _ramp(subject, .17, .25))
+        fill = max(fill, visible)
     # The maximum supplemental lift is .074 in Oklab (about .085
     # in encoded luminance). Spend a previous lift more slowly so turning
     # up exposure still brightens the foreground, even at 100% strength.
