@@ -679,6 +679,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         if hasattr(self,"smart_film_strength"):
             self.smart_film_strength.setEnabled(enabled and self.params["film_enabled"])
             self.film_off.setEnabled(bool(self.params["film_enabled"]))
+            self.film_contact.setEnabled(enabled)
         custom=self.params["film_enabled"] and preset is None
         stock_index=self.film_stock.findData(stock)
         stock_name=self.film_stock.itemText(stock_index).strip() if stock_index>=0 else stock
@@ -686,9 +687,12 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         for combo in (getattr(self,"home_film_presets",None),getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
             if combo is not None:
                 combo.blockSignals(True)
-                title="胶片预设" if combo is self.home_film_presets and not custom else label
+                title=label if combo is self.smart_film_presets else ("自定义胶片" if custom else "胶片预设")
                 if combo.itemText(0)!=title:
                     combo.setItemText(0,title)
+                tooltip=label if custom else None
+                if combo.itemData(0,Qt.ItemDataRole.ToolTipRole)!=tooltip:
+                    combo.setItemData(0,tooltip,Qt.ItemDataRole.ToolTipRole)
                 combo.setCurrentIndex(max(0,combo.findData(preset)))
                 combo.setEnabled(enabled)
                 combo.blockSignals(False)

@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
     QFrame, QHBoxLayout, QGridLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QScrollArea, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .canvas import LIQUIFY_TOOLS, PhotoCanvas, mask_image, rgb_image, _tiled_image
@@ -400,7 +400,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.extra_controls=getattr(self,"extra_controls",[])+[("film_amount",self.smart_film_strength)]
         film_page.addWidget(self.smart_film_strength)
         actions,row=shell.box("panelbar",gap=6)
-        row.addWidget(shell.button("冲印参数",lambda:self.tabs.setCurrentIndex(7),"tune","normal"),2)
+        self.film_details=shell.button("冲印参数",self._show_film_details,"tune","normal")
+        row.addWidget(self.film_details,2)
         self.film_off=shell.button("关闭胶片",lambda:self._choice_param("film_enabled",False),style="normal")
         row.addWidget(self.film_off,1)
         film_page.addWidget(actions)
@@ -937,15 +938,32 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         if generation==self.thumbnail_generation and self.thumbnails_active:self._apply_thumbnail_cache()
         self._schedule_thumbnails()
 
+    def _show_film_details(self):
+        self.tabs.setCurrentIndex(7)
+        self.tabs.widget(7).verticalScrollBar().setValue(0)
+
+    def _show_film_contact(self):
+        self.tabs.setCurrentIndex(2)
+        self.change_direction_tab("film")
+        self.card_lists["film"].setFocus(Qt.FocusReason.OtherFocusReason)
+
     def _build_film_ui(self,layout):
-        self._region_cards(layout,with_background=False)
-        self._section(layout,"胶片预设")
-        self.film_presets_combo=self._film_preset_combo(layout)
-        self._section(layout,"胶卷")
+        # Keep the same six choices and amount one step away from either
+        # workspace. Paper and local colour scope remain separately editable.
+        strip,row=shell.box("panelbar",gap=5)
+        self.film_presets_combo=self._film_preset_combo(row)
+        self.film_presets_combo.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        row.setStretch(0,1)
+        self.film_contact=shell.button("预览六款",self._show_film_contact,"film","normal",
+                                       "在当前照片上并排预览六款胶片")
+        row.addWidget(self.film_contact)
+        layout.addWidget(strip)
+        self._section(layout,"胶卷与相纸")
         self.film_available=False
         self.direct_stocks=set()
         self.film_backend_text=""
         self.film_check=QCheckBox("启用胶片模拟");self.film_check.clicked.connect(lambda value:self._choice_param("film_enabled",value));layout.addWidget(self.film_check)
+        self._add_control(layout,"film_amount","胶片混合强度",0,100)
         self.film_stock=ScrollComboBox();self.film_paper=ScrollComboBox();self.film_papers_for={}
         try:
             from .film import list_profiles
@@ -978,8 +996,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.film_auto_exposure=QCheckBox("冲印中心加权测光");self.film_auto_exposure.clicked.connect(lambda value:self._choice_param("film_auto_exposure",bool(value)));layout.addWidget(self.film_auto_exposure)
         self.film_stock.activated.connect(lambda _:self._film_selected())
         self.film_paper.activated.connect(lambda _:self._choice_param("film_paper",self.film_paper.currentData()))
-        self._add_control(layout,"film_amount","胶片混合强度",0,100)
         self._add_control(layout,"film_exposure","胶片曝光 · EV",-4,4,.05)
+        self._region_cards(layout,with_background=False)
         self._section(layout,"冲印 · 暗房滤光与相纸反差")
         self._add_control(layout,"film_print_warmth","冷  ←  冲印冷暖  →  暖");self.controls["film_print_warmth"].slider.setObjectName("warm")
         self._add_control(layout,"film_print_tint","绿  ←  →  品红")

@@ -1083,3 +1083,43 @@ def test_keyboard_navigates_then_applies_the_focused_film(studio, tmp_path):
     click(w.undo_button)
     settle(w)
     assert film_presets.selected(w.params) == cards.item(1).data(Qt.ItemDataRole.UserRole)
+
+
+def test_manual_film_and_six_way_preview_round_trip_on_short_screen(studio, tmp_path):
+    w = studio
+    w.resize(960, 452)
+    w.film_available = True
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.nav_buttons[7])
+    QTest.qWait(35)
+    for widget in (w.film_contact, w.film_presets_combo, w.film_stock, w.film_check, w.controls["film_amount"]):
+        fully_visible(widget)
+    click(w.film_contact)
+    assert w.tabs.currentIndex() == 2 and w.direction_tab == "film" and w.history_index == 0
+    cards = w.card_lists["film"]
+    assert cards.hasFocus() and cards.count() == 6
+    cards.setCurrentRow(2)
+    QTest.keyClick(cards, Qt.Key.Key_Return)
+    settle(w)
+    initial = w.params["film_amount"]
+    assert w.film_presets_combo.currentData() == cards.item(2).data(Qt.ItemDataRole.UserRole)
+    click(w.film_details)
+    QTest.qWait(35)
+    assert w.tabs.currentIndex() == 7 and w.history_index == 1
+    control = w.controls["film_amount"]
+    drag_event(control.label, "down", 62)
+    drag_event(control.label, "up", 32)
+    settle(w)
+    assert control.number.value() == initial-30 and w.history_index == 2
+    assert w.film_presets_combo.currentText() == "自定义胶片"
+    assert w.film_presets_combo.itemData(0, Qt.ItemDataRole.ToolTipRole)
+    click(w.film_contact)
+    assert w.smart_film_strength.number.value() == initial-30 and w.history_index == 2
+    click(w.undo_button)
+    settle(w)
+    assert w.params["film_amount"] == initial
+    assert not w.film_presets_combo.itemData(0, Qt.ItemDataRole.ToolTipRole)
+    click(w.film_details)
+    QTest.qWait(35)
+    assert w.tabs.currentWidget().horizontalScrollBar().maximum() == 0
