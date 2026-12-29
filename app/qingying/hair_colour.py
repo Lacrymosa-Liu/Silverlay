@@ -563,7 +563,60 @@ def _lock_relief(y, mask, scale, field, repaired=None):
     return valid * np.clip(relief, -.285 * y, .43 * y + .6)
 
 
-def _flow(lab,mask,scale,values):
+def _detached_heads(matte, frame, rect, landmarks):
+    """Exclude large, disconnected hair masses away from this sitter.
+
+    A second face may be turned away or too soft to detect. Its hair can
+    still be quite confidently segmented. Keep the selected person's low
+    locks even when the cheek, a scarf or a hand interrupts their outline.
+    """
+    unit = frame.unit
+    radius = max(1, round(.011 * unit))
+    dense = cv2.morphologyEx(np.uint8(matte > 149), cv2.MORPH_OPEN,
+                             np.ones((2 * radius + 1,) * 2, np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(dense)
+    large = stats[:, cv2.CC_STAT_AREA] > max(32., .022 * unit**2)
+    large[0] = False
+    if np.count_nonzero(large) < 2:
+        return
+    x0, y0, x1, y1 = rect
+    xx, yy = (p[y0:y1, x0:x1] for p in frame.grid())
+    outline = np.rint(frame.local(landmarks)[_OVAL] - (x0, y0)).astype(np.int32)
+    face = np.zeros_like(matte)
+    cv2.fillPoly(face, [outline], 1)
+    close = cv2.distanceTransform(1 - face, cv2.DIST_L2, 5) < .075 * unit
+    contact = np.bincount(labels[close & (yy < .17) & (abs(xx) < .73)], minlength=n)
+    rooted = large & (contact > max(4., .002 * unit**2))
+    candidates = large & ~rooted & (stats[:, cv2.CC_STAT_AREA] > .08 * unit**2)
+    if not rooted.any() or not candidates.any():
+        return
+    distance = cv2.distanceTransform(np.uint8(~rooted[labels]), cv2.DIST_L2, 5)
+    outside = np.zeros(n, bool)
+    for idx in np.flatnonzero(candidates):
+        x, y, w, h, _ = stats[idx]
+        area = np.s_[y:y+h, x:x+w]
+        region = labels[area] == idx
+        if distance[area][region].min() < .065 * unit:
+            continue
+        side = np.median(abs(xx[area][region]))
+        outside[idx] = side > 1.15 or (side > .52 and np.median(yy[area][region]) < -.36)
+    if not outside.any():
+        return
+    # Include the uncertain rim of the other head up to the midway point.
+    other = cv2.distanceTransform(np.uint8(~outside[labels]), cv2.DIST_L2, 5)
+    return np.uint8((other < distance) & (other < max(5., .33 * unit)))
+
+
+@view.memo(capacity=8)
+def _groom_exclusion(source, face, others):
+    if not face or "landmarks" not in face:
+        return
+    d = _support(source, face, others)
+    if d is not None:
+        return _detached_heads(d.matte, d.frame, d.rect, face["landmarks"])
+
+
+def _flow(lab,mask,scale,values,exclude=None):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
     gloss=values.get("hair_lustre",0.)*.01
@@ -573,32 +626,33 @@ def _flow(lab,mask,scale,values):
         return
     delta=np.zeros_like(y)
     if silk or stray:
-        clean = np.where(mask > 0., y, 0.)
-        field = _bundle_field(clean, mask, scale)
-        crossing = _crossing_delta(clean, mask, scale, field)
+        target = mask if exclude is None else np.where(exclude, 0., mask)
+        clean = np.where(target > 0., y, 0.)
+        field = _bundle_field(clean, target, scale)
+        crossing = _crossing_delta(clean, target, scale, field)
         # Both settings can clear an interruption. Reconstruct it once.
         delta = (silk + stray - silk * stray) * crossing
         if silk:
             repaired = clean + crossing
-            delta += silk * (_fibre_delta(repaired, mask, scale)
-                             + _lock_relief(clean, mask, scale, field, repaired))
+            delta += silk * (_fibre_delta(repaired, target, scale)
+                             + _lock_relief(clean, target, scale, field, repaired))
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
-            cross, trust = _cross_flow(clean, mask, scale, *fine)
+            cross, trust = _cross_flow(clean, target, scale, *fine)
             delta += min(1., stray * (1.38 + silk * .16)) * trust * (cross - delta)
-        delta[mask <= 0.] = 0.
+        delta[target <= 0.] = 0.
     if gloss:
         delta=_lustre_delta(lab,mask,scale,gloss,delta)
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 
-def _tile(img,mask,t,d,p,scale):
+def _tile(img,mask,t,d,p,scale,exclude=None):
     lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
     # A pure grooming pass should add its own lightness change only.
     # Cancel OpenCV's RGB -> Lab lattice rounding in flat or protected areas.
     groom_only = not spec.active(p, ("hair_lustre", "hair_root_balance", "hair_dye_amount"))
     reference = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) if groom_only else img
-    _flow(lab,mask,scale,p)
+    _flow(lab,mask,scale,p,exclude)
     _recolour(lab,t,d,p)
     converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
     if groom_only:
@@ -635,6 +689,12 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         return rgb
     out=rgb.copy()
     groom = bool(values.get("hair_silk") or values.get("hair_strand"))
+    exclude = _groom_exclusion(doc, face, others) if groom else None
+    if exclude is not None:
+        exclude = cv2.resize(exclude, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+        if not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
+            m[exclude] = 0
+            exclude = None
     # The field and line vote feed the fine predictor and the two side
     # samples of the repaired body. The broad surround is independent.
     pad = round(scale * (42 if values.get("hair_lustre") else 26)) + 4
@@ -669,7 +729,8 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
                 a, b = max(0, x0 - pad), max(0, y0 - pad)
                 sl = np.s_[b:min(h, y1 + pad), a:min(w, x1 + pad)]
                 edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
-                               t[sl].astype(np.float32) / 255., d, values, scale)
+                               t[sl].astype(np.float32) / 255., d, values, scale,
+                               None if exclude is None else exclude[sl])
                 out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
     return out
 

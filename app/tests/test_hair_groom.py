@@ -178,3 +178,39 @@ def test_separated_locks_skip_the_empty_interior_and_keep_their_halos(monkeypatc
     expected = tile(source, np.float32(matte) / 255., None, support, settings, 1.)
     assert np.max(abs(actual - source)) > .002
     np.testing.assert_allclose(actual, expected, atol=1. / 1024.)
+
+
+@pytest.mark.parametrize("sign", [-1., 1.])
+def test_groom_keeps_occluded_ends_but_skips_a_detached_second_head(monkeypatch, sign):
+    h, w, unit = 300, 460, 100.
+    frame = hair_view.Frame(w, h, (0, 0, w, h), w, h,
+                            np.float32([230., 115.]), np.float32([1., 0.]), unit)
+    x, y = frame.grid()
+    x *= sign
+    scalp = (abs(x) < .64) & (y > -.92) & (y < -.22)
+    loose = (abs(x - .53) < .19) & (y > .51) & (y < 1.52)
+    other = (abs(x - 1.68) < .42) & (abs(y + .16) < .83)
+    matte = np.uint8(scalp | loose | other) * 255
+    points = np.zeros((478, 2), np.float32)
+    angle = np.linspace(0., 2. * np.pi, len(hair._OVAL), endpoint=False)
+    points[hair._OVAL, 0] = (230. + 48. * np.cos(angle)) / (w - 1)
+    points[hair._OVAL, 1] = (126. + 53. * np.sin(angle)) / (h - 1)
+    support = SimpleNamespace(frame=frame, rect=(0, 0, w, h), ends=None,
+                              matte=matte, progress=np.zeros_like(matte))
+    monkeypatch.setattr(hair, "_support", lambda *args: support)
+    light = .31 + .06 * np.sin(27. * x - 8. * y) + .025 * np.sin(112. * x)
+    src = np.dstack((light, .9 * light, .7 * light))
+
+    def finish(settings):
+        return hair.finish(SimpleNamespace(alpha=None), src, {"landmarks": points}, settings)
+
+    alone = finish(GROOM)
+    gloss = finish({"hair_lustre": 80.})
+    mixed = finish(dict(GROOM, hair_lustre=80.))
+    for region in (scalp, loose):
+        assert abs(alone[region] - src[region]).max() > .004
+    np.testing.assert_array_equal(alone[other], src[other])
+    # The unrelated controls retain their own masks in a combined recipe.
+    assert abs(gloss[other] - src[other]).max() > .001
+    np.testing.assert_allclose(mixed[other], gloss[other], atol=1.e-5)
+    np.testing.assert_array_equal(support.matte, np.uint8(scalp | loose | other) * 255)

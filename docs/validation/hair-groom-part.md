@@ -350,3 +350,73 @@ native crops the light fringe of 04 and the short tips in 06 now retain
 fine grain. The dark curls in 05 still have very little visible change.
 The diagonal in 08 crosses several natural waves and is not suppressed.
 All 284 hair checks passed on Linux CPU.
+
+## First independent run and multi-person follow-up
+
+Two groups in the source ledger were held out until the 9b71851 render.
+No source ID, link, author string (case-folded, trimmed), or file digest
+overlapped the original development groups. This does not establish person
+identity. A further 36 files were reserved separately. Once inspected these
+first two groups are regression inputs.
+
+* **blind56** uses the Open Images test split. Six files had no detected
+  face and six no measurable interior. File 048 is a gray JPEG with an
+  inconsistent RGB profile. Use `--record-rejections` to preserve the
+  import failure in sequence. Of 43 measured inputs, 006, 008, 018, 025,
+  046, 051 and 052 were illustrative, wig/composite or reproduced subjects
+  on visual review. Count them separately from the 36 photographic checks.
+  The latter include occlusions, groups and subjects with very little hair.
+  The baseline marked light hair in 012 and a glint to the left of a real
+  side part in 021. Both actual fill footprints were avoided at 9b71851.
+  The real off-centre part remained undetected.
+* **nativeblind** adds 18 different Commons files, including long dark hair,
+  daylight, stage light, head turns and dyed hair. All 18 had a measurable
+  hair interior. Use `--edge 1280` for the two groups and `--edge 0` for
+  **challenge8**, a native repeat of eight cases selected after inspection.
+  Use `--looks silk50,silk` to isolate the new path. For the 8729ae6
+  comparison, 15b111c adds the benchmark harness with identical production
+  code. On all 67 face detections in the two groups the original and
+  lustre-only RGB hashes matched b899d9a exactly.
+
+| Silk at 100 | 8729ae6 fine / lock | 9b71851 fine / lock | 9b71851 mean ΔL* |
+| --- | ---: | ---: | ---: |
+| blind56 photographic subset, 36 | 87.6% / 113.6% | 89.8% / 118.5% | −0.017 |
+| nativeblind previews, 18 | 86.4% / 116.8% | 86.6% / 125.7% | −0.096 |
+| challenge8 native, 8 | 84.3% / 118.2% | 86.8% / 130.8% | −0.021 |
+
+In 006 and 014 of nativeblind the wave edges and dark long locks read more
+clearly at normal size. In 004 the backlit hair retained more grain at
+native size, with some diagonal strands still visible. The short cut in
+018 kept more of its sharp ends. In 007 the deeper shadows made individual
+locks more prominent, sometimes too strongly. In distant or very short
+hair, including 016 and 017, the difference at full composition was small.
+The extra geometric checks cost time. On challenge8, average warm silk
+render times were 0.54 and 0.96 seconds respectively in shared CPU runs.
+These are observations of this machine, not a performance guarantee.
+
+### Hair assigned to the wrong person
+
+Blind56 011 and 026 included undetected secondary heads. In a separate
+12-file run, **ownercheck**, compare 9b71851 with the detached-head guard.
+Run at 1280 with `--looks silk,groom,lustre,medium,strong`. The guard
+only changes the support for silk and internal strand cleanup. The other
+controls can still affect the second person. A large disconnected region
+must be away from the anchored hair and offset from the face. Keep lower
+sections interrupted by clothing or the person's cheek.
+
+Count RGB8 pixels with any nonzero difference from the same run's original
+in the following normalized rectangles. Multiply x by width, y by height,
+truncate each bound and omit the upper endpoints. The counts below are
+for isolated silk at 100.
+
+| Case | (left, top, right, bottom) | Before | With guard |
+| --- | --- | ---: | ---: |
+| 001 | (0.72, 0.36, 0.96, 0.79) | 64686 | 0 |
+| 002 | (0.73, 0.08, 0.97, 0.27) | 14640 | 0 |
+| 003 | (0.68, 0.19, 0.98, 0.48) | 68512 | 0 |
+| 004 | (0.78, 0.43, 0.89, 0.71) | 7869 | 0 |
+
+Inspection of the difference masks confirmed continued edits to the
+selected hair in all four. All five render settings of the remaining
+eight cases and all 12 isolated lustre outputs matched pixel for pixel.
+This cannot resolve touching heads within one connected component.
