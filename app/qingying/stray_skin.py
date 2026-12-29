@@ -288,9 +288,14 @@ def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=F
         if len(ok) < max(16, .64*len(q)):
             return
         q, left, right, reliable, banks = (a[ok] for a in (q, left, right, reliable, banks))
+    if kind == _CLOTH:
+        if stray_textile.repeated(gray, q, line.sign):
+            return
+        part = stray_textile.exposed(rgb, gray, q, line.sign)
+        if part is None:
+            return
+        q, left, right, reliable, banks = (a[part] for a in (q, left, right, reliable, banks))
     if banks.mean() < .78:
-        return
-    if kind == _CLOTH and stray_textile.repeated(gray, q, line.sign):
         return
     delta = (rgb[left[:, 1], left[:, 0]]-rgb[right[:, 1], right[:, 0]])*255.
     # Luminance alone misses a colour boundary with equal brightness.
@@ -453,6 +458,11 @@ def _measure(source, face, others):
         if profile is not None:
             path = _candidate(profile, masks, fr.unit, rgb, gray)
             if path is not None:
+                if len(path.points) != len(profile.points):
+                    # A bank transition cut this run. Neither connect to
+                    # another run nor follow it back across the boundary.
+                    tips.append(path)
+                    continue
                 paths.append(path)
                 if path.anchored:
                     anchors.append((profile, path.material))
@@ -483,7 +493,8 @@ def _measure(source, face, others):
             path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
             if path is not None:
                 extra.append(path)
-                evidence[id(path)] = line, pixel
+                if len(path.points) == len(line.points):
+                    evidence[id(path)] = line, pixel
         wisps.extend(_wisps(window, masks, fr.unit, rgb, gray))
     if extra:
         distinct = tuple(stray_detail.distinct(extra, material.shape))

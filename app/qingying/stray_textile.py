@@ -7,6 +7,60 @@ import numpy as np
 from . import stray_lines
 
 
+def _embellished(rgb, q):
+    """A dark, reflective weave can curve or change pitch at the shoulder.
+
+    A line by itself should not create enough support. Look for fine
+    texture and broad relief together over a substantial area around it.
+    """
+    x, y = np.rint(.5*(q.min(0)+q.max(0))).astype(int)
+    patch = rgb[max(0, y-136):y+136, max(0, x-136):x+136]
+    if min(patch.shape[:2]) < 32:
+        return False
+    small = cv2.resize(patch, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    tone = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)*255.
+    dark = cv2.blur(np.float32(tone < 19.), (11, 11)) > .18
+    limit = max(512, .045*tone.size)
+    if dark.sum() < limit:
+        return False
+    r, g, b = cv2.split(small)
+    colour = np.maximum(np.maximum(r, g), b)-np.minimum(np.minimum(r, g), b)
+    dark &= cv2.blur(colour, (11, 11)) < 8.4/255.
+    if dark.sum() < limit:
+        return False
+    soft = cv2.GaussianBlur(tone, (5, 5), .91)
+    fine = cv2.blur(abs(tone-soft), (11, 11))
+    kernel = np.ones((3, 3), np.uint8)
+    change = cv2.morphologyEx(soft, cv2.MORPH_GRADIENT, kernel)
+    relief = cv2.blur(change, (11, 11))
+    return (dark & (fine > 2.9) & (relief > 9.5)).sum() >= limit
+
+
+def exposed(rgb, gray, q, sign):
+    """Return one safe stretch of a crossing, or veto an ambiguous thread."""
+    if sign > 0 or not _embellished(rgb, q):
+        return slice(None)
+    if len(q) < 80:
+        return
+    normal = stray_lines.normals(q, 4.)
+    strip = stray_lines.sample(gray, q, normal, np.arange(-16, 17))
+    banks = strip[:, np.r_[0:12, 21:33]].reshape(len(q), 2, -1)
+    base = np.median(banks, axis=2).mean(1)
+    peak = np.median(strip[:, 16]-base)
+    other = np.percentile(banks, 84, axis=2).max(1)
+    if (np.median(strip[:, 16]-other) < max(7., .42*peak)
+            or np.median(abs(np.diff(banks, axis=2))) > 3.):
+        return
+    # Stop before a sustained change in both banks, e.g. shiny piping at
+    # the sleeve edge. Do not start a second patch beyond the garment.
+    level = cv2.blur(base[:, None], (1, 17), borderType=cv2.BORDER_REPLICATE).ravel()
+    safe = np.flatnonzero(abs(level-np.median(level)) < max(13., .4*peak))
+    keep = max(np.split(safe, np.flatnonzero(np.diff(safe) > 1)+1), key=len)
+    if len(keep) >= .65*len(q):
+        # Leave room for the radius of the reconstructed stroke itself.
+        return slice(keep[0]+6 if keep[0] else 0, keep[-1]-5 if keep[-1] < len(q)-1 else None)
+
+
 def repeated(gray, q, sign):
     """Veto a pinstripe, including one that happens to meet a lock.
 

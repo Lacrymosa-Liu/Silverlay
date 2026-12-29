@@ -154,3 +154,35 @@ def test_repeated_suit_stripes_touching_hair_cannot_seed_an_extension(monkeypatc
     assert np.max(abs(single-out)) > .04
     woven, out = render([-58., -30., 0., 28.])
     np.testing.assert_allclose(out, woven, atol=2e-5)
+
+
+@pytest.mark.parametrize('mode', ['smooth', 'cross', 'short', 'rib', 'edge', 'blue'])
+def test_specular_weave_accepts_only_an_independent_crossing(mode):
+    y, x = np.indices((342, 349), np.float32)
+    q = np.column_stack((np.arange(80, 273), np.full(193, 168))).astype(np.float32)
+    angle = x-.35*y-.0018*(y-173.)**2
+    weave = np.exp(-.5*((angle % 16.-8.)/1.93)**2)
+    noise = np.random.default_rng(192).normal(0., 1.8, x.shape).astype(np.float32)
+    gray = 9.+noise+weave*(42.+15.*np.cos(.293*y))
+    if mode == 'smooth':
+        gray = 13.+noise
+    if mode == 'edge':
+        gray[:, 228:] += 46.
+    if mode == 'rib':
+        h = np.arange(65, 275, dtype=np.float32)
+        q = np.column_stack((.35*h+.0018*(h-173.)**2+104., h))
+    else:
+        gray += np.exp(-.5*((y-168.)/.9)**2)*66.
+    rgb = np.repeat(gray[:, :, None], 3, axis=2)/255.
+    if mode == 'blue':
+        rgb[:, :, 2] += .085
+    if mode == 'short':
+        q = q[45:86]
+    assert bool(stray_textile._embellished(rgb, q)) == (mode not in ('smooth', 'blue'))
+    part = stray_textile.exposed(rgb, gray, q, -1)
+    if mode in ('short', 'rib'):
+        assert part is None
+    elif mode == 'edge':
+        assert q[part][0, 0] == 80 and 217 < q[part][-1, 0] <= 228
+    else:
+        np.testing.assert_array_equal(q[part], q)
