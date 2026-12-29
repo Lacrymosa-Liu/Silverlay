@@ -1,5 +1,43 @@
 # Hair texture and scalp-part checks
 
+## Private integration handoff
+
+The final code for this round is `5c70dda6d359d220dc187118eaeb2bb9aa1def35`
+on `codex/hair-groom-part`. The following commit adds these notes only.
+The shared base was `b899d9abd5ae024f27b568a0deecf615eace9135`.
+The frontend candidate remains at its separately selected snapshot.
+
+* To resume, fetch the private topic branch and inspect the diff from the
+  actual candidate snapshot. If it already contains
+  `bbc84d4eeeb2ae461e05b84e4a67322c17f9842f`, the only later code change
+  is the chroma repair above. A review worktree pinned to that earlier
+  SHA reproduces panel H. To undo only the chroma repair on a branch
+  that contains it, revert the code commit above. The earlier comparison
+  baseline was `8729ae6`.
+* At bbc84d4, the sunlit turn in textureC/005 retained .999 at both
+  strengths. Its two thin crossings retained .139 and .100 at 100.
+  The tight curl in textureC/006 retained .995 and the chestnut highlight
+  in detail9/002 retained .941. Desktop and MCP export checks passed for
+  textureC/005 at 100 and detail9/002 at 50 on Linux CPU.
+* The last fix follows the same lock beyond the two near samples when
+  a colour fringe extends past the brightness crest. It checks agreement
+  across both pairs and nearby dye boundaries. Explicitly rounding
+  squared tangent components before summation prevented a change of
+  interpolation bin in the repeated 1.65-scale case.
+* Eight focused tests passed on the final code. Repeating the affected
+  50/100 case gave a maximum Lab midpoint discrepancy of 0.00000382.
+  The check from `app` was `python -m pytest -q tests/test_hair_groom.py
+  -k 'oblique_crest or crossing_cannot or groom_ignores or interrupted_locks_use'`.
+  The larger suite and desktop export figures above predate this last fix.
+* In the native detail9/003 lower loop, mean central a*b* distance
+  from the interpolated flanks went from 4.62 in the source to 3.10 at
+  bbc84d4 and 2.23 after this fix at 100. This is a local colour proxy.
+  One of three brown-hair paths in panel 08 worsened from 1.87 to 1.96.
+  The end of the backlit loop still shows a short bright remnant.
+  At fit-to-screen size the benefit can be subtle. Heavily overlapping
+  fibres can still lose texture. Very sparse, one-sided parts may receive
+  no fill. Windows and GPU export remain unverified. No release was made.
+
 ## Replay
 
 Run from `app` with the [Linux check environment](../BUILD.md), compiled CPU pixels
