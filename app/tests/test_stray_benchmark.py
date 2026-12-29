@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tools import flyaway_measure as measure
+from tools import check_flyaways, flyaway_measure as measure
 
 
 def _target(sign):
@@ -50,7 +50,7 @@ def test_unresolved_marks_and_protected_paths_stay_in_denominators():
 def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_name):
     data = Path(__file__).resolve().parents[2] / 'docs' / 'validation' / 'flyaways'
     ids, digests = {}, set()
-    for file in ('sources.csv', 'fine_sources.csv'):
+    for file in ('sources.csv', 'fine_sources.csv', 'texture_sources.csv'):
         with (data/file).open(encoding='utf8') as f:
             for row in csv.DictReader(f):
                 assert row['id'] not in ids and row['sha256'] not in digests
@@ -68,3 +68,13 @@ def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_na
             assert np.all(np.isfinite(q)) and q.min() >= 0
             assert np.all(np.linalg.norm(np.diff(q, axis=0), axis=1) > 0)
         assert tags == set(sample.get('regions', {}))
+
+
+def test_separate_custom_selection_respects_the_split_and_old_benchmarks():
+    get = check_flyaways._sources
+    labels = {'07': {}, '101': {}, '151': {}, '152': {}}
+    assert set(get('dev', labels, fine=True, custom=True)) == {'07', '101', '151'}
+    assert set(get('holdout', labels, fine=True, custom=True)) == {'152'}
+    assert len(get('dev', {}, fine=False, custom=False)) == 34
+    assert len(get('dev', labels, fine=True, custom=False)) == 16
+    assert '151' not in get('dev', labels, fine=True, custom=False)

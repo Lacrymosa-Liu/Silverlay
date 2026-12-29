@@ -229,6 +229,23 @@ def _summary(rows):
     return result
 
 
+def _sources(split, marks, *, fine, custom):
+    """Adding a stress set must never enlarge an established benchmark."""
+    tables = [('sources.csv', not fine)]
+    if fine:
+        tables.append(('fine_sources.csv', not custom))
+    if custom:
+        tables.append(('texture_sources.csv', False))
+    photos = {}
+    for filename, entire in tables:
+        with (DATA / filename).open(encoding='utf8') as f:
+            for row in csv.DictReader(f):
+                key = row['id']
+                if row['split'] == split and (entire or key in marks):
+                    photos[key] = row
+    return photos
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path, help='Directory of local ID.jpg files')
@@ -250,16 +267,12 @@ def main():
     args.fine = args.fine or args.annotations is not None
     labels = args.annotations or DATA / ('fine.json' if args.fine else 'marks.json')
     marks = json.loads(labels.read_text(encoding='utf8'))
-    with (DATA / 'sources.csv').open(encoding='utf8') as f:
-        photos = {r['id']: r for r in csv.DictReader(f) if r['split'] == args.split
-                  and (not args.fine or r['id'] in marks)}
-    if args.fine:
-        with (DATA / 'fine_sources.csv').open(encoding='utf8') as f:
-            photos.update({r['id']: r for r in csv.DictReader(f) if r['split'] == args.split
-                           and (not args.annotations or r['id'] in marks)})
+    photos = _sources(args.split, marks, fine=args.fine, custom=args.annotations is not None)
     if not photos:
         parser.error('No registered sources in this split and annotation set')
     ids = args.ids or list(photos)
+    if len(set(ids)) != len(ids):
+        parser.error('Duplicate photo ID')
     if set(ids) - photos.keys():
         parser.error('Unknown ID for this split')
     args.out.mkdir(exist_ok=False, parents=True)
