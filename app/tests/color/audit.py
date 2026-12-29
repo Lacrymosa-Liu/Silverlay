@@ -15,11 +15,31 @@ def read(root, key):
     return json.loads((root / key / "report.json").read_text("utf8"))
 
 
-def lab(root, report, style):
+def pixels(root, report, style):
     with Image.open(root / report["id"] / (style + ".png")) as image:
         rgb = np.asarray(image.convert("RGB"))
     assert hashlib.sha256(rgb).hexdigest() == report["results"][style]["pixels_sha256"]
-    return cv2.cvtColor(rgb.astype("f4") / 255, cv2.COLOR_RGB2Lab)
+    return rgb
+
+
+def lab(root, report, style):
+    return cv2.cvtColor(pixels(root, report, style).astype("f4") / 255, cv2.COLOR_RGB2Lab)
+
+
+def endpoints(args, before, after):
+    """Count *new* endpoint pixels including small lights missed by the stride."""
+    original = pixels(args.before, before, "base").max(axis=2)
+    counts = {}
+    for style in args.endpoints:
+        counts[style] = []
+        for root, report in ((args.before, before), (args.after, after)):
+            assert style in report["results"], (report["id"], style)
+            target = pixels(root, report, style).max(axis=2)
+            assert original.shape == target.shape
+            counts[style].append(dict(
+                clipped=int(np.count_nonzero((original < 255) & (target == 255))),
+                black=int(np.count_nonzero((original > 0) & (target == 0)))))
+    return counts
 
 
 def flat_measurements(args, before, after):
@@ -75,6 +95,8 @@ def audit(args):
             for name in ("auto_documentary", "auto_studio"):
                 assert old[name]["patch"] == new[name]["patch"]
             result.setdefault("flat_ab", {})[key] = flat_measurements(args, before, after)
+        if args.endpoints:
+            result.setdefault("new_endpoints", {})[key] = endpoints(args, before, after)
     return result
 
 
@@ -84,7 +106,9 @@ if __name__ == "__main__":
     parser.add_argument("after", type=Path)
     parser.add_argument("--same", nargs="+", choices=["legacy", "film", "finish", "adaptive"], default=[])
     parser.add_argument("--flat", action="store_true")
+    parser.add_argument("--endpoints", nargs="+", metavar="STYLE",
+                        help="Check all pixels for new clipping or black, before then after")
     options = parser.parse_args()
-    if not options.same and not options.flat:
-        parser.error("Choose --same or --flat")
+    if not (options.same or options.flat or options.endpoints):
+        parser.error("Choose --same, --flat or --endpoints")
     print(json.dumps(audit(options), indent=2, allow_nan=False))

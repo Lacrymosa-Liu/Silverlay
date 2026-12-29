@@ -701,3 +701,46 @@ each unedited original, excluding the endpoints. These are repeated
 target types across cameras. Keep this set out of tuning. All five
 complete the baseline as-shot, automatic and 15 px picker sequence
 through the standard 1800 px RAW path.
+
+## Native visual review at d38d276
+
+The following are crop locations for visual inspection, never inputs to
+the renderer. At the pinned revision, run
+`matrix.py INPUT OUTPUT --native --edge 8192 --split GROUP --ids ID --sets film adaptive balance`
+in a fresh output directory for each group. Each row below uses the same
+438×192 RGB crop of the unedited export and all twelve directions (zero
+input exposure compensation, six stock defaults, six digital looks at
+80%, no Balance on the styled frames). Top-left coordinates are zero based.
+
+| Group | ID | x, y | Inspection |
+| --- | --- | --- | --- |
+| dev | d2 | 750, 1857 | Daylight eyes, green foliage and white fabric |
+| mobile | hp008 | 2823, 1648 | Reflected blue light and backlit skin |
+| mobile | hp059 | 1696, 1389 | Dark plaza, eyes and colour speckle |
+| scene | 3115 | 1780, 1457 | Sea, breaking waves and grasses |
+| mobile | hp109 | 2095, 799 | Mixed indoor light, colour noise around the eyes |
+| raw | 6645 | 3045, 1320 | ISO 32000 hedge against sky |
+| dev | a1 | 1368, 2346 | Eye against warm studio background |
+| dev | e4 | 1151, 1417 | Bright reflection and shadow detail |
+| dev | w1 | 1456, 2236 | Warm window light on the face |
+| dev | b1 | 1182, 1048 | Neon reflections and mixed colour on skin |
+
+Inspected the full frames and verified the native crops against the RGB
+exports. Raising dark midtones also reveals single-frame noise on hp059
+and hp109. The ISO 32000 example retains strong chroma flecks in every
+direction. In a separate failure on 5227 (Nikon D2H), four grey patches
+in shade with a sunlit background went from a mean RGB spread of 18.56
+as shot to 19.13 under Auto WB, versus 1.34 when picked. Reproduce with
+`neutral.py INPUT OUTPUT --native --split proof --ids 5227`. Keep that
+camera out of development.
+
+For exposure checks use two fresh runs of
+`matrix.py INPUT OUTPUT --native --edge 8192 --ids c4 j2 --sets balance`,
+first with `--app ../base/app` at b899d9a, then at d38d276.
+`audit.py BEFORE AFTER --endpoints balance` checks all pixels, without a
+sampling stride. The two arrays in the output give counts relative to
+the identical original for the before and after revisions, respectively.
+On the 3000×4500 car image this gave 42,270 new peaks and 4,895,267 new
+blacks before, then zero of both. For the warm portrait the corresponding
+counts were 829,872 and 249,484 before, both zero after. These are
+standalone Balance controls at 85%, without detail or local treatment.
