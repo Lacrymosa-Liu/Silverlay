@@ -60,7 +60,8 @@ def test_automatic_skin_repair_preserves_link_and_distant_strand(monkeypatch, si
         assert np.mean(abs(out[far]-clean[far])) < .35*np.mean(abs(image[far]-clean[far]))
 
 
-@pytest.mark.parametrize('case', ['bridges', 'outside', 'flat', 'dots', 'pair', 'colour', 'dull'])
+@pytest.mark.parametrize('case', ['bridges', 'outside', 'flat', 'dots', 'pair', 'colour', 'dull',
+                                  'coloured-fabric'])
 def test_dark_garment_requires_separated_highlights_and_a_metallic_bridge(case):
     y, x = np.indices((136, 218), np.float32)
     rgb = np.full(x.shape+(3,), .09, np.float32)
@@ -82,8 +83,13 @@ def test_dark_garment_requires_separated_highlights_and_a_metallic_bridge(case):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
     q = np.column_stack((np.arange(40, 161), np.full(121, 68))).astype(np.float32)
     p = stray_skin._Path(q, np.ones(len(q), np.float32), 2.5, -1, stray_skin._CLOTH)
-    stray_skin._shield_glints(rgb, gray, labels, (p,), 600.)
-    if case in ('bridges', 'outside'):
+    stable = None
+    if case == 'coloured-fabric':
+        stable = np.uint8(abs(y-68.) <= 4.)
+        p = stray_skin._Path(q, p.strength, 2.5, -1, stray_skin._CLOTH,
+                            fabric=np.ones(len(q), np.float32))
+    stray_skin._shield_glints(rgb, gray, labels, (p,), 600., stable)
+    if case in ('bridges', 'outside', 'coloured-fabric'):
         assert not labels[68, 100] and not p.strength[60]
         assert p.strength[40] == p.strength[80] == 1.
         np.testing.assert_array_equal(labels[abs(edge) > 12], original[abs(edge) > 12])

@@ -83,6 +83,83 @@ def test_neighbour_protection_applies_outside_the_main_view(monkeypatch):
     np.testing.assert_array_equal(stray_skin.apply(doc, image, face, 100), image)
 
 
+@pytest.mark.parametrize('case', ['pair', 'single', 'stripe', 'barrier', 'remote', 'wide',
+                                  'dark', 'tint', 'dim', 'lace'])
+def test_narrow_pair_requires_two_scales_matching_tint_and_clear_banks(case):
+    y, x = np.indices((202, 244), np.float32)
+    t = y-38.
+    cloth = t >= -1.
+    distance = np.maximum(0., t)/590.
+    if case == 'remote':
+        distance += .09
+    if case == 'barrier':
+        cloth[:, 108:112] = False
+    if case == 'lace':
+        cloth[70:110, 112:] = False
+
+    def arm(center):
+        d = x-center-.18*t+.0017*t*t
+        sigma = 1.8 if case == 'wide' else .75
+        return np.exp(-.5*(d/sigma)**2)*((t >= 0.) & (t < 105.))
+
+    grain = np.random.default_rng(118).normal(0., 7., x.shape).astype(np.float32)
+    rgb = np.float32([45., 53., 76.])+grain[..., None]
+    first = arm(84.)
+    if case == 'stripe':
+        first = sum(arm(i) for i in (45., 84., 123., 162., 201.))
+    colour = np.float32([78., 76., 66.])
+    rgb += colour*first[..., None]
+    if case not in ('single', 'stripe'):
+        tints = {'tint': [99., 50., 36.], 'dim': [19., 19., 19.], 'dark': [-35., -31., -25.]}
+        rgb += np.float32(tints.get(case, colour))*arm(129.)[..., None]
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    paths = list(stray_shoulder.paired(rgb/255., gray, cloth, distance, 590.))
+    if case != 'pair':
+        assert not paths
+        return
+    assert len(paths) == 2
+    for line, confirmed in paths:
+        assert confirmed and len(line.points) > 96 and line.grain > 3.4
+        assert .6 < line.sigma < 1. and line.contrast > 50.
+
+
+@pytest.mark.parametrize('case', ['bright', 'neutral', 'faint', 'broad', 'short', 'tint', 'step'])
+def test_only_persistent_garment_colour_on_both_sides_supplies_a_corridor(case):
+    y, x = np.indices((127, 116), np.float32)
+    colour = [50., 50., 50.] if case == 'neutral' else [42., 48., 77.]
+    rgb = np.full(x.shape+(3,), colour, np.float32)
+    if case == 'tint':
+        rgb[x > 49.] = [71., 52., 27.]
+    if case == 'step':
+        rgb[x > 49.] += 61.
+    rgb += np.exp(-.5*((x-49.)/.86)**2)[..., None]*(11. if case == 'faint' else 70.)
+    q = np.column_stack((np.full(94, 49.), np.arange(14., 108.))).astype(np.float32)
+    if case == 'short':
+        q = q[:24]
+    path = stray_skin._Path(q, np.ones(len(q), np.float32), 3.2 if case == 'broad' else 2.5,
+                            -1., stray_skin._CLOTH)
+    evidence = stray_shoulder.cloth_evidence(rgb/255., path)
+    if case == 'bright':
+        np.testing.assert_allclose(evidence, 1.)
+    else:
+        assert evidence is None
+
+
+@pytest.mark.parametrize('case', ['open', 'interrupted', 'weak', 'wrong-material'])
+def test_exposed_tip_needs_one_continuous_usable_run_after_all_guards(case):
+    points = np.column_stack((np.arange(10, 100), np.full(90, 20))).astype(np.float32)
+    material = np.full((40, 120), stray_skin._CLOTH, np.uint8)
+    weight = np.ones(len(points), np.float32)
+    if case == 'interrupted':
+        weight[::20] = 0.
+    if case == 'weak':
+        weight[14:] = .16
+    if case == 'wrong-material':
+        material[:, ::14] = 0
+    path = stray_skin._Path(points, weight, 2.5, -1., stray_skin._CLOTH)
+    assert stray_skin._exposed_tip(path, material) == (case == 'open')
+
+
 @pytest.mark.parametrize('angle', [0., .65, 1.23, 2.2])
 def test_protect_a_chromatic_lock_without_rejecting_an_isolated_highlight(angle):
     y, x = np.indices((199, 213), np.float32)

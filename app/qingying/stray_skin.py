@@ -31,6 +31,7 @@ class _Path:
     sign: float
     material: int
     anchored: bool = True
+    fabric: np.ndarray | None = None
 
 
 def _allowed(source, fr, face, others):
@@ -462,7 +463,7 @@ def _follow(active, evidence, masks, size, rgb, gray):
             yield tail
 
 
-def _shield_glints(rgb, gray, material, paths, size):
+def _shield_glints(rgb, gray, material, paths, size, stable=None):
     """Protect glinting chains, retaining both exposed sides of a hair."""
     nearby = [p.points for p in paths if p.material in (_BODY, _CLOTH)]
     if not nearby:
@@ -479,11 +480,21 @@ def _shield_glints(rgb, gray, material, paths, size):
         return
     # Exclude links on the common source grid for all output sizes, both
     # from the ink and the donor set. Fade whole transverse sections.
-    labels[distance < 1.8] = 0
+    if stable is not None:
+        # A colour-verified donor corridor still stops at least one
+        # local halo unit away from the estimated highlight centre.
+        labels[(distance < 1.8) & ((stable[box] == 0) | (distance < 1.))] = 0
+    else:
+        labels[distance < 1.8] = 0
     for path in paths:
         if path.material in (_BODY, _CLOTH):
             x, y = np.rint(path.points).astype(int).T
-            path.strength[:] *= view.smooth((distance[y-top, x-left]-2.)/1.45)
+            d = distance[y-top, x-left]
+            fade = view.smooth((d-2.)/1.45)
+            if stable is not None and path.fabric is not None:
+                support = view.smooth((path.fabric-.54)/.22)
+                fade = np.maximum(fade, support*view.smooth((d-1.)/.53))
+            path.strength[:] *= fade
 
 
 def _tangles(rgb, gray, masks, size):
@@ -628,11 +639,19 @@ def _central(source, fr, masks, face):
     return fr, material, active, count
 
 
+def _exposed_tip(path, material):
+    """Do not punch isolated holes in a largely protected strand."""
+    x, y = np.rint(path.points).astype(int).T
+    core = np.flatnonzero((material[y, x] == _CLOTH) & (path.strength > .35))
+    spans = np.split(core, np.flatnonzero(np.diff(core) > 1)+1)
+    return max(map(len, spans)) >= min(34., len(x)/3.)
+
+
 def _shoulder(fr, rgb, gray, cloth, distance, mixed, existing):
     material = np.uint8(cloth)*_CLOTH
     tips = []
     permitted = mixed_material = corridor = None
-    for line in stray_shoulder.paired(rgb, gray, cloth, distance, fr.unit):
+    for line, confirmed in stray_shoulder.paired(rgb, gray, cloth, distance, fr.unit):
         if permitted is None:
             edge = cv2.distanceTransform(np.uint8(~cloth), cv2.DIST_L2, 5)
             permitted = cloth | (mixed & (edge < .022*fr.unit))
@@ -649,6 +668,8 @@ def _shoulder(fr, rgb, gray, cloth, distance, mixed, existing):
                 continue
         path = _stroke(line, material, fr.unit, rgb, gray, _CLOTH, True, trim=True, wisp=True)
         if path is not None:
+            if confirmed and line.signal >= 5.3:
+                path = replace(path, fabric=stray_shoulder.cloth_evidence(rgb, path))
             tips.append(path)
     if not tips:
         return
@@ -671,14 +692,28 @@ def _shoulder(fr, rgb, gray, cloth, distance, mixed, existing):
             unique.append(p)
     if not unique:
         return
+    stable = None
+    if any(p.fabric is not None for p in unique):
+        stable = np.zeros_like(material)
+        for path in unique:
+            if path.fabric is not None:
+                x, y = np.rint(path.points[path.fabric > .54]).astype(int).T
+                stable[y, x] = 1
+        stable = cv2.dilate(stable, np.ones((9, 9), np.uint8))
     clearance = stray_shoulder.locks(rgb)
     if clearance is not None:
-        material[clearance < 9.] = 0
         for path in unique:
             x, y = np.rint(path.points).astype(int).T
-            path.strength[:] *= view.smooth((clearance[y, x]-9.)/5.)
-    _shield_glints(rgb, gray, material, unique, fr.unit)
-    unique = tuple(p for p in unique if p.strength.any())
+            fade = view.smooth((clearance[y, x]-9.)/5.)
+            if path.fabric is not None:
+                fade = np.maximum(fade, view.smooth((path.fabric-.54)/.22))
+            path.strength[:] *= fade
+        blocked = clearance < 9.
+        if stable is not None:
+            blocked &= stable == 0
+        material[blocked] = 0
+    _shield_glints(rgb, gray, material, unique, fr.unit, stable)
+    unique = tuple(p for p in unique if _exposed_tip(p, material))
     if not unique:
         return
     material.flags.writeable = False

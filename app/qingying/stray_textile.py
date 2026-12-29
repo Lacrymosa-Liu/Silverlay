@@ -129,7 +129,12 @@ def compact(gray, xy, sign, *, paired=False):
         # two roots, chromaticity, shape and proximity to the other tips.
         if (reliable.mean() < .65 or np.median(both) < .43*power or skew > .56*power
                 or bottom.max() < .53 or bottom.min() < -1.25 or outer.max(0).min() > 1.7
-                or grain > 3.4 or signal < 3.6):
+                or signal < 3.6):
+            return
+        # A high-contrast, subpixel peak over knit texture can have
+        # appreciable bank noise. A pair at a second scale is mandatory
+        # for these runs. They cannot enter the ordinary compact group.
+        if grain > 3.4 and (sigma > 1. or power < 22. or grain > .15*power):
             return
     elif (reliable.mean() < .80 or np.median(both) < .50*power or skew > .43*power
           or bottom.max() < .55 or bottom.min() < -2.5 or outer.max(0).min() > 1.45

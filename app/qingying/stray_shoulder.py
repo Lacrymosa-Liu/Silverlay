@@ -88,11 +88,8 @@ def windows(source, face, others, stack, protect):
         yield fr, rgb, gray, cloth, distance, mixed
 
 
-def _profile(rgb, gray, domain, distance, size, xy):
-    if not 16 <= len(xy) <= min(300., .34*size):
-        return
-    line = stray_textile.compact(gray, xy, -1, paired=True)
-    if line is None or line.contrast < 8.:
+def _profile(rgb, gray, domain, distance, size, line):
+    if line.grain > 3.4 or len(line.points) > min(300., .34*size):
         return
     q = line.points
     y, x = np.rint(q).astype(int).T[::-1]
@@ -131,17 +128,120 @@ def _neighbours(line, peers, cloth, reach):
     return stray_detail._relation(line, points[::stride], normals[::stride], cloth, reach)
 
 
+def _needle(rgb, gray, zone, distance, size, line):
+    """A very narrow bright thread over dark, possibly noisy cloth."""
+    q = line.points
+    power = line.contrast
+    if (len(q) < 24 or line.sigma > 1. or power < 17. or line.signal < 4.2
+            or line.reliable.mean() < .76 or line.skew > .49*power):
+        return
+    x, y = np.rint(q).astype(int).T
+    d = distance[y, x]
+    root, tip = sorted((d[0], d[-1]))
+    if (not zone[y, x].all() or root > .14 or (tip-root < .008 and d.min() > .017)
+            or stray_textile.repeated(gray, q, -1) or stray_textile._embellished(rgb, q)):
+        return
+    strip = stray_lines.sample(rgb, q, line.normal, [-3.1, 0., 3.1])*255.
+    base = .5*(strip[:, 0]+strip[:, 2])
+    tint = np.median(strip[:, 1]-base, axis=0)/power
+    if tint.min() < .43 or np.ptp(tint) > 1. or np.median(base) > 107.:
+        return
+    rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(len(q))
+    anchor = (line.signal > 5.3 and power >= 19. and root < .055 and rms > .21
+              and len(q) >= max(42., .044*size) and line.reliable.mean() > .80
+              and line.skew < .41*power)
+    return line, tint, anchor
+
+
+def _needles(gray, cloth, zone, size, runs):
+    """Require two independent, similarly coloured roots at both scales."""
+    if not 2 <= sum(anchor for _, _, anchor in runs) <= 28 or len(runs) > 60:
+        return
+    # Keep the second graph narrow, even for a full shoulder.
+    near = np.zeros_like(gray, np.uint8)
+    for line, _, _ in runs:
+        cv2.polylines(near, [np.rint(line.points).astype(np.int32)], False, 1, 18)
+    joint = np.zeros_like(near)
+    for xy, sign, _ in stray_lines.measured_traces(gray, zone & (near > 0), 18.):
+        if sign < 0:
+            cv2.polylines(joint, [np.rint(xy).astype(np.int32)], False, 1, 2)
+
+    def supported(line):
+        x, y = np.rint(line.points).astype(int).T
+        return joint[y, x].mean() >= .65
+
+    active = [(p, colour, anchor) for p, colour, anchor in runs if supported(p)]
+
+    def beside(p, tint, roots, reach):
+        peers = [other for other, ref in roots if other is not p and abs(ref-tint).max() < .24]
+        return peers and _neighbours(p, peers, cloth, reach) is not None
+
+    strong = [(p, c) for p, c, anchor in active if anchor]
+    roots = [(p, c) for p, c in strong if beside(p, c, strong, min(135., .19*size))]
+    if len(roots) < 2:
+        return
+    for p, colour, _ in active:
+        if any(p is root for root, _ in roots) or beside(p, colour, roots, min(108., .14*size)):
+            yield p
+
+
+def cloth_evidence(rgb, path):
+    """Where do both sides have the same, distinct garment colour?
+
+    A dark saturated textile can look like a lock, especially under a
+    specular hair. Require both banks to retain their hue and the ridge
+    to rise above both, over a sustained part of a verified narrow arc.
+    """
+    q = path.points
+    if len(q) < 36 or path.radius > 2.92:
+        return
+    n = stray_lines.normals(q, 2.9)
+    strip = stray_lines.sample(rgb, q, n, [-5., -4., -3., 0., 3., 4., 5.])*255.
+    sides = np.stack((np.median(strip[:, :3], axis=1), np.median(strip[:, 4:], axis=1)), axis=1)
+    base = np.median(sides.min(1), axis=0)
+    if np.ptp(base) < 16.:
+        return
+    axis = base-base.mean()
+    amp = np.linalg.norm(axis)
+    axis /= amp
+    tint = sides-sides.mean(axis=2, keepdims=True)
+    level = tint @ axis
+    shift = np.linalg.norm(tint-level[..., None]*axis, axis=2)
+    hue = (level.min(1) > max(6., .45*amp)) & (shift.max(1) < .57*amp)
+    left, right = sides.mean(2).T
+    peak = strip[:, 3].mean(1)-.5*(left+right)
+    contrast = np.median(peak)
+    if contrast < 22.:
+        return
+    steady = hue & (peak > .35*contrast) & (abs(left-right) < .66*contrast)
+    if steady.mean() >= .68:
+        support = cv2.blur(np.float32(steady)[:, None], (1, 15), borderType=cv2.BORDER_REPLICATE)
+        return support.ravel()
+
+
 def paired(rgb, gray, cloth, distance, size):
+    """Yield each supported line once and indicate two-scale confirmation."""
     zone = cloth & (distance < .215) & (cv2.blur(gray, (17, 17)) < 135.)
     if not zone.any():
         return
-    group = []
+    group, narrow = [], []
     for i, (xy, _, _) in enumerate(stray_lines.measured_traces(gray, zone, 14., fine_sign=-1)):
         if i >= 1200:
             return
-        found = _profile(rgb, gray, zone, distance, size, xy)
+        if not 16 <= len(xy) <= min(300., .49*size):
+            continue
+        line = stray_textile.compact(gray, xy, -1, paired=True)
+        if line is None or line.contrast < 8.:
+            continue
+        found = _profile(rgb, gray, zone, distance, size, line)
         if found is not None:
             group.append(found)
+        needle = _needle(rgb, gray, zone, distance, size, line)
+        if needle is not None:
+            narrow.append(needle)
+    confirmed = tuple(_needles(gray, cloth, zone, size, narrow))
+    for line in confirmed:
+        yield line, True
     roots = [line for line, anchor, _ in group if anchor]
     if not 2 <= len(roots) <= 28 or len(group) > 96:
         return
@@ -157,8 +257,10 @@ def paired(rgb, gray, cloth, distance, size):
         cv2.polylines(mask, [np.rint(line.points).astype(np.int32)], False, 1)
     nearest = _distance(mask > 0, 1.)
     for line, anchor, short in group:
+        if any(p is line for p in confirmed):
+            continue
         if any(line is root for root in roots):
-            yield line
+            yield line, False
             continue
         y, x = np.rint(line.points).astype(int).T[::-1]
         if nearest[y, x].min() > min(.16*size, 145.):
@@ -168,7 +270,7 @@ def paired(rgb, gray, cloth, distance, size):
         else:
             peers = roots
         if _neighbours(line, peers, cloth, min(22., .044*size)) is not None:
-            yield line
+            yield line, False
 
 
 def extend(line, rgb, gray, cloth, distance, permitted, size):
