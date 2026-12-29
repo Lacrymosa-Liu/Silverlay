@@ -832,6 +832,36 @@ second matched independent stdio MCP replays, both the face controls and
 the decoded export RGB. Inspected the panel screenshot and both eye
 windows at source resolution. These two images fit the preview limit.
 
+Repeated the same desktop probe on four more original files with the
+treatment selector from e69910b. The following signed changes are from
+the final export map. The last column is the maximum absolute difference
+in percentage points across measured proportions and edited states
+between the preview and export. The three values in each eye column
+correspond to shape 25, 74 and 98.
+
+| Treatment | Source size | Eye width change % | Jaw at 98 % | Nose at 98 → manual −70 % | Max difference |
+| --- | --- | --- | --- | --- | --- |
+| f_glam | 2560 × 2221 | 1.37 / 3.52 / 4.74 | −2.79 | −4.60 → −9.26 | 0.003 |
+| adaptive | 1000 × 1500 | 0.80 / 2.94 / 3.97 | +0.34 | −3.53 → −9.33 | 0.000 |
+| f_polished | 5760 × 3840 | 1.60 / 4.42 / 6.35 | −2.05 | −5.33 → −9.73 | 0.001 |
+| f_soft | 5760 × 3840 | 0.96 / 2.86 / 3.80 | −0.09 | −3.48 → −8.40 | 0.044 |
+
+The two largest images previewed at 1800 × 1200. The four additional
+five-state canvas sequences matched separate preview renders exactly.
+The displayed integer sliders differed by at most 0.5 from the floating
+point controls. Each normal-strength stdio replay matched both the
+controls and the decoded RGB of the desktop PNG. The first f_glam
+client reached its 60 s timeout. The retry and the other three replays
+used a 300 s client wait on this busy CPU host. The two 22 MP exports
+took 66 and 116 s in those runs. No change to application timeouts.
+These are Linux Qt offscreen checks with CPU rendering. Pixel agreement
+does not establish interactive speed or cross-platform rendering parity.
+
+The second private visual review pairs 7d49972 with 57223c6 and b899d9a
+and separately ablates background protection at 723bebe. All 224
+lossless crop objects in that review matched their local RGB bytes and
+dimensions. It includes failed cases and uses development photos only.
+
 ### Matched full-size checks
 
 For the surface-only PNG pair at 2d396da and 3aceb0e the high cheek
