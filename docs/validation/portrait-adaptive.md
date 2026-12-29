@@ -1180,3 +1180,26 @@ runs are retained as failures in the private log.
 ```sh
 python -m pytest -q tests/test_single_eye_fit.py tests/test_clipped_portrait.py tests/test_personal_fit.py tests/test_visible_portrait.py tests/test_portrait_targets.py tests/test_group_portraits.py
 ```
+
+### Desktop verification of the inspector fix at d41c958
+
+The opt-in entry probe now supports `--all-people`. It selects the group
+after applying the treatment and checks the saved face list. It records
+the displacement, preview and full-size crops per detected person.
+The GUI and session schema are unchanged.
+
+With the ordinary Linux offscreen Qt controls and exported sRGB PNGs,
+DO05 (adaptive, 5 people), SH13 (f_soft, 3) and BQ23 (adaptive, 3)
+completed original, 25, 74, 98 and manual nose −70 including undo/redo.
+Canvas vs direct preview maximum RGB error was 0 across 15 states.
+Normal stdio replays matched decoded desktop output for all three.
+The largest sampled canvas vs preview proportion discrepancy was 0.007
+percentage points. These three originals fit the preview without downsampling.
+Only ten of eleven people had nonzero displacement. The small BQ23 face
+behind sunglasses was present in the recipe but received zero geometry.
+JC21 completed original and low, then stopped during normal export.
+These results predate the two surface changes below.
+
+```sh
+python -m tests.portrait_entry_probe MANIFEST OUTPUT do05 --split dev --portrait-only --subject adaptive --all-people --manual --rpc normal
+```

@@ -35,7 +35,7 @@ def _sheets(samples, folder, prefix):
         Image.fromarray(np.concatenate(cells, axis=1)).save(folder / f"{prefix}-{name}.png")
 
 
-def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None):
+def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None, all_people=False):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
     from qingying import dialogs, engine, geometry, portrait, ui
@@ -48,6 +48,7 @@ def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None
     window.show()
     summary, native, preview = {}, [], []
     original_points = None
+    group = []
     doc = engine.load_document(source)
     full_size = (doc.width, doc.height)
 
@@ -116,20 +117,38 @@ def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None
                             if k in window.controls})
         if any(abs(shown - selected.get(key, 0)) > .501 for key, shown in row["widgets"].items()):
             raise ValueError("Displayed control exceeds whole-step rounding")
+        if all_people:
+            # Freeze the detected set before the first edit. A disappearing
+            # or duplicated subject must not quietly disappear from the test.
+            others = [f for f in window.faces if f["landmarks"] != face["landmarks"]]
+            if not group:
+                group.extend([face, *others])
+            if len(group) < 2 or [face, *others] != group:
+                raise ValueError("Group changed between controls")
+            if label != "original":
+                saved = [r["face"] for r in state.get("people", [])]
+                if (not row["choices"]["all_people"] or len(saved) != len(others)
+                        or any(f not in saved for f in others)):
+                    raise ValueError("Group positions missing from recipe")
+        tracked = group or [face]
+        measured = {"preview": bench.measured(window.preview, params, state, tracked),
+                    "export": bench.measured(doc, params, state, tracked)}
         if window.canvas.source_map is not None:
-            row["canvas"] = bench.measure_field(face, window.canvas.source_map)
-        row["preview"] = bench.measured(window.preview, params, state, [face])[0]
-        row["export"] = bench.measured(doc, params, state, [face])[0]
+            measured["canvas"] = [bench.measure_field(f, window.canvas.source_map) for f in tracked]
+        row.update({k: values[0] for k, values in measured.items()})
+        if all_people:
+            row["group"] = [dict(bbox=f["bbox"], **{k: v[i] for k, v in measured.items()})
+                            for i, f in enumerate(tracked)]
         with Image.open(shot) as image:
             row["preview_size"] = image.size
             pixels = np.array(image.convert("RGB"))
         actual = engine.render(window.preview, params, portrait_state=state)
         delta = cv2.absdiff(pixels, np.rint(actual*255).astype("uint8"))
         row["canvas_vs_direct"] = [float(delta.mean()), int(delta.max())]
-        preview.append(bench._samples(pixels, [face]))
+        preview.append(bench._samples(pixels, tracked))
         final = export(label)
         row["export_hash"] = sha256(final).hexdigest()
-        native.append(bench._samples(final, [face]))
+        native.append(bench._samples(final, tracked))
         summary[label] = row
         (folder / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         _sheets(native, folder, "export")
@@ -146,7 +165,7 @@ def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None
             idle()
         if not window.portrait.get("face"):
             raise ValueError("No detected primary face")
-        if subject:
+        if subject or all_people:
             window.nav_buttons[2].click()
             idle()
             if not window.subject_select.isVisible() or not window.subject_select.isEnabled():
@@ -169,7 +188,19 @@ def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None
                         raise ValueError("Treatment missing from desktop")
                     combo.setCurrentIndex(index)
                     combo.activated.emit(index)
-                else:
+                if all_people:
+                    # Changing the active person's treatment clears the
+                    # group check. Enable it afterwards, as on the desktop.
+                    idle()
+                    if not window.more_options.isChecked():
+                        window.more_options.click()
+                    idle()
+                    check = window.auto_checks["all_people"]
+                    if not check.isEnabled() or not check.isVisible():
+                        raise ValueError("All-people checkbox unavailable")
+                    if not check.isChecked():
+                        check.click()
+                if not subject:
                     window.balanced_button.click()
             idle()
             report = window.last_report[window.current_path]
@@ -247,6 +278,8 @@ def main():
     parser.add_argument("--portrait-only", action="store_true")
     parser.add_argument("--subject", choices=list(dict(bench.treatments.CHOICES)),
                         help="activate a treatment in the visible portrait selector")
+    parser.add_argument("--all-people", action="store_true",
+                        help="select all detected people and verify each one separately")
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--rpc", nargs="+", choices=("low", "normal", "high"))
     args = parser.parse_args()
@@ -263,7 +296,8 @@ def main():
         raise ValueError("Unexpected input bytes")
     cv2.setNumThreads(1)
     os.environ["SILVERLAY_HOME"] = os.environ["QINGYING_HOME"] = str(folder / "qt-home")
-    entries = _desktop(source, folder, digest, args.intent, args.portrait_only, args.manual, args.subject)
+    entries = _desktop(source, folder, digest, args.intent, args.portrait_only, args.manual,
+                       args.subject, args.all_people)
     if args.rpc:
         os.environ["SILVERLAY_HOME"] = os.environ["QINGYING_HOME"] = str(folder / "rpc-home")
         _replay(source, folder, entries, args.rpc)
