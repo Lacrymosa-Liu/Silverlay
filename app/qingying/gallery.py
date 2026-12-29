@@ -68,11 +68,13 @@ class Decode(QRunnable):
 class Thumbnails(QObject):
     """Run only one background decode. Promote photos as they enter the viewport."""
     changed=Signal(str)
-    def __init__(self,owner):
+    def __init__(self,owner,*,pool=None):
         super().__init__(owner)
         self.owner=owner
-        self.pool=QThreadPool(self)
-        self.pool.setMaxThreadCount(1)
+        self.pool=pool
+        if self.pool is None:
+            self.pool=QThreadPool(self)
+            self.pool.setMaxThreadCount(1)
         self.pending=OrderedDict()
         self.cache=OrderedDict()
         self.size_bytes=0

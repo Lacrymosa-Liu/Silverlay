@@ -147,12 +147,13 @@ class CullingPanel(QDialog):
         self.destination = 0
         self._mark_steps = []
         self._closed = False
-        # A separate, bounded thumbnail queue always shows the unedited
-        # source used for the analysis, even when the filmstrip is graded.
+        # Keep a separate source-only cache and request queue. The worker pool
+        # outlives the dialog: deleting a QThreadPool here can block Qt waiting
+        # for a Python decoder which itself needs the GUI thread to release the GIL.
         self.records = owner.records
         self.display_profile = getattr(owner, "display_profile", None)
         self.edited = set()
-        self.thumbs = Thumbnails(self)
+        self.thumbs = Thumbnails(self, pool=owner.thumbs.pool)
         self.thumbs.errors.update(owner.thumbs.errors)
         self.thumbs.changed.connect(self._thumbnail)
         self.progress.connect(self._progress, Qt.ConnectionType.QueuedConnection)

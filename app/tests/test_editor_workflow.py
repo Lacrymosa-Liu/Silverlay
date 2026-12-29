@@ -863,3 +863,50 @@ def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, 
             fully_visible(dialog.ok)
         finally:
             dialog.reject()
+
+
+def test_closing_culling_during_source_decode_does_not_join_the_worker(studio, tmp_path, monkeypatch):
+    from threading import Event
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    from qingying import engine
+    from qingying.culling_panel import CullingPanel
+    from tests.test_library_review import wait_for
+
+    w = studio
+    path = photo(tmp_path)
+    w.open_paths([path])
+    settle(w)
+    app = QApplication.instance()
+    wait_for(app, lambda: w.thumbs.active is None and not w.thumbs.pending)
+    panel = CullingPanel(w)
+    assert panel.thumbs.pool is w.thumbs.pool and panel.thumbs.cache is not w.thumbs.cache
+    decode = engine.load_thumbnail
+    entered, resume, finished = Event(), Event(), Event()
+
+    def slow_decode(*args, **kwargs):
+        entered.set()
+        assert resume.wait(8)
+        try:
+            return decode(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(engine, "load_thumbnail", slow_decode)
+    try:
+        panel.show()
+        wait_for(app, entered.is_set)
+        panel.reject()
+        panel.shutdown()
+        QCoreApplication.sendPostedEvents(panel, QEvent.Type.DeferredDelete)
+        assert not isValid(panel) and not finished.is_set()
+    finally:
+        resume.set()
+    wait_for(app, finished.is_set)
+    assert not w.thumbs.stopped
+    w.thumbs.invalidate(path)
+    w.thumbs.get(path)
+    wait_for(app, lambda: w.thumbs.get(path) is not None)
+    assert not w.thumbs.errors and w.current_path == path
