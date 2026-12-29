@@ -58,7 +58,9 @@ def test_silk_models_light_and_shade_of_locks_without_lifting_the_head():
     np.testing.assert_allclose(half, (full + source) * .5, atol=1.e-5)
 
 
-@pytest.mark.parametrize("scale, angle, sign", [(3.7, .57, 1.), (3.7, -.77, -1.)])
+@pytest.mark.parametrize("scale, angle, sign", [
+    (.68, .045, 1.), (1., -.77, -1.), (2.2, 1.33, 1.), (3.7, .57, 1.), (3.7, -.77, -1.),
+])
 def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign):
     y, x = np.indices((220, 284), dtype=np.float32)
     x -= 142
@@ -84,6 +86,10 @@ def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign)
     # Broad illumination can run across the lock in exactly the same direction.
     light = 22. * np.exp(-.5 * (arc / 14.) ** 2)
     assert (silk(clean + light) - reference)[target].mean() > .85 * light[target].mean()
+
+    aligned = sign * 22. * np.exp(-.5 * ((u - .09 * v) / .78) ** 2)
+    intact = centre & (abs(u - .09 * v) < .85)
+    assert sign * (silk(clean + aligned) - reference)[intact].mean() > .85 * abs(aligned[intact]).mean()
 
 
 def test_groom_ignores_content_under_exclusions_and_has_no_spurious_colour_cast():

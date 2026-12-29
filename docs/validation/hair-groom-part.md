@@ -319,3 +319,34 @@ underexposed short curls in 05 still changed very little at normal size.
 02 retained visible loose tips. The sky outside this mask is intentionally
 left alone. A synthetic high-contrast crossing also confuses the field at
 small working scales. This is an intermediate comparison, not a sign-off.
+
+### Bounding individual votes at preview scale
+
+The preview failure came from a high-gradient line winning most cells
+despite the centre exclusion. Bounding gradient energy before pooling
+restored the two ends. A coverage minimum now rejects donors across gaps
+in the matte. Use the repaired lightness for the nearer crest only, so
+the repair leaves less of a halo while the distant reference stays tied
+to the original exposure. On the synthetic bent lock at scale 1 and
+angle −0.77 rad, mean absolute error along the injected dark line fell
+from 108% to 22% of its magnitude. The 98th percentile of changes 4–20
+pixels to the side fell from 1.99 to 0.98 L*. Both measurements compare
+against processing the same clean lock. The check also covers naturally
+aligned fibres and illumination across the lock at the same angle.
+
+Native retest on the same files and masks (silk alone, percent of contrast
+remaining, rounded to one decimal).
+
+| Path | 8729ae6 at 100 | New at 50 | New at 100 |
+| --- | ---: | ---: | ---: |
+| 04 left and right | 85.8 / 69.8 | 54.7 / 65.7 | 37.1 / 41.5 |
+| 07 upper, middle and lower | 75.1 / 90.1 / 104.2 | 54.6 / 57.0 / 53.4 | 15.7 / 17.4 / 10.7 |
+| 08 right and left | 87.0 / 72.5 | 48.5 / 57.8 | 21.1 / 28.6 |
+| 08 ambiguous diagonal | 103.6 | 97.1 | 94.4 |
+| Six protected paths, range | 85.0–109.1 | 93.3–104.9 | 85.3–106.6 |
+
+At 100 the mean shift in the eight hair interiors was −0.047 L*. On the
+native crops the light fringe of 04 and the short tips in 06 now retain
+fine grain. The dark curls in 05 still have very little visible change.
+The diagonal in 08 crosses several natural waves and is not suppressed.
+All 284 hair checks passed on Linux CPU.

@@ -384,9 +384,10 @@ def _bundle_field(y, mask, scale):
     gx = cv2.Sobel(g, -1, 1, 0, scale=.125)
     gy = cv2.Sobel(g, -1, 0, 1, scale=.125)
     energy = gx * gx + gy * gy
-    weight = mask * mask / np.sqrt(energy + .085)
-    # Pool the double-angle tensor before normalising. A high-contrast
-    # edge can dominate its small cell, but each cell has one vote.
+    # Bound each gradient's vote before pooling. A bright crossing can
+    # otherwise turn every overlapping cell through a right angle in a
+    # small preview. Very faint gradients still have little influence.
+    weight = mask * mask / (energy + .085)
     tensor = np.dstack(((gx * gx - gy * gy) * weight, 2. * gx * gy * weight, energy * weight))
 
     def average(image, r):
@@ -451,6 +452,10 @@ def _crossing_delta(y, mask, scale, field):
     support = _line_support(relative * agreement, tx, ty)
     confidence = view.smooth((abs(support) - .33) / .43) * view.smooth((coherence - .065) / .235)
     confidence *= view.smooth((abs(relative) - .18) / .56) * (support * residual > 0.)
+    # A high mean coverage alone can hide a narrow hole over a donor.
+    radius = int(np.ceil(step * 1.66))
+    coverage = cv2.erode(mask, np.ones((radius * 2 + 1,) * 2, np.uint8))
+    confidence *= view.smooth((coverage - .04) / .50)
     confidence *= view.smooth((cv2.boxFilter(mask, -1, (13, 13)) - .82) / .17)
     return -residual * agreement * confidence * view.smooth((mask - .65) / .30)
 
@@ -494,28 +499,29 @@ def _fibre_delta(y, mask, scale):
     return np.minimum(gain * view.smooth((mask - .58) / .40), .86) * correction
 
 
-def _lock_relief(y, mask, scale, field):
+def _lock_relief(y, mask, scale, field, repaired=None):
     """Model light and shade along existing locks, preserving transverse light."""
     tx, ty, coherence = field
     h, w = y.shape
     xx = np.arange(w, dtype=np.float32)
     yy = np.arange(h, dtype=np.float32)[:, None]
-    data = np.dstack((y * mask, mask))
 
-    def blur(sigma):
+    def blur(lightness, sigma):
         # Three box filters approximate a wide surround. A box of radius
         # r has variance r(r + 1)/3. Mix neighbouring radii to match σ².
         r = int(sigma - .5)
         wide = round(1.5 * (sigma**2 - r * (r + 1)) / (r + 1))
-        band = data
+        band = np.dstack((lightness * mask, mask))
         for i in range(3):
             size = 2 * (r + (i < wide)) + 1
             band = cv2.boxFilter(band, -1, (size, size))
         return band[..., 0] / np.maximum(band[..., 1], .01), band[..., 1]
 
-    body, coverage = blur(max(1.85, 3.1 * scale))
+    # Avoid modelling the removed strand as a bright crest. Keep the
+    # broad reference tied to the unmodified exposure.
+    body, coverage = blur(y if repaired is None else repaired, max(1.85, 3.1 * scale))
     donors = np.dstack((body, coverage))
-    broad, mass = blur(max(7., 12. * scale))
+    broad, mass = blur(y, max(7., 12. * scale))
     axes = np.dstack((tx * tx, tx * ty, coherence))
 
     def sample(image, dx, dy):
@@ -574,7 +580,8 @@ def _flow(lab,mask,scale,values):
         delta = (silk + stray - silk * stray) * crossing
         if silk:
             repaired = clean + crossing
-            delta += silk * (_fibre_delta(repaired, mask, scale) + _lock_relief(clean, mask, scale, field))
+            delta += silk * (_fibre_delta(repaired, mask, scale)
+                             + _lock_relief(clean, mask, scale, field, repaired))
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
             cross, trust = _cross_flow(clean, mask, scale, *fine)
@@ -628,13 +635,13 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         return rgb
     out=rgb.copy()
     groom = bool(values.get("hair_silk") or values.get("hair_strand"))
-    # The field and line vote feed the fine predictor. The independent
-    # broad surround spans at most 36 scale units.
+    # The field and line vote feed the fine predictor and the two side
+    # samples of the repaired body. The broad surround is independent.
     pad = round(scale * (42 if values.get("hair_lustre") else 26)) + 4
     if groom:
         pad = max(pad, 32, round(35 * scale) + 4)
     if values.get("hair_silk"):
-        pad = max(pad, 48, round(39 * scale) + 7)
+        pad = max(pad, 53, round(39 * scale) + 14)
     for row in range(0, h, 416):
         checkpoint()
         stop = min(h, row + 416)
