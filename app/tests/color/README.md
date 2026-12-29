@@ -373,3 +373,23 @@ this step alone, not total process RSS or export performance.
 | cine | 36 | 224.45 | 193.44 | identical |
 | cine | 90 | 441.51 | 285.35 | identical |
 | cine | 300 | 366.21 | 274.66 | identical |
+
+## Manual RAW controls and optional film metering
+
+```bash
+python app/tests/color/interop.py ../input ../sony-wb --id 967 --depth 16 --edge 1300 --only wb_auto wb_pick
+python app/tests/color/interop.py ../input ../nikon-wb --id 2238 --depth 16 --edge 1250 --only balance wb_auto wb_pick
+python app/tests/color/interop.py ../input ../kelvin --id 967 --depth 16 --edge 1400 --kelvin 4850 --only auto_documentary auto_studio
+python app/tests/color/interop.py ../input ../meter --id w2 --depth 16 --edge 1600 --only portrait_portra_ae air_400h_ae gold_200_ae day_250d_ae night_500t_ae chrome_100_ae
+```
+
+All 13 Linux CPU pairs matched. The desktop checks enter Kelvin by
+keyboard, click the automatic WB control, use a 15×15 eyedropper at a
+projected canvas coordinate or toggle the real film meter. On the Sony,
+Auto WB yielded relative trims of -1.2 and +0.2, while the picker used
+4740 K with trims. On the Nikon, Auto WB abstained and kept a prior +5
+temperature trim. The picker used 5610 K. MCP exposes
+parameter edits, without a canvas eyedropper. For both WB operations the
+script checks the desktop control against the calculation, then applies
+the same parameters in MCP. Balance uses its dedicated apply_auto tool.
+Inspected the rendered targets, flash-lit face and bright shirt.

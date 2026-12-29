@@ -113,6 +113,57 @@ def compare(a, b, depth):
     return dict(size=list(left.shape[1::-1]), depth=depth, pixels_sha256=hashlib.sha256(left).hexdigest())
 
 
+def set_kelvin(app, window, errors, kelvin):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    window.focus_white_balance()
+    app.processEvents()
+    assert window.wb_row.isVisible()
+    window.wb_mode.setCurrentIndex(window.wb_mode.findData(-1))
+    window.wb_kelvin.selectAll()
+    QTest.keyClicks(window.wb_kelvin, str(kelvin))
+    QTest.keyClick(window.wb_kelvin, Qt.Key.Key_Return)
+    wait(app, window, errors)
+    assert window.params["raw_kelvin"] == kelvin
+    window.nav_buttons[2].click()
+    app.processEvents()
+
+
+def white_balance(app, window, errors, identifier, key):
+    from PySide6.QtCore import Qt, QPointF
+    from PySide6.QtTest import QTest
+    from qingying import raw_balance
+    window.reset()
+    wait(app, window, errors)
+    window.focus_white_balance()
+    app.processEvents()
+    if key == "wb_auto":
+        try:
+            patch, _ = raw_balance.automatic(window.preview)
+        except ValueError:
+            # An ambiguous frame should preserve an existing correction.
+            window._param("temperature", 5.)
+            window.commit()
+            wait(app, window, errors)
+            patch = {"temperature": 5.}
+        window.wb_auto.click()
+    else:
+        from neutral import GREYS
+        window.wb_diameter.setCurrentIndex(window.wb_diameter.findData(15))
+        window.wb_pick.click()
+        app.processEvents()
+        u, v = GREYS[identifier][1]
+        canvas = window.canvas
+        rect = canvas.image_rect()
+        point = (rect.topLeft() + QPointF(rect.width() * u, rect.height() * v)).toPoint()
+        patch = raw_balance.neutral_patch(window.preview, canvas.point_normalized(point, True), 15)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+        assert canvas.tool != "picker"
+    wait(app, window, errors)
+    assert all(window.params[k] == v for k, v in patch.items())
+    return patch
+
+
 def run(args):
     from main import application, shutdown
     from qingying import engine, film_presets, styles
@@ -140,7 +191,15 @@ def run(args):
         looks = [("filter", c["id"]) for c in cards if c["id"].startswith("auto_")]
         films = [("film", c["id"]) for c in film_presets.catalog()]
         assert len(looks) == len(films) == 6
-        for group, key in looks + films + [("auto", "balance")]:
+        checks = looks + films
+        if args.kelvin:
+            set_kelvin(app, window, errors, args.kelvin)
+        else:
+            checks.append(("auto", "balance"))
+        if args.only:
+            checks.extend((group, key + "_ae") for group, key in films)
+            checks.extend([("wb", "wb_auto"), ("wb", "wb_pick")])
+        for group, key in checks:
             if args.only and key not in args.only:
                 continue
             t0 = time.monotonic()
@@ -161,14 +220,25 @@ def run(args):
                 rev = rpc.structured("open_photo", dict(path=path, expected_revision=rev))["revision"]
                 updated = rpc.structured("apply_auto", dict(expected_revision=rev, **options))
                 assert updated["analysis"]["patch"] == window.last_report[path]["patch"]
+            elif group == "wb":
+                # MCP exposes the editable parameters, not the canvas picker.
+                patch = white_balance(app, window, errors, args.id, key)
+                updated = rpc.structured("set_parameters", dict(expected_revision=rev, patch=patch, reset=True))
             else:
-                card(app, window, group, key)
+                identifier = key.removesuffix("_ae")
+                card(app, window, group, identifier)
                 wait(app, window, errors)
                 if group == "film":
-                    patch = film_presets.patch(key)
-                    assert window.home_film_presets.currentData() == key
+                    patch = film_presets.patch(identifier)
+                    assert window.home_film_presets.currentData() == identifier
+                    if key.endswith("_ae"):
+                        window.film_auto_exposure.click()
+                        wait(app, window, errors)
+                        patch["film_auto_exposure"] = True
                 else:
                     patch = {"filter_style": key, "filter_amount": 80.}
+                if args.kelvin:
+                    patch["raw_kelvin"] = args.kelvin
                 assert all(window.params[k] == v for k, v in patch.items())
                 updated = rpc.structured("set_parameters", dict(expected_revision=rev, patch=patch, reset=True))
             rev = updated["revision"]
@@ -179,6 +249,8 @@ def run(args):
             rpc.structured("export_photo", dict(expected_revision=rev, path=str(right), depth=args.depth,
                                                 profile="srgb", max_edge=args.edge))
             reports[key] = compare(left, right, args.depth)
+            if group == "wb" or args.kelvin:
+                reports[key]["wb"] = {k: window.params[k] for k in ("raw_kelvin", "temperature", "tint")}
             print(args.id, key, reports[key]["size"], "exact RGB", round(time.monotonic()-t0, 2), "s", flush=True)
             (args.out / "report.json").write_text(json.dumps(reports, indent=2), "utf8")
         assert reports and (not args.only or set(args.only) == set(reports))
@@ -195,8 +267,12 @@ def main():
     parser.add_argument("--id", default="w1")
     parser.add_argument("--depth", type=int, choices=[8, 16], default=8)
     parser.add_argument("--edge", type=int, default=None)
-    parser.add_argument("--only", nargs="+")
+    parser.add_argument("--only", nargs="+", help="Style IDs, film IDs with _ae, balance, wb_auto or wb_pick")
+    parser.add_argument("--kelvin", type=int, help="Enter a manual RAW temperature before testing styles")
     args = parser.parse_args()
+    if args.kelvin is not None and (not 2000 <= args.kelvin <= 12000 or
+                                    set(args.only or []) & {"balance", "wb_auto", "wb_pick"}):
+        parser.error("Use 2000 to 12000 K with a digital direction or film")
     args.out = args.out.resolve()
     if args.out.is_relative_to(APP.parent):
         parser.error("Keep photo outputs outside Git")
