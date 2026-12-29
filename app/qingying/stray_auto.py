@@ -236,7 +236,7 @@ def _pack(line, radius):
     return np.column_stack((line.points, line.normal, values, fade)).astype(np.float32)
 
 
-def _ridges(gray, domain, distance, background, span, scale, checkpoint):
+def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=None):
     # Restrict the *seed search* in extensive noisy regions. The tint of
     # the background or hair never determines permissible polarity.
     search = domain > 0
@@ -245,6 +245,7 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint):
         energy = cv2.blur(abs(gray-local), (15, 15))
         search &= (distance < span*.19) | (energy < 3.)
     accepted, detached, tips = [], [], []
+    witnesses = []
     minimum = max(22., min(45., .049*span))
     traces = stray_lines.measured_traces(gray, search, 17. if scale == 1 else minimum)
     for i, (q, sign, supported) in enumerate(traces):
@@ -258,18 +259,25 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint):
                     continue
                 points, anchor = arc
                 (accepted if anchor else detached).append(points)
+                if anchor and scale == 1:
+                    witnesses.append(line)
                 covered |= anchor and len(points) > .55*len(q)
         if scale == 1 and not covered:
             line = stray_tips.exposed(gray, distance, background, span, q, sign)
             if line is not None:
                 radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
                 tips.append(_pack(line, radius))
+                witnesses.append(line)
     if not accepted and not tips:
         return
     if detached and accepted:
         anchors = np.concatenate(accepted)
         reach = np.clip(.04*span, 8., 21.)
         accepted.extend(trace for trace in detached if _connected_tail(trace, anchors, reach))
+    if source is not None and scale == 1:
+        for line, radius in stray_tips.crossings(source, gray, domain, distance, background,
+                                                span, witnesses, checkpoint):
+            tips.append(_pack(line, radius))
     # Only the original anchors qualify otherwise detached segments.
     return np.concatenate(accepted+tips)
 
@@ -396,7 +404,7 @@ def _measure(source, face, neighbours, checkpoint):
         branch = cv2.resize(domain, size, interpolation=cv2.INTER_NEAREST)
         g = gray if scale == 1 else cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
         exterior = cv2.resize(stack[..., 0], size)
-        candidates = _ridges(g, branch, d, exterior, span/scale, scale, checkpoint)
+        candidates = _ridges(g, branch, d, exterior, span/scale, scale, checkpoint, source)
         if candidates is None:
             continue
         for selected in _instructions(candidates, scale, valid, checkpoint):

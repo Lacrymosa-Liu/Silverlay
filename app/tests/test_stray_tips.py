@@ -1,4 +1,5 @@
 """Tests for short outer hairs and confounders with the same centre peak."""
+import cv2
 import numpy as np
 import pytest
 
@@ -64,3 +65,32 @@ def test_interpolation_cannot_promote_a_sparse_trace(monkeypatch):
     assert len(xy) == 38
     assert supported == pytest.approx(22.*np.sin(3.45/2)/.63)
     assert not list(stray_lines.trace(field, field, 36.))
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_full_resolution_intersection_requires_an_independent_arm(monkeypatch, sign):
+    _, rgb, _, stack = scene(kind='none')
+    shape = (1280, 1280)
+    y, x = (np.indices(shape, np.float32)+.5)*.5-.5
+    clean = cv2.resize(rgb, shape)
+    bg = cv2.resize(stack[..., 0], shape) > 200
+    base = .54+.031*np.sin(.024*x)
+    base += np.random.default_rng(47).normal(0., .43/255., shape).astype('float32')
+    clean[bg] = base[bg, None]
+    t = x-475.
+    z = 270.+.4*t+7.*np.sin(np.pi*t/60.)
+    main = np.exp(-.5*((y-z)/1.15)**2)*(t > 0)*(t < 60)
+    axis = 297.-.66*(t-20.)+2.3*np.sin((t-21.)/38.*np.pi)
+    sub = np.exp(-.5*((y-axis)*2./.55)**2)*(t > 21)*(t < 58)
+    core = (abs(y-axis) < .34) & (abs(y-z) > 4.) & (t > 24) & (t < 56)
+    src = clean-(sign*(25.*main+14.*sub)/255.)[..., None]
+    doc = engine.Document('', engine.srgb_to_linear(src))
+    monkeypatch.setattr(segmentation, '_semantic', lambda _: (stack, None))
+    monkeypatch.setattr(stray_auto, '_EDGE', 640)
+    out = engine.render(doc, {'hair_stray_background': 100}, portrait_state={'face': face()})
+    before = abs(src[core]-clean[core]).mean()
+    assert abs(out[core]-clean[core]).mean() < .10*before
+    np.testing.assert_allclose(out[~bg], src[~bg], atol=2.e-5)
+    monkeypatch.setattr(stray_tips, 'crossings', lambda *a: ())
+    first = stray_auto.apply(doc, src, face(), 100)
+    assert abs(first[core]-clean[core]).mean() > .9*before

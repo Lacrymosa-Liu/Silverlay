@@ -9,7 +9,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from . import stray_backdrop, stray_lines
+from . import hair_view, stray_backdrop, stray_detail, stray_lines
 
 
 def exposed(gray, distance, background, span, xy, sign):
@@ -80,3 +80,48 @@ def exposed(gray, distance, background, span, xy, sign):
     halo = float(np.clip((max(p2, p3)-p6)/max(3., .12*power), 0., 1.))
     return stray_lines.Profile(q, normal, sign, power, sigma, signal, grain,
                                noise, np.median(skew), halo, reliable)
+
+
+def crossings(source, gray, domain, distance, background, span, anchors, checkpoint):
+    """Recheck the other arm of a junction in higher resolution source crops.
+
+    A loop can have just one observable arm on the reduced grid. Count the
+    intersection in crop pixels, then verify both flanks and the distance
+    from the silhouette again in analysis pixels. No transitive links.
+    """
+    h, w = gray.shape
+    if source.width < 1.1*w or not anchors:
+        return
+    bounds = (0, 0, source.width, source.height)
+    frame = hair_view.Frame(source.width, source.height, bounds, w, h,
+                            np.zeros(2), np.float32([1., 0.]), span*source.width/w)
+    witnesses = [(anchor, 1) for anchor in anchors]
+    candidates = stray_detail.companions(source, frame, domain, witnesses, gray,
+                                         finer_only=True, checkpoint=checkpoint)
+    for _, line, pixel, gap in candidates:
+        q, power = line.points, line.contrast
+        if (gap > 3. or line.signal < 3.6 or line.skew > .45*power or
+                line.reliable.mean() < .74 or len(q)*pixel > .62*span):
+            continue
+        y, x = np.rint(q).astype(int).T[::-1]
+        if not domain[y, x].all() or np.mean(background[y, x] > 151) < .74:
+            continue
+        d = distance[y, x]/span
+        if d.min() > .16 or np.ptp(d) < .02:
+            continue
+        if d.max() < .05 and (gap >= 1.5 or line.signal <= 5.):
+            continue
+        if np.linalg.norm(q[-1]-q[0]) < .78*len(q)*pixel:
+            continue
+        rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(len(q))
+        if rms < .23:
+            continue
+        lo, a, b, hi = stray_lines.sample(gray, q, line.normal, [-22, -4, 4, 22]).T
+        level = np.median(.5*(a+b))
+        headroom = max(43., level if line.sign > 0 else 255.-level)
+        if (2.5*line.sigma*power*pixel > .52*headroom or
+                np.median(np.minimum(abs(lo-a), abs(hi-b))) > max(4., .45*power)):
+            continue
+        if stray_backdrop.continues(gray, distance, background, span, q, line.sign, power):
+            continue
+        yield line, np.clip((.64+line.sigma*2.85+1.18*line.halo)*pixel, 1.55, 4.5)

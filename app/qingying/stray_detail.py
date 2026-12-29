@@ -90,11 +90,14 @@ def _scales(source, fr, gray, anchors):
             yield gray[b:d, a:c], np.float32([a, b]), np.ones(2, np.float32), fr.unit, kind, sign, seeds
 
 
-def companions(source, fr, material, anchors, gray):
+def companions(source, fr, material, anchors, gray, *, finer_only=False, checkpoint=lambda: None):
     """Yield the original profile and its mapping to the analysis frame."""
     if not 1 <= len(anchors) <= 24:
         return
     for raw, origin, step, size, kind, sign, seeds in _scales(source, fr, gray, anchors):
+        if finer_only and step.mean() >= .94:
+            continue
+        checkpoint()
         x, y = (np.minimum(bound-1, ((np.arange(n)+.5)*s+a).astype(int))
                 for n, bound, s, a in zip(raw.shape[::-1], material.shape[::-1], step, origin))
         domain = material[np.ix_(y, x)] == kind
