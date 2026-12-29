@@ -24,11 +24,20 @@ class _Run:
     thin: bool
 
 
+def _hook(normal):
+    """A small hook turns progressively. A junction changes course abruptly."""
+    angle = np.unwrap(np.arctan2(normal[:, 1], normal[:, 0]))
+    rotation = angle[8:]-angle[:-8]
+    acceleration = rotation[8:]-rotation[:-8]
+    return np.ptp(angle) > 2.1 and abs(acceleration).max() < .63
+
+
 def _measure(rgb, gray, xy, horizontal, vertical, near):
     q = stray_lines._smooth(xy, 1.15)
     n = stray_lines.normals(xy, 3.35)
     turn = np.linalg.norm(n[8:]-n[:-8], axis=1)
-    if turn[4:-4].max() > .77:
+    tight = turn[4:-4].max() > .77
+    if tight and (turn[4:-4].max() > 1.15 or not _hook(n)):
         return
     # Compare *radial* recovery against *longitudinal* grain. A crossing
     # briefly obscures the flanks, so use medians rather than maxima.
@@ -52,6 +61,8 @@ def _measure(rgb, gray, xy, horizontal, vertical, near):
     height = np.median(close.min(1))/power
     sigma = math.sqrt(-.5/math.log(1.-min(.82, levels[0]/power)))
     thin = sigma < 1.07
+    if tight and (not thin or signal < 3.8 or clear.mean() < .86):
+        return
     if thin:
         # A narrow, steep-sided peak can bend tightly in a tangle.
         if (clear.mean() < .77 or height < .61 or skew > .34*power
@@ -120,7 +131,7 @@ def pairs(rgb, gray, body, shadow, horizontal, vertical, distance, size):
     box = np.s_[y0:y+h+12, x0:x+w+12]
     minimum = max(25., .057*size)
     runs = []
-    for xy, sign, _ in stray_lines.measured_traces(gray[box], domain[box], minimum):
+    for xy, sign, _ in stray_lines.measured_traces(gray[box], domain[box], minimum, bends=True):
         if sign < 0 or len(xy) > .63*size:
             continue
         xy += np.float32([x0, y0])

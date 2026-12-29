@@ -90,3 +90,37 @@ def test_a_compact_mark_has_relief_on_every_axis_and_only_tapers_its_neighbour(c
         np.testing.assert_array_equal(p.strength, 1.)
     np.testing.assert_array_equal(p.strength[abs(t-86.) > 20], 1.)
     np.testing.assert_array_equal(material, before)
+
+
+@pytest.mark.parametrize('length,rate', [(.35, .078), (.53, .10)])
+@pytest.mark.parametrize('flip', [False, True])
+def test_an_interior_span_can_locate_a_hook_but_cannot_authorize_it_alone(length, rate, flip):
+    t = np.linspace(0., 1., 185, dtype=np.float32)
+    angle = np.cumsum(.5*rate*(1.-np.tanh(13.*(t-length))))
+    q = np.cumsum(np.column_stack((np.cos(angle), np.sin(angle))), axis=0)
+    q = q-q.min(0)+20
+    w, h = np.rint(q.max(0)+20).astype(int)
+    y, x = np.indices((h, w), np.float32)
+    distance = np.full_like(x, 100.)
+    for u, v in q:
+        distance = np.minimum(distance, (x-u)**2+(y-v)**2)
+    gray = 170.-42.*np.exp(-.5*distance/.85**2)
+    if flip:
+        gray = np.ascontiguousarray(gray[::-1, ::-1])
+    rgb = np.repeat(gray[..., None], 3, axis=2)/255.
+    body = np.ones_like(gray, bool)
+    ordinary = list(stray_lines.measured_traces(gray, body, 20.))
+    assert not any(len(p) > 115 and sign == 1. for p, sign, _ in ordinary)
+    curves = stray_lines.measured_traces(gray, body, 20., bends=True)
+    hook = max((p for p, sign, _ in curves if sign == 1.), key=len)
+    assert len(hook) > 125
+    assert stray_tangle._measure(rgb, gray, hook, .3, .6, .1) is not None
+    assert not list(stray_tangle.pairs(rgb, gray, body, ~body, .3+x/500.,
+                                       .6+y/500., np.full_like(x, .1), 500.))
+
+
+def test_abrupt_junction_is_not_a_smooth_return():
+    angle = np.linspace(0., 3., 76, dtype=np.float32)
+    assert stray_tangle._hook(np.column_stack((np.sin(angle), np.cos(angle))))
+    angle[21:38] += 1.1
+    assert not stray_tangle._hook(np.column_stack((np.sin(angle), np.cos(angle))))

@@ -241,12 +241,14 @@ def trace(gray, domain, min_length):
         yield xy, sign
 
 
-def measured_traces(gray, domain, min_length, *, fine_sign=None):
+def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False):
     """Report the largest qualifying length for independent downstream gates.
 
     A resampled path may contain interpolated gaps. Its length alone cannot
     qualify it for the longer-curve test. Preserve both original sample
     count and chord constraints when sharing a graph between two searches.
+    In the paired body search a hook may double back toward its start.
+    A chord between two interior points may then supply the span instead.
     """
     if min(gray.shape) <= 12:
         return
@@ -261,6 +263,8 @@ def measured_traces(gray, domain, min_length, *, fine_sign=None):
         if len(line) < .6*min_length:
             continue
         chord = np.linalg.norm(line[-1, :2]-line[0, :2])
+        if bends and .30*len(line) <= chord < .63*max(min_length, len(line)):
+            chord = max(chord, np.ptp(line[:, :2], axis=0).max())
         if chord < .63*max(min_length, len(line)):
             continue
         # Even a one-pixel protected gap between adjacent sites must not be
