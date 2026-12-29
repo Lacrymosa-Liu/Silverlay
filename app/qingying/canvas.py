@@ -388,23 +388,30 @@ class PhotoCanvas(GradientHandles,QWidget):
             self.split=self.face_bookmark[2]
         self.face_bookmark=self.inspected_person=None
 
-    def set_zoom(self,ratio):
-        self._end_face_view()
+    def set_zoom(self,ratio,*,keep_detail=False,centre=None):
+        """A toolbar magnification changes the scale of the current inspection.
+
+        Fitting the frame or setting an absolute view exits the face loupe.
+        Pass a normalized centre on a double click to inspect that point.
+        """
         self._cancel_gesture()
+        if ratio is None or not keep_detail:
+            self._end_face_view()
+            centre=None
+        elif centre is None and self.after is not None:
+            centre=self.point_normalized(QPointF(self.width()/2,self.height()/2))
         self.zoom_scale=ratio
-        self.offset=QPointF()
-        self.keep_split_visible()
+        if centre is None:
+            self.offset=QPointF()
+        else:
+            w,h=self.logical_size
+            self.offset=QPointF((.5-centre[0])*w*self.scale,(.5-centre[1])*h*self.scale)
+        self._clamp_offset()
         self.update()
         self.zoom_changed.emit(self.zoom_native)
 
     def set_native(self, native):
-        self._end_face_view()
-        self._cancel_gesture()
-        self.zoom_scale = 1.0 if native else None
-        self.offset = QPointF()
-        self.keep_split_visible()
-        self.update()
-        self.zoom_changed.emit(native)
+        self.set_zoom(1. if native else None,keep_detail=True)
 
     @property
     def zoom_native(self):
@@ -872,9 +879,4 @@ class PhotoCanvas(GradientHandles,QWidget):
         if self.zoom_native:
             self.set_native(False)
             return
-        uv=self.point_normalized(event.position())
-        self.set_native(True)
-        w,h=self.logical_size
-        self.offset=QPointF((.5-uv[0])*w*self.scale,(.5-uv[1])*h*self.scale)
-        self._clamp_offset()
-        self.update()
+        self.set_zoom(1.,keep_detail=True,centre=self.point_normalized(event.position()))

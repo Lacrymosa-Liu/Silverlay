@@ -23,7 +23,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QScrollArea, QToolButton
 
@@ -324,7 +324,20 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         click(window.face_zoom_button)
         settle()
         capture("04-loupe")
+        canvas = window.canvas
+        centre = QPointF(canvas.width()/2, canvas.height()/2)
+        local = canvas.point_normalized(centre)
+        split = canvas.split
+        click(window.native_button)
+        settle()
+        capture("04-native")
+        assert canvas.face_bookmark is not None and canvas.zoom_native
+        drift = max(abs(a-b) for a, b in zip(local, canvas.point_normalized(centre), strict=True))
+        assert drift < 1e-5 and abs(split-canvas.split) < 1e-5
+        report["inspection_drift"] = drift
         click(window.face_zoom_button)
+        assert canvas.face_bookmark is None
+        settle()
         click(window.compare_button)
     click(window.dir_actions["film"])
     cards = window.card_lists["film"]

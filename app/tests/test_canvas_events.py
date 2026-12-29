@@ -73,3 +73,41 @@ def test_dialog_split_has_reachable_handle_hold_and_transparent_before(app):
     QTest.keyClick(panel, Qt.Key.Key_BracketLeft)
     assert panel.fraction == .5
     panel.close()
+
+
+def test_magnification_keeps_an_off_centre_inspection_and_the_split(app):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QImage
+
+    from qingying.canvas import PhotoCanvas
+
+    panel = PhotoCanvas()
+    panel.resize(855, 533)
+    image = QImage(64, 48, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.gray)
+    panel.set_images(image, image, (3600, 2400))
+    centre = QPointF(panel.width()/2, panel.height()/2)
+    panel.compare = True
+    panel.set_zoom(.88)
+    panel.offset = QPointF(130, -175)
+    panel.split = .47
+    assert panel.inspect_person([.08, .14, .13, .23])
+    details = panel.point_normalized(centre)
+    split = panel.split
+    panel.set_native(True)
+    assert panel.zoom_native and panel.face_bookmark is not None
+    assert all(abs(x-y) < 1e-6 for x, y in zip(panel.point_normalized(centre), details))
+    assert abs(panel.split-split) < 1e-6
+    for ratio in (2., .25, 4., .5):
+        panel.set_zoom(ratio, keep_detail=True)
+        assert abs(panel.split-split) < 1e-6
+        assert all(abs(x-y) < 1e-6 for x, y in zip(panel.point_normalized(centre), details))
+    assert panel.inspect_person(None)
+    assert panel.offset == QPointF(130, -175) and panel.zoom_scale == .88 and abs(panel.split-.47) < 1e-6
+    # With no loupe, a zoomed and panned inspection should also stay in view.
+    details = panel.point_normalized(centre)
+    panel.set_native(True)
+    assert all(abs(x-y) < 1e-6 for x, y in zip(panel.point_normalized(centre), details))
+    panel.set_native(False)
+    assert panel.offset.isNull() and panel.zoom_scale is None
+    panel.close()

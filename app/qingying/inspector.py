@@ -566,7 +566,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         menu=QMenu(self)
         menu.addAction("适合窗口",lambda:self.canvas.set_native(False))
         for ratio in (.125,.25,.5,1.,2.,4.):
-            menu.addAction(f"{ratio*100:g}%",lambda checked=False,r=ratio:self.canvas.set_zoom(r))
+            menu.addAction(f"{ratio*100:g}%",lambda checked=False,r=ratio:self.canvas.set_zoom(r,keep_detail=True))
         menu.exec(self.zoom_label.mapToGlobal(self.zoom_label.rect().bottomLeft()))
 
     def pick_white(self):
