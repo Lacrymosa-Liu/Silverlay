@@ -744,3 +744,31 @@ On the 3000×4500 car image this gave 42,270 new peaks and 4,895,267 new
 blacks before, then zero of both. For the warm portrait the corresponding
 counts were 829,872 and 249,484 before, both zero after. These are
 standalone Balance controls at 85%, without detail or local treatment.
+
+### Auto WB sensitivity on the eight development files
+
+    python app/tests/color/neutral.py ../input ../calibration --stress --app ../base/app
+
+Repeat on each revision in a fresh directory. The unmodified as-shot,
+automatic and picker results are unchanged by the additional checks.
+Each perturbation starts from the same 1800 px as-shot camera decode.
+`stress[].input` records relative temperature, tint and EV. The first ten
+trials apply pairs of opposite linear RGB gains along the editor's axes.
+The other six shift exposure by ±0.1, ±0.25 and ±0.5 EV before metering.
+A shift is made to the decoded input, never to the user's exposure slider.
+Positive values may clip at 1. Render the modified input both uncorrected
+and after Auto WB. Count a change greater than 0.1 in four-patch mean
+spread as an improvement or regression. An abstention retains the input.
+These are correlated sensitivity checks, not 128 independent scenes.
+
+| Revision | 80 gain trials, mean | Improved / worse | 48 exposure trials, mean | Improved / worse | Max temperature / tint range |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Uncorrected | 9.411 | — | 5.273 | — | — |
+| b899d9a | 7.876 | 68 / 9 | 5.127 | 33 / 14 | 5.3 / 1.7 |
+| d38d276 | 8.719 | 33 / 1 | 4.805 | 26 / 0 | 8.8 / 7.7 |
+
+For each camera file measure the range of each editable trim over the
+seven exposures including as shot. The final column gives the maximum
+over all eight files. The more cautious d38d276 response avoided several
+large errors but missed many actual casts and sometimes changed its
+recommendation sharply between adjacent exposures.

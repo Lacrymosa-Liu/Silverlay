@@ -39,6 +39,67 @@ GREYS = {
 }
 
 
+def estimate(doc):
+    from qingying import raw_balance
+    try:
+        return raw_balance.automatic(doc)
+    except ValueError as exc:
+        if "缺少可靠" not in str(exc):
+            raise
+        return {}, 0.
+
+
+def patches(key, rgb):
+    h, w = rgb.shape[:2]
+    greys = []
+    for u, v in GREYS[key]:
+        x, y = round(u * (w - 1)), round(v * (h - 1))
+        greys.append(np.median(rgb[y - 7:y + 8, x - 7:x + 8], axis=(0, 1)) * 255.)
+    if np.any(np.diff(np.mean(greys, axis=1)) >= 0):
+        raise ValueError(f"Check target coordinates and tone order on {key}")
+    return np.array(greys), float(np.ptp(greys, axis=1).mean())
+
+
+def stress(key, doc):
+    """A sensitivity test, not evidence of additional scenes or illuminants."""
+    from qingying import engine
+    casts = [(15, 5), (25, -5), (30, 0), (0, 25), (45, 12)]
+    trials = [(s*t, s*g, 0.) for t, g in casts for s in (1, -1)]
+    trials.extend((0, 0, ev) for ev in (-.5, -.25, -.1, .1, .25, .5))
+    for temperature, tint, ev in trials:
+        # Apply the editor's relative gain axes to the as-shot linear frame.
+        # Do this before reduction so highlights clip as a group is brightened.
+        gains = np.exp(np.array([.003*temperature, -.003*tint, -.003*temperature], dtype="f4"))
+        gains *= 2.**ev / float(gains @ engine._LUMA)
+        linear = doc.rgb * gains
+        np.minimum(linear, 1., out=linear)
+        frame = engine.Document("", linear, metadata=doc.metadata.copy())
+        patch, confidence = estimate(frame)
+        _, before = patches(key, engine.render(frame, {}))
+        _, after = patches(key, engine.render(frame, patch))
+        yield dict(input=[temperature, tint, ev], params=patch, confidence=confidence,
+                   before=before, after=after)
+
+
+def stress_summary(reports):
+    shifts, exposures, spans = [], [], []
+    for report in reports:
+        edits = [report["results"]["automatic"]["params"]]
+        for trial in report["stress"]:
+            is_ev = trial["input"][2] != 0.
+            if is_ev:
+                edits.append(trial["params"])
+            (exposures if is_ev else shifts).append((trial["before"], trial["after"]))
+        spans.append(np.ptp([[e.get("temperature", 0.), e.get("tint", 0.)] for e in edits], axis=0))
+    for label, values in (("gain", shifts), ("exposure", exposures)):
+        before, after = np.array(values).T
+        print(label, len(values), "mean spreads", round(before.mean(), 3), round(after.mean(), 3),
+              "improved", (before - after > .1).sum(), "worse", (after - before > .1).sum(),
+              "largest increase", round(max(0., (after - before).max()), 3))
+    print("Temperature and tint ranges across exposures, mean", np.mean(spans, axis=0),
+          "max", np.max(spans, axis=0))
+
+
 def measure(row, args):
     from qingying import engine, raw_balance
     path = args.sources / row["file"]
@@ -48,33 +109,25 @@ def measure(row, args):
         raise ValueError(f"Unexpected digest for {key}")
     out = args.out / key
     out.mkdir()
-    results, patch = {}, {}
-    confidence = 0.
-    try:
-        patch, confidence = raw_balance.automatic(doc)
-    except ValueError as exc:
-        if "缺少可靠" not in str(exc):
-            raise
+    results = {}
+    patch, confidence = estimate(doc)
     picked = raw_balance.neutral_patch(doc, GREYS[key][1], 15)
     for name, values in (("base", {}), ("automatic", patch), ("picked", picked)):
         rgb = engine.render(doc, values)
-        greys = []
-        for u, v in GREYS[key]:
-            x, y = round(u * (doc.width - 1)), round(v * (doc.height - 1))
-            greys.append(np.median(rgb[y - 7:y + 8, x - 7:x + 8], axis=(0, 1)) * 255.)
-        if np.any(np.diff(np.mean(greys, axis=1)) >= 0):
-            raise ValueError(f"Check target coordinates and tone order on {key}")
-        results[name] = dict(params=values, grey_rgb=np.array(greys).tolist(),
-                             spread=float(np.ptp(greys, axis=1).mean()))
+        greys, spread = patches(key, rgb)
+        results[name] = dict(params=values, grey_rgb=greys.tolist(), spread=spread)
         Image.fromarray(np.rint(rgb * 255).astype(np.uint8)).save(
             out / (name + ".png"), icc_profile=engine.SRGB_ICC, compress_level=2)
         del rgb
-    if engine.hash_file(path) != row["sha256"]:
-        raise ValueError(f"Source changed on {key}")
     report = dict(id=key, sha256=doc.source_hash, native=args.native, confidence=confidence,
                   kelvin=doc.metadata.get("camera_wb_kelvin"), results=results)
+    if args.stress:
+        report["stress"] = list(stress(key, doc))
+    if engine.hash_file(path) != row["sha256"]:
+        raise ValueError(f"Source changed on {key}")
     (out / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), "utf8")
     print(key, *(round(r["spread"], 2) for r in results.values()), patch, picked, flush=True)
+    return report
 
 
 def main():
@@ -84,8 +137,9 @@ def main():
     with Path(__file__).with_name("sources.csv").open(encoding="utf8", newline="") as stream:
         rows = {r["id"]: r for r in csv.DictReader(stream) if r["split"] == args.split}
     args.out.mkdir(parents=True)
-    for key in (args.ids or rows):
-        measure(rows[key], args)
+    reports = [measure(rows[key], args) for key in (args.ids or rows)]
+    if args.stress:
+        stress_summary(reports)
 
 
 if __name__ == "__main__":

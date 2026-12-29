@@ -29,6 +29,8 @@ def arguments(*, charts=False):
     parser.add_argument("--native", action="store_true", help="Render at full resolution")
     if charts:
         parser.add_argument("--split", choices=("chart", "proof", "cross"), default="chart")
+        parser.add_argument("--stress", action="store_true",
+                            help="Also measure controlled gain and exposure changes after decoding")
     else:
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
                                               "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
