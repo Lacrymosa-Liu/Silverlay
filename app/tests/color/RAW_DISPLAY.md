@@ -247,3 +247,52 @@ dp087 matched at 16 bits (`--sweep auto_studio --sweep-ev .2 .3 .4
 --canvas preview --edge 1200 --depth 16`). At the normal 80% strength,
 the fixed 30,640-pixel face sample changed from 24.93 L* at zero EV to
 26.11, 26.66 and 27.23 L* as exposure increased.
+
+## Native review at 8d3678a
+
+The second private review used the following development photos. For
+each row run the command below, changing GROUP and ID. The positions
+are centres in oriented image coordinates. Take a 438 × 192 window
+with its top left at (round(width × u) − 219, round(height × v) − 96).
+
+    python app/tests/color/matrix.py ../input ../graded --native --edge 16000 --sets film adaptive --split GROUP --ids ID
+    python app/tests/color/matrix.py ../input ../baseline --app ../base/app --native --edge 16000 --sets film --split GROUP --ids ID
+    python app/tests/color/audit.py ../baseline ../graded --same film
+
+Use new output paths for each run, or group IDs by split. The baseline
+app is b899d9a. Leave the exported frame intact until its RGB hash and
+the native window have been checked. A reduced preview can miss fine
+colour variation and change the grain scale.
+
+| Split | ID | u | v | Detail to inspect |
+| --- | --- | ---: | ---: | --- |
+| dev | d2 | .323 | .434 | Daylight and white dress, rendered JPEG |
+| midday | dp087 | .536 | .462 | Face under a cap against open sky |
+| mobile | hp059 | .455 | .476 | Night portrait against point lights |
+| scene | 3115 | .332 | .386 | Dune and sea |
+| midday | dp124 | .475 | .274 | Face and warm indoor reflections |
+| raw | 6645 | .544 | .354 | ISO 32000 sky and hedge |
+| series | mp014 | .310 | .417 | Side light at a shaded table |
+| midday | dp061 | .467 | .523 | Window light beside a green shirt |
+| midday | dp147 | .683 | .478 | Two people under a sunshade |
+| mobile | hp109 | .550 | .287 | Window and room light, flowers |
+| raw | 3068 | .385 | .563 | Distant buildings and masts |
+| mobile | hp008 | .723 | .559 | Glare on blue lenses |
+
+The 12 unedited inputs and 72 default stock exports matched b899d9a
+in recipe and decoded RGB, covering 1,121,494,248 film pixels. Inspected
+all 72 separate adaptive edits at 80%, with no exposure bias,
+Balance, film auto exposure, retouching, detail pass or extra LUT. At
+dp087, dp124 and mp014, also compared d38d276 at 80% and 8d3678a at
+50% and 100% using the same input. Lifting deep shade reveals colour
+noise on dp087 and dp124. White dishes and faces on mp014 still look
+cool. Warm interior hp109, the night portrait and ISO 32000 foliage
+remain visibly noisy. No claim of colour accuracy from these photos.
+
+The private plates include the native windows, a separate 370 × 224
+sign comparison and six 440 × 320 detail comparisons. All 189 window
+placements matched the corresponding exported pixels in both PDF and
+PNG. At 8d3678a an additional two desktop and stdio exports on dp087
+matched at 4208 × 3120, including the fixed window with Studio at 80%.
+Replaying the 20 native detail cases above at this strength across
+275,279,868 pixels added no new black or peak pixels at 8 or 16 bits.
