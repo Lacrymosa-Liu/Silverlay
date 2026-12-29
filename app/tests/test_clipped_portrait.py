@@ -31,9 +31,12 @@ def test_local_controls_can_work_without_the_full_jaw(anchor):
     for amount in (25, 74, 98):
         patch, info = _partial(face, stats, amount)
         assert info["applied"] and info["partial"]
-        assert "jaw" not in info["predicted_delta_pct"]
+        from qingying.mix_ui import rationale
+        assert "预计下颌宽" in " ".join(rationale({"fit": info}))
+        assert "chin_length" not in info["predicted_delta_pct"]
         assert set(patch) == {"eye_size", "nose_width", "lip_size", "mouth_width"}
         d, field = _project(face, patch, 471)
+        assert info["predicted_delta_pct"]["jaw"] == pytest.approx(d["jaw"], abs=.01)
         assert abs(d["jaw"]) < .01 and d["nose"] < -.5
         assert measure_field(face, field)["iris_strain_pct"] < .2
         widths.append(d["eyes"])

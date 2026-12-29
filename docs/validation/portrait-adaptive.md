@@ -1154,3 +1154,29 @@ python -m pytest -q tests/test_group_portraits.py tests/test_portrait_detection_
 33 tests passed, including independent crop confirmation and duplicate,
 overlap, load and call-budget regressions. This stage measures detection
 only. A separate desktop check exercises the actual edits and inspector.
+
+## Partial shape reports in the desktop inspector
+
+The first crop trial passed native batch export. A separate run through
+the Qt portrait selector then raised a missing `jaw` key on **both**
+a 2736 × 3648 cropped temple and the 960 × 960 group with a cut chin.
+The inspector reads jaw, eyes and nose for every applied fit. The report
+now projects the local proposal onto the two available jaw samples as
+well as the interior features. This measures overlap at those samples.
+It neither enables a jaw control nor estimates the missing contour.
+
+Preserving a prior single-eye trim used to remove eye measurements from
+the fit even when a visible nose or mouth was still adjusted. During
+analysis, measure that remaining proposal independently. When preserving
+the trim, publish its projection and keep the operator's setting intact.
+Older reports without that separate projection count no new enlargement
+from the retained trim. No new editor widget or saved recipe field.
+
+139 tests passed in the focused run below. The regressions call the real
+inspector formatter on partial reports and check the remaining projection
+against the active proposal after pinning. The original two failed desktop
+runs are retained as failures in the private log.
+
+```sh
+python -m pytest -q tests/test_single_eye_fit.py tests/test_clipped_portrait.py tests/test_personal_fit.py tests/test_visible_portrait.py tests/test_portrait_targets.py tests/test_group_portraits.py
+```

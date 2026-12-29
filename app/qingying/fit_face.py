@@ -594,8 +594,11 @@ def predicted(face,width,height,before,after,*,local=False):
         fields=detail_fields(face,_checked_values(p),width,height)
         return _measure(_warp(old,fields,width,height),basis,fw,fh)
     a,b=observe(before),observe(after)
-    return {_NAMES[i]:round(float((b[i]-a[i])/max(.01,a[i])*100),2)
-            for i in ((12,13,15,17) if local else (1,5,7,10,12,13,15,17))}
+    # The inspector always reads jaw, eyes and nose. For a cropped
+    # outline, report the displacement of the two observed jaw samples,
+    # even though no contour control is enabled in this mode.
+    indices = (5,12,13,15,17) if local else (1,5,7,10,12,13,15,17)
+    return {_NAMES[i]:round(float((b[i]-a[i])/max(.01,a[i])*100),2) for i in indices}
 
 
 OUTLINE_KEYS=("v_face","chin_width","chin_length")

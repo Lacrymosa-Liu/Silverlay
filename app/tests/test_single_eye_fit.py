@@ -131,8 +131,30 @@ def test_existing_trim_wins_full_auto_and_dedicated_shape_can_replace_it(other):
     assert "eye_size_right" not in retained["patch"]
     assert retained["fit"]["applied"] == bool(other)
     assert retained["direction"]["face_preset"] == ("vline" if other else "none")
-    assert "eyes" not in retained["fit"].get("predicted_delta_pct", {})
+    if other:
+        assert retained["fit"]["predicted_delta_pct"]["eyes"] == 0.
+        from qingying.mix_ui import rationale
+        assert "眼宽 0.0%" in " ".join(rationale(retained))
+    else:
+        assert "predicted_delta_pct" not in retained["fit"]
     assert retained["warnings"][0] == "背景检查"
     assert "沿用" in retained["warnings"][-1]
     assert analysis.apply_suggestion(initial, retained)["eye_size_right"] == -8.
     assert analysis.apply_suggestion(initial, dict(report, scope="shape"))["eye_size_right"] == 21.
+
+
+def test_inspector_uses_the_actual_remaining_projection_after_pinning():
+    from qingying import fit_face
+    from qingying.mix_ui import rationale
+    face, _, _, stats = _side("right")
+    stats.update(exposed_eye="right")
+    patch, fit = _partial(face, stats, 74)
+    assert patch["eye_size_right"] and patch["nose_width"]
+    report = dict(fit=fit, patch=patch, measurements=stats, scope="full", warnings=[])
+    kept = analysis.respect_pins({"eye_size_right": -7.}, report)
+    assert "eye_size_right" not in kept["patch"]
+    assert "without_eye_delta_pct" not in kept["fit"]
+    assert "预计下颌宽" in " ".join(rationale(kept))
+    actual = fit_face.predicted(face, 471, 471, {}, kept["patch"])
+    assert kept["fit"]["predicted_delta_pct"] == actual
+    assert actual["eyes"] < fit["predicted_delta_pct"]["eyes"]

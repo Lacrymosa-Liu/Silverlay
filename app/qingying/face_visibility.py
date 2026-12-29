@@ -228,8 +228,15 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     if not any(patch.values()):
         return unavailable
     prediction = fit_face.predicted(face, width, height, {}, patch, local=local)
-    return patch, {"applied": True, "partial": True, "reason": _partial_reason(patch),
-                   "predicted_delta_pct": prediction}
+    info = {"applied": True, "partial": True, "reason": _partial_reason(patch),
+            "predicted_delta_pct": prediction}
+    if side and ("eye_size_" + side) in patch and len(patch) > 1:
+        # The editor can retain a prior single-eye trim after analysis.
+        # Measure the remaining proposal here while we still have the mesh.
+        remaining = {k: v for k, v in patch.items() if k != "eye_size_" + side}
+        info["without_eye_delta_pct"] = fit_face.predicted(
+            face, width, height, {}, remaining, local=local)
+    return patch, info
 
 
 def _partial_reason(patch):
@@ -246,9 +253,14 @@ def keep_eye_trim(report, key):
     reason = fit["reason"]
     fit["reason"] = _partial_reason(patch)
     fit["applied"] = any(patch.get(k) for k in ("nose_width", "mouth_width", "lip_size"))
+    remaining = fit.pop("without_eye_delta_pct", None)
     if fit["applied"]:
-        fit["predicted_delta_pct"] = {k: v for k, v in fit["predicted_delta_pct"].items()
-                                      if k not in ("eyes", "lid")}
+        if remaining is None:
+            # Older reports lack the separate projection. The retained
+            # trim contributes no new eye enlargement to this proposal.
+            remaining = dict(fit["predicted_delta_pct"], eyes=0., lid=0.)
+            remaining.setdefault("jaw", 0.)
+        fit["predicted_delta_pct"] = remaining
     else:
         fit.pop("predicted_delta_pct", None)
     warnings = [text for text in report["warnings"] if not text.startswith(reason)]
