@@ -26,6 +26,7 @@ _LAB = np.array([[.2104542553, .7936177850, -.0040720468],
                  [.0259040371, .7827717662, -.8086757660]], np.float32)
 _RGB = np.linalg.inv(_LMS)
 _ROOT = np.linalg.inv(_LAB)
+_COLOUR_RADIUS = 2
 _TILE_PIXELS = 160_000
 _PARALLEL_PIXELS = 600_000
 _PARALLELISM = min(3, max(1, (os.cpu_count() or 1) - 1))
@@ -243,8 +244,31 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
                  _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill, lift)
 
 
-def _tile(rgb, guard, d, scene, structure):
-    light, a, b = cv2.split(_lab(engine.srgb_to_linear(rgb)))
+def _local_colour(lab, alpha):
+    """Estimate how far a *new* colour contribution can follow the local mean."""
+    light, a, b = cv2.split(lab)
+    # For each centre p, measure E[|q - p|²] over nearby visible pixels q.
+    # Use the same Oklab metric for the moments, with lower weight on
+    # lightness. Include both local variance and deviation from the mean
+    # so that a thin line through a uniform region also rejects mixing.
+    size = (2 * _COLOUR_RADIUS + 1,) * 2
+    moments = cv2.merge((lab, .1 * light * light + a * a + b * b))
+    if alpha is not None:
+        moments *= alpha[..., None]
+    mean = cv2.blur(moments, size)
+    if alpha is not None:
+        mean /= np.maximum(cv2.blur(alpha, size), 1e-7)[..., None]
+    ml, ma, mb, energy = cv2.split(mean)
+    distance = energy + .1 * light * (light - 2. * ml) + a * (a - 2. * ma) + b * (b - 2. * mb)
+    agreement = np.maximum(0., 1. - (distance / .001) ** 2)
+    agreement *= np.minimum(1., (a * a + b * b) / .00005)
+    return agreement * (ma - a), agreement * (mb - b)
+
+
+def _tile(rgb, guard, d, scene, structure, core=slice(None), alpha=None):
+    lab = _lab(engine.srgb_to_linear(rgb))
+    rgb = rgb[core]
+    light, a, b = cv2.split(lab[core])
     # Soft overlapping hue windows fade to zero on neutrals. No discrete
     # colour bins or hard skin-colour thresholds are used in the pixel path.
     chroma = np.sqrt(a * a + b * b + .00025)
@@ -281,11 +305,21 @@ def _tile(rgb, guard, d, scene, structure):
     follow = np.clip((chroma - .065) * 7., 0., 1.)
     reduce = palette + (.19 + .43 * follow) * guard
     gain = (1. + np.where(sat < 0., reduce, palette) * sat) / np.sqrt(1. + angle * angle)
-    gain *= 1. + .38 * (1. - .65 * scene.noise) * (target - light) / np.maximum(light, .001)
+    response = .38 * (1. - .65 * scene.noise)
+    factor = 1. + response * (target - light) / np.maximum(light, .001)
     if scene.lift:
         # Avoid grey shadows after a substantial lift. Noise should not
         # receive the same extra chroma as coherent material colour.
-        gain *= 1. + .46 * (1. - scene.noise) * lift / np.maximum(light, .04)
+        without_lift = factor - response * lift / np.maximum(light, .001)
+        factor *= 1. + .46 * (1. - scene.noise) * lift / np.maximum(light, .04)
+        # Preserve source chroma. Only the positive gain attributable to
+        # display lift can follow the local colour instead of the noise.
+        extra = np.maximum(factor - np.maximum(1., without_lift), 0.)
+        da, db = _local_colour(lab, alpha)
+        a = a * factor + extra * da[core]
+        b = b * factor + extra * db[core]
+    else:
+        gain *= factor
     mix = np.clip((light - .26) / .57, 0., 1.)
     mix *= mix * (3. - 2. * mix)
     strength = 4. * weight * palette * scene.colour * (1. - .32 * scene.vivid)
@@ -332,7 +366,8 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     guard = _protection(source)
     if checkpoint:
         checkpoint()
-    scene = _measure(rgb, source.alpha if source else None, guard, direction,
+    alpha = source.alpha if source else None
+    scene = _measure(rgb, alpha, guard, direction,
                      source.metadata if source else {}, source)
     if scene is None:
         return rgb
@@ -343,11 +378,16 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     result = np.empty(rgb.shape, np.float32)
     mask = _sample_rows(guard, h, w)
     structure = _sample_rows(scene.structure, h, w)
+    margin = _COLOUR_RADIUS if scene.lift else 0
 
     def process(start):
         section = slice(start, start + rows)
         block = rgb[section]
-        graded = _tile(block, mask(section), direction, scene, structure(section))
+        # Read the same neighbours across strip boundaries in every mode.
+        extended = slice(max(0, start - margin), start + rows + margin)
+        offset = start - extended.start
+        graded = _tile(rgb[extended], mask(section), direction, scene, structure(section),
+                       slice(offset, offset + len(block)), alpha[extended] if alpha is not None else None)
         result[section] = block + (graded - block) * (amount * .01)
 
     if workers == 1:

@@ -139,3 +139,42 @@ steps at the nine levels above, minimum +0.071 L*. The prior run on
 c6c5dba had two reversals. The seven-frame series from the main colour
 checks had 294 positive steps, minimum +0.146 L*. Use the same shared
 input mask in each before/after pair.
+
+## Restrict extra RAW chroma to coherent surfaces
+
+The positive colour gain from display lift now uses nearby colour where
+neighbours agree. Compute the mean squared Oklab distance from a pixel
+to its 5 × 5 neighbourhood with a lower weight on lightness. This retains
+the centre's contribution, discounts transitions and fades mixing on
+near-neutrals. The original colour and ordinary style gain stay pointwise.
+Use opacity for both moments. Read two extra rows at each strip boundary.
+
+Compared the 20 windows above to ecd119b. Same camera hashes, original
+peak hashes, base windows and masks, 275,279,868 full-resolution pixels.
+Studio 80 added zero peaks and blacks at either depth on both runs.
+The median of the 20 chromatic residuals moved from 2.23 to 1.86.
+Maximum absolute change in mean window L* was 0.006, maximum change
+in L* residual below 0.004. Inspected all twenty 1:1 windows.
+
+| Window | Original a*b* residual | ecd119b | Local colour |
+|---|---:|---:|---:|
+| dp124, restaurant | 2.83 | 4.62 | 3.85 |
+| dp087, cap and brow | 1.59 | 3.00 | 2.29 |
+| mp026, deep shade | 1.74 | 3.19 | 2.48 |
+| hp102, side light | 1.47 | 2.50 | 1.93 |
+| hp109, mixed light | 8.67 | 8.79 | 8.79 |
+| 6645, ISO 32000 | 10.25 | 10.38 | 10.38 |
+
+The last two windows remain visibly noisy. The adjustment has little
+gain left to moderate here. This step does not denoise the capture.
+
+249 dedicated tests passed. The 7 dp124 Air slider exports matched
+MCP at 16 bits, as did 3 dp087 native desktop exports at 8 bits
+(original, Studio and the Balance/Detail/Studio stack). For a separate
+strength check use `matrix.py --split midday --sets adaptive --input-ev 0
+--edge 720 --ids dp007 dp061 dp086 dp087 dp107 dp124 dp147 dp158` and
+`--amount` 50, 80 and 100. Mean pairwise differences at 80 ranged from
+7.51 to 28.83 RGB levels. Both 50 and 80 added no endpoint pixels.
+At 100, Air and Studio still drove blue lights and red signs to a channel
+limit, 3 new peak pixels on dp087 and 718 on dp124. This needs a separate
+test of the gamut boundary with stronger lifts.

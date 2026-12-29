@@ -497,3 +497,87 @@ def test_raw_curve_meters_noise_at_the_reference_exposure_and_obeys_user_control
     monkeypatch.setattr(auto_grade, "_chroma_noise", lambda *args: 1.)
     noisy = auto_grade._measure(pixels, None, None, d, doc.metadata, doc)
     assert 0 < noisy.lift < .5 * min(allowance)
+
+
+@pytest.mark.parametrize("key", ["auto_studio", "auto_air"])
+def test_raw_lift_adds_colour_to_the_material_without_amplifying_every_speckle(monkeypatch, key):
+    # A noisy warm patch in a low-key scene. Hold the tone curve, grade
+    # and noise sample constant. Vary only the source of *extra* chroma.
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    rgb = np.broadcast_to(np.linspace(.03, .49, 421, dtype="f4")[None, :, None], (143, 421, 3)).copy()
+    patch = rgb[15:130, 55:185]
+    noise = np.random.default_rng(39).normal(0., .010, patch.shape).astype("f4")
+    patch[:] = [.25, .132, .074] + noise - (noise @ engine._LUMA)[..., None]
+    doc = document(rgb)
+    doc.metadata.update(raw=True, iso_speed=100)
+    p = parameters(key, 100)
+    after = engine.render(doc, p)
+    monkeypatch.setattr(auto_grade, "_local_colour", lambda lab, alpha: (np.zeros_like(lab[..., 0]),) * 2)
+    per_pixel = engine.render(doc, p)
+
+    def measure(frame):
+        lab = cv2.cvtColor(frame[23:122, 63:177], cv2.COLOR_RGB2Lab)
+        ab = lab[..., 1:]
+        residual = ab - cv2.GaussianBlur(ab, (0, 0), 1.1)
+        return lab.mean((0, 1)), np.median(np.linalg.norm(residual, axis=2))
+
+    origin, original_detail = measure(rgb)
+    colour, detail = measure(after)
+    reference, amplified = measure(per_pixel)
+    assert colour[0] > origin[0] + 6.
+    np.testing.assert_allclose(colour, reference, atol=.1)
+    assert .85 * original_detail < detail < .90 * amplified
+
+
+@pytest.mark.parametrize("key", ["auto_air", "auto_studio"])
+def test_lift_rejects_opposing_chroma_across_single_pixel_lines(monkeypatch, key):
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    rgb = np.broadcast_to(np.linspace(.04, .5, 421, dtype="f4")[None, :, None], (143, 421, 3)).copy()
+    rgb[:, 110:200] = [.32, .08, .19]
+    rgb[:, 120:190:7] = [.16, .14, .21]
+    rgb[20:85, 120:190:7] = .16
+    doc = document(rgb)
+    doc.metadata.update(raw=True)
+    p = parameters(key, 100)
+    after = engine.render(doc, p)
+    monkeypatch.setattr(auto_grade, "_local_colour", lambda lab, alpha: (np.zeros_like(lab[..., 0]),) * 2)
+    pointwise = engine.render(doc, p)
+    np.testing.assert_allclose(after[:, 120:190:7], pointwise[:, 120:190:7], atol=1e-6)
+
+
+@pytest.mark.parametrize("shape", [(143, 463), (9, 32771), (32771, 3)])
+def test_raw_lift_reads_across_strips_without_seams(monkeypatch, shape):
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    height, width = shape
+    axis = (height, 1) if height > width else (1, width)
+    ramp = np.linspace(.04, .46, max(shape), dtype="f4").reshape(*axis, 1)
+    rgb = ramp + np.random.default_rng(41).uniform(-.024, .024, (*shape, 3)).astype("f4")
+    doc = document(rgb)
+    doc.metadata.update(raw=True)
+    d = auto_grade.DIRECTIONS["auto_studio"]
+    assert auto_grade._measure(rgb, None, None, d, doc.metadata, doc).lift > .1
+    monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 1_000_000)
+    expected = engine.render(doc, parameters("auto_studio"))
+    monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 4500)
+    monkeypatch.setattr(auto_grade, "_PARALLEL_PIXELS", 0)
+    monkeypatch.setattr(auto_grade, "_PARALLELISM", 3)
+    actual = engine.render(doc, parameters("auto_studio"))
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_raw_lift_does_not_borrow_hidden_colours(monkeypatch):
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    rgb = np.broadcast_to(np.linspace(.04, .45, 431, dtype="f4")[None, :, None], (176, 431, 3)).copy()
+    rgb[:, 110:180] = [.20, .17, .14]
+    alpha = np.ones(rgb.shape[:2], "f4")
+    alpha[30:110, 118:150] = 0.
+    alpha[:, 150:160] = .45
+
+    def develop():
+        doc = document(rgb, alpha)
+        doc.metadata.update(raw=True)
+        return engine.render(doc, parameters("auto_air"))[alpha > 0.]
+
+    before = develop()
+    rgb[alpha == 0.] = [.18, .17, .18]
+    np.testing.assert_array_equal(develop(), before)
