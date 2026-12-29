@@ -1,0 +1,211 @@
+"""Independent pairs of short, dark filaments on a neck or shoulder.
+
+A strand can curve through another strand before reaching either the hair
+mask or an existing anchor. Use mutual support only for independently
+exposed ridges. In particular, two fragments on one rail cannot support
+each other, and these observations cannot seed further searches.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+import cv2
+import numpy as np
+
+from . import stray_lines
+
+
+@dataclass(frozen=True)
+class _Run:
+    line: stray_lines.Profile
+    near: float
+    vertical: float
+    thin: bool
+
+
+def _measure(rgb, gray, xy, horizontal, vertical, near):
+    q = stray_lines._smooth(xy, 1.15)
+    n = stray_lines.normals(xy, 3.35)
+    turn = np.linalg.norm(n[8:]-n[:-8], axis=1)
+    if turn[4:-4].max() > .77:
+        return
+    # Compare *radial* recovery against *longitudinal* grain. A crossing
+    # briefly obscures the flanks, so use medians rather than maxima.
+    z = np.float32([1., 2., 3., 4., 5., 7., 12.])
+    strip = stray_lines.sample(gray, q, n, np.r_[-z[::-1], 0., z])
+    sides = np.stack((strip[:, len(z)-1::-1], strip[:, len(z)+1:]), axis=2)
+    excess = sides-strip[:, len(z):len(z)+1, None]
+    levels = np.median(excess.mean(2), axis=0)
+    power = levels[1:4].max()
+    if (power < 7. or levels[0] < .134*power or levels[1] < .43*power or
+            levels[5] > 1.32*power or levels[6] > 1.62*power):
+        return
+    close = excess[:, 1:3].mean(1)
+    outer = excess[:, 3:5].mean(1)
+    clear = ((close.min(1) > .12*power) & (outer.min(1) > .07*power)
+             & (close.mean(1) > .34*power))
+    grain = np.median(abs(np.diff(sides[:, 3:5], axis=0)))
+    variation = np.median(abs(np.diff(sides[:, 2:5], axis=1)))
+    signal = power/max(1., grain+variation)
+    skew = np.median(abs(close[:, 0]-close[:, 1]))
+    height = np.median(close.min(1))/power
+    sigma = math.sqrt(-.5/math.log(1.-min(.82, levels[0]/power)))
+    thin = sigma < 1.07
+    if thin:
+        # A narrow, steep-sided peak can bend tightly in a tangle.
+        if (clear.mean() < .77 or height < .61 or skew > .34*power
+                or signal < 3.3 or power < 9.):
+            return
+    else:
+        # Wider shadows are easily confused with horizontal skin folds,
+        # clavicles and necklaces. Insist on the outer, oblique runs.
+        if (abs(horizontal) < .39 or vertical < .52 or near > .18 or sigma > 1.85
+                or clear.mean() < .69 or height < .51 or skew > .33*power
+                or signal < 3.7 or (sigma > 1.58 and signal < 3.9)
+                or turn[5:-5].max() > .59 or np.mean(turn > .25) > .24):
+            return
+    left, mid, right = stray_lines.sample(rgb, q, n, [-3., 0., 3.]).transpose(1, 0, 2)
+    colour = np.median(.5*(left+right)-mid, axis=0)*255.
+    if colour.min() < .35*power or np.ptp(colour) > (.42 if thin else .74)*power:
+        return
+    line = stray_lines.Profile(q, n, 1., power, sigma, signal, grain, variation, skew, 0., clear)
+    return _Run(line, near, vertical, thin)
+
+
+def _pair(a, b, size, domain):
+    if a.thin != b.thin:
+        return False
+    u, v = a.line, b.line
+    small, large = sorted((len(u.points), len(v.points)))
+    if (large < .13*size or min(u.contrast, v.contrast) < .35*max(u.contrast, v.contrast)
+            or max(a.vertical, b.vertical) < .46):
+        return False
+    if a.thin:
+        if (abs(u.sigma-v.sigma) > .24 or min(a.near, b.near) > .18 or
+                max(u.signal, v.signal) < 4.65):
+            return False
+        reach = min(.047*size, .55*small)
+    else:
+        if (max(u.signal, v.signal) < 4.25 or min(a.near, b.near) > .14 or
+                max(u.sigma, v.sigma) > 1.53*min(u.sigma, v.sigma)):
+            return False
+        reach = min(.085*size, .96*small)
+    p, q = u.points[::4], v.points[::4]
+    if np.any(p.max(0)+reach < q.min(0)) or np.any(q.max(0)+reach < p.min(0)):
+        return False
+    d = np.linalg.norm(p[:, None]-q, axis=2)
+    i, j = np.unravel_index(np.argmin(d), d.shape)
+    gap = d[i, j]
+    if gap > reach or np.median(d.min(1 if len(p) <= len(q) else 0)) < 5.:
+        return False
+    # Parallel rails and collinear fragments must not corroborate each
+    # other. A bend in either curve also reduces this agreement.
+    if abs(u.normal.mean(0) @ v.normal.mean(0)) > .986:
+        return False
+    xy = np.linspace(p[i], q[j], math.ceil(2*gap)+2)
+    x, y = np.rint(xy).astype(int).T
+    return domain[y, x].all()
+
+
+def pairs(rgb, gray, body, shadow, horizontal, vertical, distance, size):
+    """A shadow may support a path. Only bare body can receive a stroke."""
+    domain = (body | shadow) & (distance < .4)
+    if not domain.any():
+        return
+    x, y, w, h = cv2.boundingRect(np.uint8(domain))
+    if max(w, h) < .10*size:
+        return
+    x0, y0 = max(0, x-12), max(0, y-12)
+    box = np.s_[y0:y+h+12, x0:x+w+12]
+    minimum = max(25., .057*size)
+    runs = []
+    for xy, sign, _ in stray_lines.measured_traces(gray[box], domain[box], minimum):
+        if sign < 0 or len(xy) > .63*size:
+            continue
+        xy += np.float32([x0, y0])
+        x, y = np.rint(xy).astype(int).T
+        near = distance[y, x].min()
+        if near > .28 or body[y, x].mean() < .64:
+            continue
+        u, v = horizontal[y, x], vertical[y, x]
+        if abs(u.mean()) < .24 and v.mean() < .69:
+            continue
+        direction = abs(v[4:]-v[:-4]).mean()*size/4.
+        run = _measure(rgb, gray, xy, u.mean(), direction, near)
+        if run is not None:
+            runs.append(run)
+            if len(runs) > 64:
+                return
+    paired = set()
+    for i, a in enumerate(runs):
+        for j, b in enumerate(runs[:i]):
+            if i in paired and j in paired:
+                continue
+            if _pair(a, b, size, domain):
+                paired.update((i, j))
+    for i in sorted(paired):
+        yield runs[i].line
+
+
+def bridge(line, body, shadow, size, reach):
+    """Find a brief loss of skin confidence *between* two clear banks.
+
+    Do not grant permission beyond either end or through any third
+    material. A low-confidence bank can never supply its own witness.
+    """
+    if line.signal < 4.7 or line.contrast < 12. or len(line.points) < 48:
+        return
+    q = line.points
+    sure = np.ones(len(q), bool)
+    veto = np.zeros(len(q), bool)
+    for offset in np.linspace(-reach, reach, math.ceil(2*reach)+1):
+        x, y = np.rint(q+offset*line.normal).astype(int).T
+        sure &= body[y, x]
+        veto |= ~(body[y, x] | shadow[y, x])
+    if sure.all():
+        return
+    at = np.flatnonzero(sure)
+    runs = np.split(at, np.flatnonzero(np.diff(at) > 1)+1)
+    anchors = [run for run in runs if len(run) >= max(12, .14*len(q))
+               and line.reliable[run].sum() >= 6]
+    if len(anchors) < 2:
+        return
+    start, end = anchors[0][-1]+1, anchors[-1][0]
+    if (not 0 < end-start <= min(.12*size, .42*len(q)) or
+            veto[start:end].any() or line.reliable[start:end].mean() < .76):
+        return
+    return slice(start, end)
+
+
+def spots(gray, points, size):
+    """Guard compact dark marks beside a filament, including a mole at its tip.
+
+    Remove thin dark features from the *test* using a disk. A spot remains
+    dark and recovers in every opposing pair of directions. A linear groove
+    has at least one axis without such relief. Only return veto distances.
+    """
+    r = int(np.clip(round(.005*size), 2, 4))
+    x, y = np.maximum(0, np.floor(points.min(0)-12*r)).astype(int)
+    u, v = np.ceil(points.max(0)+12*r+1).astype(int)
+    crop = gray[y:v, x:u]
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*r+1,)*2)
+    base = cv2.dilate(cv2.GaussianBlur(crop, (5, 5), .87), disk)
+    tone = cv2.GaussianBlur(base, (0, 0), 1.3)
+    relief = cv2.blur(tone, (8*r+1,)*2)-tone
+    yy, xx = np.nonzero(relief > 18.)
+    if not len(yy):
+        return
+    mid = tone[yy, xx]
+    ok = np.ones(len(xx), bool)
+    for angle in np.arange(8)*math.pi/8:
+        dx, dy = np.rint(np.float32([math.cos(angle), math.sin(angle)])*2.7*r).astype(int)
+        a = tone[np.clip(yy+dy, 0, tone.shape[0]-1), np.clip(xx+dx, 0, tone.shape[1]-1)]
+        b = tone[np.clip(yy-dy, 0, tone.shape[0]-1), np.clip(xx-dx, 0, tone.shape[1]-1)]
+        ok &= .5*(a+b) > mid+11.5
+        if not ok.any():
+            return
+    mask = np.ones(tone.shape, np.uint8)
+    mask[yy[ok], xx[ok]] = 0
+    distance = cv2.distanceTransform(mask, cv2.DIST_L2, 5)/r
+    return np.s_[y:y+tone.shape[0], x:x+tone.shape[1]], distance

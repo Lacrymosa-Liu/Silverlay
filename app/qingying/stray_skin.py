@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from . import (hair_masks, hair_view as view, stray_detail, stray_follow, stray_links,
-               stray_lines, stray_restore, stray_shoulder, stray_textile, stray_wisp)
+               stray_lines, stray_restore, stray_shoulder, stray_tangle, stray_textile, stray_wisp)
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
@@ -486,6 +486,44 @@ def _shield_glints(rgb, gray, material, paths, size):
             path.strength[:] *= view.smooth((distance[y-top, x-left]-2.)/1.45)
 
 
+def _tangles(rgb, gray, masks, size):
+    material, xx, yy, distance = masks
+    body, shadow = material == _BODY, material == _POSSIBLE_BODY
+    for line in stray_tangle.pairs(rgb, gray, body, shadow, xx, yy, distance, size):
+        local, pixels = material, None
+        reach = max(3.8, 2.4*line.sigma+1.5)
+        gap = stray_tangle.bridge(line, body, shadow, size, reach)
+        if gap is not None:
+            local = material.copy()
+            q = np.rint(line.points[gap]).astype(np.int32)
+            corridor = np.zeros_like(material)
+            cv2.polylines(corridor, [q], False, 1, math.ceil(4*reach))
+            pixels = np.nonzero((corridor > 0) & shadow)
+            local[pixels] = _BODY
+        path = _stroke(line, local, size, rgb, gray, _BODY, True, trim=True, wisp=True)
+        if path is not None:
+            yield path, pixels
+
+
+def _additional(tangles, active, material, gray, size):
+    """Neither re-ink a primary path nor erase a neighbouring skin mark."""
+    paired = tuple(stray_detail.distinct([p for p, _ in tangles], material.shape, existing=active))
+    if not paired:
+        return ()
+    found = stray_tangle.spots(gray, np.concatenate([p.points for p in paired]), size)
+    if found is not None:
+        box, clearance = found
+        for path in paired:
+            x, y = np.rint(path.points).astype(int).T
+            d = clearance[y-box[0].start, x-box[1].start]
+            path.strength[:] *= view.smooth((d-2.6)/1.3)
+        paired = tuple(p for p in paired if p.strength.any())
+    for p, pixels in tangles:
+        if pixels is not None and any(path is p for path in paired):
+            material[pixels] = _BODY
+    return paired
+
+
 def _central(source, fr, masks, face):
     material = masks[0]
     if not material.any():
@@ -533,7 +571,8 @@ def _central(source, fr, masks, face):
             tips.append(path)
     active, count = _connect(paths, material, gray, fr.unit)
     extra = tips if len(tips) <= 24 else []
-    if not active and not extra:
+    tangles = list(_tangles(rgb, gray, masks, fr.unit))
+    if not active and not extra and not tangles:
         return
     wisps = []
     for window in stray_detail.windows(source, fr, material, anchors, gray):
@@ -558,6 +597,11 @@ def _central(source, fr, masks, face):
     additions = tuple(stray_detail.distinct(wisps, material.shape, existing=active))
     active += additions
     count += len(additions)
+    paired = _additional(tangles, active, material, gray, fr.unit)
+    active += paired
+    count += len(paired)
+    if not active:
+        return
     # Open only a donor corridor around verified temple runs, after all
     # tracking. A bank alone never grants permission to edit or to extend.
     for path in additions:
