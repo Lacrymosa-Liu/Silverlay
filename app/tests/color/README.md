@@ -1071,3 +1071,42 @@ subsequent tests on these sources.
 
 See [CPU film exposure checks](FILM_METER.md) for the opt-in meter,
 one-sided crops and the two exposure sweeps.
+
+## Private integration checkpoint, 2026-12-29
+
+Branch `codex/color-auto-style` starts at
+`b899d9abd5ae024f27b568a0deecf615eace9135`.
+The final product code is `f7693acc0941540a788e98eb0648002daa72d89a`.
+The following handoff commit changes only this record. No UI, main or
+release candidate was changed. For a previous integration snapshot,
+review its diff to the product SHA before selecting revisions. The last
+two code commits are independent of each other on c9611d5.
+
+* `61e0743bcd613fc4aad0f027c65ccb103ad1a9cb` restores shadow separation.
+  See [RAW display](RAW_DISPLAY.md). In addition to the ten 16-bit
+  comparisons, native 4208 × 3120 mp014 8-bit desktop and stdio exports
+  matched for unedited, Documentary 100 and Studio 100. Fitted Studio
+  preview remained different by 2.38 mean RGB levels at comparison size.
+* `f7693acc0941540a788e98eb0648002daa72d89a` changes the opt-in CPU
+  film meter. See [partial results](FILM_METER.md). The 11 outstanding
+  inputs are vp129, vp140, vp146, vp148, vp151, vp152, pr57266, pr60117,
+  pr61227, pr62836 and pr63940. No new full suite, Windows, GPU or
+  independent visual acceptance run was completed on this checkpoint.
+  Private visual books at d38d276 and 8d3678a remain historical records.
+
+Work stopped at the owner's request. No background run remains. For a
+later authorized resumption use separate local inputs from sources.csv,
+fresh output directories and the recorded comparison baselines. Restore
+this exact source with `git worktree add --detach ../colour-resume f7693acc0941540a788e98eb0648002daa72d89a`.
+Linux checks used CPU, Qt offscreen, OMP_NUM_THREADS=1 and a local
+libGLESv2 compatibility library, with no runtime or image files in Git.
+
+Open issue for later review: a small crop can change inferred subject
+coverage and therefore global fill. On b3c18f6 logic at 512 px, mp096
+lost the rightmost 2% and shifted by 3.62 mean absolute L* on the
+coincident subject area. A stone sculpture in dp035 received subject
+confidence. The proposed fill changes were not landed. Reproduce with
+`python app/tests/color/light_fields.py ../input ../crop-check --ids mp096 dp035 dp085 dp008 dp105 --edge 512 --images`.
+The unlit sunset figures in pr62836 remain dark. Extreme ISO colour
+noise and proxy versus native differences remain visible. The automatic
+WB issue on Nikon 5227 in the first book has no new independent retest.
