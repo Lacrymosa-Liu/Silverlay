@@ -856,11 +856,21 @@ class QueueWindow(Panel):
         self.detail.setObjectName("queueDetail")
         self.detail.hide()
         self.body.addWidget(self.detail)
+        self.edit_note=label("","accent")
+        self.edit_note.setWordWrap(True)
+        self.edit_note.hide()
+        self.body.addWidget(self.edit_note)
         row=QHBoxLayout()
         self.body.addLayout(row)
         self.review=button("查看照片",self.review_photo,"inspect","normal","在精修工作区查看本张照片")
         self.review.hide()
         row.addWidget(self.review)
+        self.edits={}
+        self.undone=False
+        self.undo_batch=button("",lambda:owner.toggle_batch_edit(self),style="normal",
+                               tip="仅切换本批有变化的照片。开始下一批后，可通过单张历史记录回退。")
+        self.undo_batch.hide()
+        row.addWidget(self.undo_batch)
         self.retry=button("重试未完成项",owner.retry_batch,"sync","normal")
         row.addWidget(self.retry)
         self.retry.hide()
@@ -874,6 +884,17 @@ class QueueWindow(Panel):
         self.progress.connect(self.update_row,Qt.ConnectionType.QueuedConnection)
         self.rows=[]
         self.index={}
+
+    def update_edit_action(self):
+        self.undo_batch.setVisible(bool(self.edits))
+        action="重做" if self.undone else "撤销"
+        self.undo_batch.setText(f"{action}本批 {len(self.edits)} 张")
+        self.undo_batch.setAccessibleName(self.undo_batch.text())
+
+    def edit_message(self,message):
+        self.edit_note.setText(message)
+        self.edit_note.show()
+        self.owner.statusBar().showMessage(message,7000)
 
     def filter_queue(self):
         first=-1
@@ -985,6 +1006,7 @@ class QueueWindow(Panel):
         self.rows=results
         self.running=False
         self.index={}
+        self.update_edit_action()
         issues=[i for i,row in enumerate(results) if row.status in self.ATTENTION]
         self.attention.setVisible(0<len(issues)<total)
         if results:

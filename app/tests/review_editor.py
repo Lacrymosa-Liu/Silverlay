@@ -3,6 +3,8 @@
 From app/: python tests/review_editor.py --out /tmp/review photo.jpg [others ...]
 The output includes identifiable screenshots and finished photos. Keep it private.
 Pass one image for an individual export, two or more for the library and sync dialog.
+With --apply-series, apply just the film, then match the master light. Exercise
+batch undo and redo before export. No edits are written to the input files.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report, benchmark, portrait_history):
+def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series):
     from qingying import style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
@@ -178,6 +180,41 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history):
             settle()
         assert window.signature() == initial and window._auto_current() and track.value() == amount
 
+    def check_batch(name, mode):
+        from qingying import film_presets
+
+        queue = window.batch_dialog
+        assert window._batch_mode == mode and window.signature() == after
+        assert {row.item.path for row in queue.rows} == set(files[1:])
+        assert all(row.status in ("done", "warning") for row in queue.rows)
+        assert files[0] not in queue.edits and queue.edits
+        report[mode] = dict(changed=len(queue.edits),
+                            warnings=[row.message for row in queue.rows if row.status == "warning"])
+        saved = {path: window.states[path]["snapshot"] for path in queue.edits}
+        if mode == "sync":
+            assert len(saved) == len(files)-1
+            assert all(film_presets.selected(p) == "portrait_portra" and p["exposure"] == 0
+                       and p["skin_smooth"] == 0 for p, _ in saved.values())
+        capture(name, queue)
+        click(queue.undo_batch)
+        settle()
+        assert queue.undone and window.signature() == after
+        assert all(window.states[path]["snapshot"] != pair for path, pair in saved.items())
+        capture(name+"-undo", queue)
+        click(queue.undo_batch)
+        settle()
+        assert not queue.undone and window.signature() == after
+        assert all(window.states[path]["snapshot"] == pair for path, pair in saved.items())
+        click(queue.dismiss)
+
+    def prepare_auto(dialog):
+        if apply_series:
+            assert dialog.follow.isEnabled()
+            QTest.mouseClick(dialog.follow, Qt.MouseButton.LeftButton,
+                             pos=QPoint(9, dialog.follow.height()//2))
+            assert dialog.follow.isChecked()
+        wait_for(lambda: all(not frame.pixmap().isNull() for frame in dialog.selection.visible_paths.values()))
+
     window.resize(*size)
     window.show()
     settle()
@@ -254,8 +291,14 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history):
         click(window.dir_actions["full"])
         settle()
         capture("09-multi")
-        modal(window.sync_button, Groups, "10-sync")
-        modal(window.batch_auto_button, AutoPanel, "11-batch")
+        accept = (lambda d: d.ok) if apply_series else None
+        modal(window.sync_button, Groups, "10-sync", accept=accept,
+              prepare=(lambda d: click(d.film_only)) if apply_series else None)
+        if apply_series:
+            check_batch("10-results", "sync")
+        modal(window.batch_auto_button, AutoPanel, "11-batch", prepare=prepare_auto, accept=accept)
+        if apply_series:
+            check_batch("11-results", "auto")
     modal(window.export_button, ExportPanel, "12-export", export=True)
     capture("13-queue", window.batch_dialog)
     assert len(window.batch_log) == len(files)
@@ -277,10 +320,14 @@ def main():
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
     parser.add_argument("--portrait-history", action="store_true",
                         help="Exercise strength, mix and history dialogs on the first detected portrait")
+    parser.add_argument("--apply-series", action="store_true",
+                        help="Process selected targets and check batch undo and redo")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
     width, height = map(int, args.size.split("x"))
     files = [str(p.resolve(strict=True)) for p in args.photos]
+    if args.apply_series and len(set(files)) < 2:
+        parser.error("--apply-series requires at least two distinct photos")
     sources = [digest(file) for file in files]
     dest = args.out.resolve()
     dest.mkdir(parents=True, exist_ok=False)
@@ -291,7 +338,8 @@ def main():
     report = {"sources": sources, "steps": [], "exported": []}
     app, window = application([])
     try:
-        review(app, window, files, dest, (width, height), report, args.benchmark, args.portrait_history)
+        review(app, window, files, dest, (width, height), report, args.benchmark,
+               args.portrait_history, args.apply_series)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:

@@ -5,12 +5,37 @@ from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtWidgets import QFileDialog,QInputDialog,QMessageBox
 
 from . import batch,catalog,engine,people,sync,export_resume
 from .canvas import rgb_image
 from .dialogs import AutoPanel,ExportPanel,Groups,QueueWindow
+
+
+class BatchStep(NamedTuple):
+    """References into one photo's existing undo stack, never a second copy."""
+    before: dict
+    after: dict
+    previous_report: dict | None
+    report: dict | None
+
+    def destination(self,state,redo):
+        if not state:
+            return None
+        history=state["history"]
+        current=state["history_index"]
+        target=current+(1 if redo else -1)
+        if not 0<=target<len(history):
+            return None
+        # Loading can refresh face metadata. The parameter objects survive,
+        # but editing a new branch creates different objects at the same index.
+        left=min(current,target)
+        if (history[left][0] is self.before and history[left+1][0] is self.after
+                and state["snapshot"]==history[current]):
+            return target
+        return None
 
 
 class Production:
@@ -30,6 +55,53 @@ class Production:
         self.batch_dialog.show()
         self.batch_dialog.raise_()
         self.batch_dialog.activateWindow()
+
+    def toggle_batch_edit(self,dialog):
+        """Move one step for every changed photo, or leave the whole set alone."""
+        if (self.locked() or dialog is not self.batch_dialog or dialog.running
+                or self._drag_session or not dialog.edits):
+            return
+        self._stash()
+        targets={}
+        for path,step in dialog.edits.items():
+            index=step.destination(self.states.get(path),dialog.undone)
+            if index is None:
+                dialog.edit_message("有照片已移除或另作调整，本批未变更。可在单张历史记录中回退。")
+                return
+            targets[path]=index
+        active=self.current_path
+        if active in targets:
+            # The normal history path handles a missing LUT or cancelled
+            # relink. Do this before touching any other photo.
+            if not self._restore_edit(targets[active]):
+                return
+            self._stash()
+        for path,index in targets.items():
+            stored=self.states[path]
+            if path!=active:
+                pair=stored["history"][index]
+                self.states[path]={**stored,"snapshot":pair,"history_index":index}
+                if catalog.has_edits(pair):
+                    self.edited.add(path)
+                else:
+                    self.edited.discard(path)
+            step=dialog.edits[path]
+            report=step.report if dialog.undone else step.previous_report
+            if report is None:
+                self.last_report.pop(path,None)
+            else:
+                self.last_report[path]=report
+            if path not in self.thumbs.errors:
+                self.thumbs.invalidate(path)
+        if active in targets:
+            self.update_report()
+        else:
+            self._state_changed()
+        self.filter_photos()
+        dialog.undone=not dialog.undone
+        dialog.update_edit_action()
+        action="撤销" if dialog.undone else "重做"
+        dialog.edit_message(f"已{action} {len(targets)} 张照片的调整，表格保留本批处理记录。")
 
     def _unfinished(self):
         dialog=self.batch_dialog
@@ -182,6 +254,9 @@ class Production:
                     self.states[path]=stored
                     if stored is not existing:
                         changed=True
+                        prior=self.last_report.get(path)
+                        dialog.edits[path]=BatchStep(stored["history"][-2][0],stored["history"][-1][0],
+                                                      prior,row.analysis or prior)
                     if catalog.has_edits(stored["snapshot"]):
                         self.edited.add(path)
                     else:
