@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 import pytest
 
 from tools import check_flyaways, flyaway_measure as measure
@@ -87,3 +88,29 @@ def test_separate_custom_selection_respects_the_split_and_old_benchmarks():
     assert len(get('dev', {}, fine=False, custom=False)) == 34
     assert len(get('dev', labels, fine=True, custom=False)) == 16
     assert '151' not in get('dev', labels, fine=True, custom=False)
+
+
+@pytest.mark.parametrize('edit', [True, False])
+def test_audit_covers_every_change_once_with_unmarked_rgb_margins(tmp_path, edit):
+    before = np.random.default_rng(5).random((23, 29, 3), dtype=np.float32)
+    after = before.copy()
+    if edit:
+        after[[0, 6, 7, 7, 22], [0, 6, 6, 7, 28]] = 1.
+    changed = check_flyaways._changed(before, after)
+    count = check_flyaways._audit(tmp_path, 'example', before, after, changed, tile=7, margin=2)
+    folder = tmp_path/'example-audit'
+    index = json.loads((folder/'tiles.json').read_text(encoding='utf8'))
+    assert count == len(index) == (4 if edit else 0)
+    assert sum(t['changed'] for t in index) == int(changed.sum())
+    pixels = np.rint(np.stack((before, after))*255).astype(np.uint8)
+    visited = np.zeros_like(changed, np.int32)
+    for t in index:
+        a, b, c, d = t['crop']
+        x, y, u, v = t['core']
+        visited[y:v, x:u] += 1
+        assert a <= x < u <= c and b <= y < v <= d
+        with Image.open(folder/t['file']) as pair:
+            np.testing.assert_array_equal(pair, np.hstack(pixels[:, b:d, a:c]))
+    assert np.all(visited[changed] == 1)
+    with Image.open(folder/'frame.png') as frame:
+        np.testing.assert_array_equal(frame, np.hstack(pixels))

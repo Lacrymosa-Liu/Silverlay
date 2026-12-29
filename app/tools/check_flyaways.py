@@ -79,6 +79,37 @@ def _changed(before, after):
     return result
 
 
+def _audit(out, key, before, after, changed, *, tile=192, margin=24):
+    """Save unmarked comparisons for the full frame and every changed region."""
+    folder = out / f'{key}-audit'
+    folder.mkdir()
+    h, w = changed.shape
+    ratio = min(1., 1800. / max(h, w))
+    size = max(1, round(w*ratio)), max(1, round(h*ratio))
+    def pair(a, b):
+        return np.rint(np.clip(np.concatenate((a, b), axis=1), 0., 1.)*255).astype(np.uint8)
+
+    _save(folder/'frame.png', pair(*(cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+                                      for image in (before, after))))
+    # The cores partition the image, including partial tiles at its edges. The
+    # margin provides context only. Never duplicate edits in the pixel counts.
+    index = []
+    for top in range(0, h, tile):
+        for left in range(0, w, tile):
+            bottom, right = min(h, top+tile), min(w, left+tile)
+            n = int(np.count_nonzero(changed[top:bottom, left:right]))
+            if not n:
+                continue
+            a, b = max(0, left-margin), max(0, top-margin)
+            c, d = min(w, right+margin), min(h, bottom+margin)
+            filename = f'{left}-{top}.png'
+            _save(folder/filename, pair(before[b:d, a:c], after[b:d, a:c]))
+            index.append(dict(file=filename, changed=n, core=[left, top, right, bottom],
+                              crop=[a, b, c, d]))
+    (folder/'tiles.json').write_text(json.dumps(index, indent=2)+'\n', encoding='utf8')
+    return len(index)
+
+
 def _review_box(points, width, height):
     # A user frames a neighbourhood, not a path. Use a fixed margin relative
     # to the frame, including nearby competing detail. No candidate is applied.
@@ -125,6 +156,8 @@ def _score(key, photo, marks, args):
     after = engine.render(doc, params, portrait_state=state)
     changed = _changed(before, after)
     result['changed'] = int(changed.sum())
+    if args.audit:
+        result['audit_tiles'] = _audit(args.out, key, before, after, changed)
     protected, status = hair_masks.face_protect_mask(changed.shape, faces)
     result['features'] = int(changed[protected > 0].sum()) if status == 'ok' else None
     scale = np.asarray([doc.width / source.width, doc.height / source.height])
@@ -255,6 +288,8 @@ def main():
     parser.add_argument('--edge', type=int, default=0, help='Preview long edge, 0 for native')
     parser.add_argument('--strength', type=int, default=100, choices=range(101), metavar='0..100')
     parser.add_argument('--crops', action='store_true', help='Save private inspection images')
+    parser.add_argument('--audit', action='store_true',
+                        help='Save private full-frame pairs and native crops of every edit')
     parser.add_argument('--review', action='store_true', help='Also score positive review boxes')
     parser.add_argument('--fine', action='store_true',
                         help='Additional short, faint, crossing and preservation annotations')
