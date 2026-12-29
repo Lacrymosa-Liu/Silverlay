@@ -1,7 +1,7 @@
 """Main-window composition. Layout and actions are separate from editing logic."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt,QSize
+from PySide6.QtCore import QEvent,Qt,QSize
 from PySide6.QtWidgets import (QButtonGroup,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QSizePolicy,
                                QSlider,QStackedWidget,QTabWidget,QToolButton,QVBoxLayout,QWidget)
 from . import theme
@@ -52,6 +52,44 @@ class SourceCaption(QLabel):
             if sep and order.isdigit():
                 text=name
         super().setText(metrics.elidedText(text,Qt.TextElideMode.ElideMiddle,width))
+
+
+class InspectorPages(QTabWidget):
+    """Let portrait actions follow their content, staying pinned on short screens."""
+    _anchor = None
+
+    def follow_content(self, enabled):
+        body = self.currentWidget().widget() if enabled else None
+        if body is self._anchor:
+            return
+        if self._anchor is not None:
+            self._anchor.removeEventFilter(self)
+        else:
+            self._full_height = self.maximumHeight()
+        self._anchor = body
+        if body is None:
+            self.setMaximumHeight(self._full_height)
+        else:
+            body.installEventFilter(self)
+            self._fit_body()
+
+    def eventFilter(self, watched, event):
+        if watched is self._anchor and event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize,
+                                                       QEvent.Type.Show):
+            self._fit_body()
+        return super().eventFilter(watched, event)
+
+    def _fit_body(self):
+        body = self._anchor
+        layout = body.layout()
+        height = layout.totalHeightForWidth(body.width())
+        if height < 0:
+            height = layout.sizeHint().height()
+        # Extra separation above the strength controls is expendable on
+        # a laptop. The scroll area can shrink under the content height.
+        limit = max(height, layout.minimumSize().height()) + 8
+        if limit != self.maximumHeight():
+            self.setMaximumHeight(limit)
 
 
 def button(text,action=None,glyph=None,style="quiet",tip=None,check=False):
@@ -415,7 +453,7 @@ def build(o):
     r.addWidget(o.redetect)
     ins.addWidget(o.person_bar)
     o.direction_bar(ins)
-    o.tabs=QTabWidget()
+    o.tabs=InspectorPages()
     o.tabs.tabBar().hide()
     ins.addWidget(o.tabs,1)
     # Scope and apply must remain reachable on a 1366×768 laptop, including
@@ -423,6 +461,7 @@ def build(o):
     o.direction_footer,o.direction_footer_layout=box("directionActions",True,(2,1,3,1),5)
     o.direction_footer.hide()
     ins.addWidget(o.direction_footer)
+    ins.addStretch()
     ins.addWidget(hline())
     foot,r=box("panelbar",margins=(1,1,3,0),gap=7)
     o.preset_button=button("预设",o.preset_menu,"stack","normal","保存、导入和管理预设")
@@ -439,7 +478,7 @@ def build(o):
     body.addWidget(rail)
     o.nav_buttons={}
     o.nav_group=QButtonGroup(o)
-    for i,name,ic in [(2,"智能","auto"),(0,"肤质","skin"),(5,"五官","features"),(1,"头发","hair"),
+    for i,name,ic in [(2,"智能","detailFace"),(0,"肤质","skin"),(5,"五官","features"),(1,"头发","hair"),
                       (3,"光线","light"),(4,"色彩","color"),(6,"局部","mask"),(8,"液化","liquify"),(7,"胶片","film")]:
         b=QToolButton()
         b.setObjectName("rail")

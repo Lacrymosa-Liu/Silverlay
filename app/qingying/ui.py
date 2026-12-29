@@ -801,6 +801,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         context=self._thumbnail_digest((source,basis,self.portrait,self.direction_tab=="film"))
         if context!=self.thumbnail_context:
             self.thumbnail_context=context;self.thumbnail_generation+=1;self.thumbnail_requests=[]
+            if self.direction_tab=="film":
+                self.card_lists["film"].reflow()
             self.thumbnail_eligible=time.monotonic()+.17
             state_digest=self._thumbnail_digest((source,self.portrait))
             for kind,cards in self.card_lists.items():

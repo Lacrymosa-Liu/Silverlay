@@ -147,15 +147,40 @@ class Commands:
         self.project_button.setMaximumWidth(176 if width>=1280 else 116)
         self.photo_info.setMaximumWidth(max(0,min(width-1100,330)))
         self.sidebar.setFixedWidth(324 if width<1340 else 340 if width<1720 else 354)
+        hidden=self.tiles_area.isHidden()
         self._fit_preset_tiles()
+        if self.tiles_area.isHidden()!=hidden:
+            self._queue_directions()
         if self.card_lists["film"].isVisible():
             self.card_lists["film"].reflow()
         for b in self.nav_buttons.values():
             b.setFixedHeight(47 if event.size().height()<780 else 53)
 
     def _fit_preset_tiles(self):
-        height=min(120,max(74,(self.height()-548)//2))
-        for tile in getattr(self,"tiles",()):
+        if not getattr(self,"tiles",None):
+            return
+        scoped=self._fit_scope()
+        tall=self.height()>=1000
+        columns=2 if tall and not scoped else 3
+        height=min(176,(self.height()-590)//3) if columns==2 else min(120,max(74,(self.height()-548)//2))
+        grid=self.tiles_area.layout()
+        if columns!=self._tile_columns:
+            # Reposition existing controls. Keep focus, checked state and
+            # already rendered thumbnails when moving between monitors.
+            for i,tile in enumerate(self.tiles):
+                grid.removeWidget(tile)
+                grid.addWidget(tile,i//columns,i%columns)
+            grid.removeWidget(self.contour_help)
+            grid.addWidget(self.contour_help,0,0,6//columns,columns)
+            grid.setColumnStretch(2,int(columns==3))
+            self._tile_columns=columns
+        if getattr(self,"_tall_inspector",None)!=tall:
+            self._tall_inspector=tall
+            grid.setVerticalSpacing(8 if tall else 4)
+            grid.setHorizontalSpacing(9 if tall else 5)
+            self.direction_area.layout().setSpacing(8 if tall else 4)
+            self.direction_footer_layout.setSpacing(8 if tall else 5)
+        for tile in self.tiles:
             if tile.tile_height!=height:
                 tile.tile_height=height
                 tile.updateGeometry()

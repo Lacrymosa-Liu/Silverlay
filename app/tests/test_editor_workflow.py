@@ -322,6 +322,53 @@ def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(
     assert w.person_bar.isVisible() and w.tiles_area.isVisible()
 
 
+def test_tall_contact_sheet_keeps_the_same_edit_and_promotes_the_existing_previews(studio, tmp_path):
+    from PySide6.QtCore import QPoint
+
+    w = studio
+    source = tmp_path / "portrait.png"
+    portrait_fixture(source)
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    assert not w.recommend_button.isVisible() and w.balanced_button.isVisible()
+    click(w.balanced_button)
+    settle(w)
+    panel = w.tabs.currentWidget()
+    snapshot = w.signature(), w.history_index
+    tiles = list(w.tiles)
+    selected = [b.identity for b in tiles if b.isChecked()]
+    initial_y = w.balanced_button.mapTo(w, QPoint()).y()
+    for size in ((1920, 1080), (2560, 1440), (1060, 690)):
+        w.resize(*size)
+        QTest.qWait(65)
+        tall = size[1] >= 1000
+        assert tiles == w.tiles and selected == [b.identity for b in tiles if b.isChecked()]
+        assert (tiles[2].y() > tiles[0].y()) == tall
+        assert not panel.verticalScrollBar().maximum() and not panel.horizontalScrollBar().maximum()
+        gap = w.balanced_strength.mapTo(w, QPoint()).y()-w.auto_report.mapTo(w, QPoint()).y()-w.auto_report.height()
+        assert 0 <= gap <= 44
+        if not tall:
+            assert abs(w.balanced_button.mapTo(w, QPoint()).y()-initial_y) < 4
+    click(w.more_options)
+    assert w.tiles_area.isHidden()
+    w.resize(1920, 1080)
+    QTest.qWait(70)
+    assert w.auto_group.isVisible() and w.tiles_area.isVisible()
+    assert w._dir_timer.isActive() or w._dir_job is not None or w._dir_requests
+    click(w.more_options)
+    click(w.film_gallery)
+    cards = w.card_lists["film"]
+    for size in ((1920, 1080), (2560, 1440), (1060, 690)):
+        w.resize(*size)
+        QTest.qWait(60)
+        assert all(cards.viewport().rect().contains(cards.visualItemRect(cards.item(i))) for i in range(6))
+        assert (cards.gridSize().width() > 128) == (size[1] >= 1000)
+        assert w.smart_film_strength.visibleRegion().boundingRect().height() == w.smart_film_strength.height()
+    assert (w.signature(), w.history_index) == snapshot
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_scene_and_model_fallbacks_can_reach_the_real_exposure_control(studio, tmp_path, monkeypatch, missing):
     from qingying import batch

@@ -23,12 +23,13 @@ class _Cell(QStyledItemDelegate):
         checked=bool(index.data(APPLIED))
         focus=bool(o.state&QStyle.StateFlag.State_HasFocus)
         hot=bool(o.state&QStyle.StateFlag.State_MouseOver) or focus
-        p.setPen(QPen(QColor("#a8b9ff" if checked else "#8f9bbe" if hot else "#343741"),1.7 if checked or focus else 1.))
-        p.setBrush(QColor("#303a57" if checked else "#2b2e36" if hot else "#22242a"))
-        p.drawRoundedRect(r,6,6)
+        if checked or hot:
+            p.setPen(QPen(QColor("#a8b9ff" if checked else "#8f9bbe"),1.7 if checked or focus else 1.))
+            p.setBrush(QColor("#303a57" if checked else "#2b2e36"))
+            p.drawRoundedRect(r,4,4)
         photo=r.adjusted(2.,2.,-2.,-23.)
         path=QPainterPath()
-        path.addRoundedRect(photo,4,4)
+        path.addRoundedRect(photo,2,2)
         p.save()
         p.setClipPath(path)
         p.fillRect(photo,QColor("#131417"))
@@ -44,7 +45,7 @@ class _Cell(QStyledItemDelegate):
             p.drawText(photo,Qt.AlignmentFlag.AlignCenter,"···")
         p.restore()
         f=QFont(o.font)
-        f.setPixelSize(12)
+        f.setPixelSize(13 if r.width()>130 else 12)
         f.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Normal)
         p.setFont(f)
         p.setPen(QColor("#f4f5ff" if checked else "#d7d9df"))
@@ -90,9 +91,18 @@ class StyleCards(QListWidget):
         n=3 if w<400 else 4
         compact=self.window().height()<850
         h=94 if compact else 110
+        rows=3 if compact or self.kind=="portrait" else 4
         if self.kind=="film":
-            h=min(168,max(108,(self.window().height()-435)//2))
-        rows=2 if self.kind=="film" else 3 if compact or self.kind=="portrait" else 4
+            # Taller workspaces have room for a contact sheet with two
+            # larger columns. Keep landscape photos free of excessive matte.
+            tall=self.window().height()>=1000
+            n,rows=(2,3) if tall else (3,2)
+            ratio=1.5
+            canvas=getattr(self.window(),"canvas",None)
+            if canvas is not None and canvas.after is not None and canvas.after.width():
+                ratio=canvas.after.height()/canvas.after.width()
+            preferred=round((w//n-9)*min(1.5,ratio))+30
+            h=max(108,min((self.window().height()-435)//rows,preferred))
         requested=QSize((w-1)//n,h)
         if self.gridSize()!=requested:
             self.setGridSize(requested)

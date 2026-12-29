@@ -224,7 +224,7 @@ class Directions:
         from .ui import Adjustment,CardColumn
         layout.setContentsMargins(0,2,3,3)
         layout.setSpacing(4)
-        self.film_quick,film_row=box("directionBody",margins=(2,0,2,0),gap=5)
+        self.film_quick,film_row=box("directionBody",margins=(0,3,0,0),gap=5)
         self.home_film_presets=self._film_preset_combo(film_row)
         self.home_film_presets.setAccessibleName("首页胶片预设")
         self.home_film_presets.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
@@ -232,15 +232,14 @@ class Directions:
         self.film_gallery=button("预览六款",lambda:self.change_direction_tab("film"),"film","quiet",
                                  tip="用当前照片预览六款胶片")
         film_row.addWidget(self.film_gallery)
-        layout.addWidget(self.film_quick)
         self.direction_area,content=box("directionBody",True,(2,0,2,0),4)
         layout.addWidget(self.direction_area)
         head,row=box("panelbar",gap=5)
         self.dir_status=label("人像风格","fileInfo")
         self.dir_status.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
         row.addWidget(self.dir_status,1)
-        self.recommend_button=button("推荐",self.apply_recommendation,"wand","quiet",
-                                     "按当前人物的光线、妆感与表情选择风格",check=True)
+        self.recommend_button=button("用推荐",self.apply_recommendation,style="quiet",
+                                     tip="根据当前人物的光线、妆感与表情重新应用推荐风格")
         self.recommend_button.setFixedHeight(25)
         row.addWidget(self.recommend_button)
         self.dir_reset=button("恢复",self.restore_direction,"reset","quiet","回到应用这组建议之前")
@@ -282,6 +281,7 @@ class Directions:
         grid.setHorizontalSpacing(5)
         grid.setVerticalSpacing(4)
         self.tiles=[]
+        self._tile_columns=3
         self.tile_group=QButtonGroup(self)
         self.tile_group.setExclusive(False)
         for i in range(6):
@@ -392,8 +392,14 @@ class Directions:
             b.setFixedHeight(35)
             row.addWidget(b,weight)
         self.direction_footer_layout.addWidget(self.action_row)
+        self.direction_footer_layout.addWidget(self.film_quick)
         self.auto_report=label("","hint")
         self.auto_report.setWordWrap(True)
+        # A one-line summary replaces this space after an edit. Avoid
+        # moving the strength track while the user is reaching for it.
+        report_policy=self.auto_report.sizePolicy()
+        report_policy.setRetainSizeWhenHidden(True)
+        self.auto_report.setSizePolicy(report_policy)
         self.auto_report.hide()
         content.addWidget(self.auto_report)
         self.auto_intent.currentIndexChanged.connect(self._intent_changed)
@@ -759,14 +765,16 @@ class Directions:
         portrait=intent!="balance"
         on=(self.auto_checks["include_face"].isChecked() or wants) and portrait
         available=face and (subset or (studio and on))
+        self._style_available=available
         self._sync_subject()
         self._sync_collection(available)
-        self._fit_preset_tiles()
         self.subject_select.setVisible(self.tabs.currentIndex()==2 and full and available)
         self.subject_select.setToolTip("智能分型按本张推荐。手动选择优先，按人物保存。\n"+treatments.get(self._subject()).tip)
         self.subject_select.setEnabled(self.balanced_strength.number.value()>0)
         self.dir_bar.setVisible(self.tabs.currentIndex()==2)
-        self.direction_footer.setVisible(self.tabs.currentIndex()==2 and tab in NAMES)
+        attached=self.tabs.currentIndex()==2 and tab in NAMES
+        self.direction_footer.setVisible(attached)
+        self.tabs.follow_content(attached)
         self.auto_help.setText("仅修改当前面部的肤质、脸型和妆容。" if wants else DETAIL[intent])
         scope=full and self.more_options.isChecked()
         from .theme import icon
@@ -774,8 +782,6 @@ class Directions:
         if self.more_options.text()!=caption:
             self.more_options.setText(caption)
             self.more_options.setIcon(icon("up" if scope else "chevron"))
-        if scope:
-            self.collection_bar.hide()
         self.dir_empty.setVisible(not available and not scope)
         self.photo_actions.setVisible(bool(full and self.doc and not face and not scope))
         self.dir_empty.setText("导入后自动定位人物" if not self.doc else
@@ -783,11 +789,7 @@ class Directions:
                                "未定位到可靠人脸，可点击下方工具或使用自动调光。" if not face and full else
                                "未定位到可靠人脸，可先重新检测。" if not face else
                                "已选择单独处理方案。切回自然上镜、商业精修、高调柔光或时尚大片即可搭配人像风格。")
-        self.tiles_area.setVisible(available and not scope)
-        self.dir_description.setVisible(available and not scope)
-        self.enlarge.setVisible(available and not scope)
-        self.recommend_button.setVisible(full and available and not scope)
-        self.recommend_button.setChecked(self._follow_subject)
+        self._fit_preset_tiles()
         self.keep_color.setVisible(face and full and studio and on)
         self.dir_reset.setVisible(self._auto_current())
         self.balanced_strength.setVisible(full)
@@ -827,7 +829,7 @@ class Directions:
         self.balanced_button.setText("分项微调" if rollback else
                                      "自动调光" if full and self.doc and not face else
                                      "应用推荐" if full and available and self._follow_subject else "一键精修")
-        glyph="tune" if rollback else "auto"
+        glyph="tune" if rollback else "inspect"
         if self.balanced_button.property("glyph")!=glyph:
             self.balanced_button.setIcon(icon(glyph,"#172143",18,hover="#111932"))
             self.balanced_button.setProperty("glyph",glyph)
@@ -836,6 +838,18 @@ class Directions:
                                        "按当前设置分析原片，生成可修改的参数。")
         self._update_selection()
         self._queue_directions()
+
+    def _fit_scope(self):
+        """On larger displays, keep the contact sheet while editing scope."""
+        scope=self.direction_tab=="full" and self.more_options.isChecked()
+        available=self._style_available
+        show=available and (not scope or self.height()>=1000)
+        self.collection_bar.setVisible(show and self.direction_tab in ("full","makeup"))
+        self.tiles_area.setVisible(show)
+        self.dir_description.setVisible(show)
+        self.enlarge.setVisible(show)
+        self.recommend_button.setVisible(self.direction_tab=="full" and show and not self._follow_subject)
+        return scope and show
 
     def _update_selection(self):
         tab=self.direction_tab
@@ -873,6 +887,8 @@ class Directions:
         if tab=="full" and binding and not active:
             status="   ·   组合"
         title=NAMES[tab]+status
+        if tab=="full" and self._follow_subject and self._style_available and not active:
+            title="推荐风格   ·   待应用"
         if tab=="full" and not self.dir_reset.isHidden():
             title="已应用" if active else "已组合" if binding else "人像风格"
         if self._mixed() and tab=="full" and active:

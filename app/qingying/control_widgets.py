@@ -171,14 +171,15 @@ class PresetButton(QAbstractButton):
         rect=QRectF(1.5,1.5,self.width()-3,self.height()-3)
         if not self.isEnabled():
             p.setOpacity(.46)
-        p.setPen(QPen(QColor(ACCENT if on or proposed else "#8796B6" if hot else "#353841"),
-                      1.8 if on or self.hasFocus() else 1.2 if proposed else 1.))
-        p.setBrush(QColor("#323C5E" if on else "#292D35" if hot else "#22242A"))
-        p.drawRoundedRect(rect,6,6)
+        if on or hot or proposed:
+            p.setPen(QPen(QColor(ACCENT if on or proposed else "#8796B6"),
+                          1.8 if on or self.hasFocus() else 1.2))
+            p.setBrush(QColor("#323C5E" if on else "#292D35" if hot else "#1c1d20"))
+            p.drawRoundedRect(rect,4,4)
         image=rect.adjusted(2,2,-2,-23)
         p.save()
         path=QPainterPath()
-        path.addRoundedRect(image,4,4)
+        path.addRoundedRect(image,2,2)
         p.setClipPath(path)
         if self.thumbnail is not None and not self.thumbnail.isNull():
             pix=self.thumbnail
@@ -199,7 +200,7 @@ class PresetButton(QAbstractButton):
             p.setPen(QPen(QColor("#C6D3FF"),2.,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
             p.drawLine(QPointF(rect.left()+6,rect.bottom()-2),QPointF(rect.left()+18,rect.bottom()-2))
         font=QFont(self.font())
-        font.setPixelSize(12)
+        font.setPixelSize(13 if self.width()>130 else 12)
         font.setWeight(QFont.Weight.DemiBold if on else QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor("#F3F5FF" if on else "#D4D8E2"))

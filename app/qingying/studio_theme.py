@@ -82,7 +82,7 @@ QWidget#sidebar QFrame#card QWidget {background:#202125;}
 QFrame#line, QWidget#sidebar QFrame#line {background:#323439; border:none;}
 QFrame#sideCard {background:#232529; border:1px solid #323438;border-radius:6px;}
 QWidget#rail {background:#17181b; border-left:1px solid #2d2e32; border-right:0;}
-QToolButton#rail {font-size:11px; border-radius:5px; padding:2px; color:#a8abb3;}
+QToolButton#rail {font-size:12px; border-radius:5px; padding:2px; color:#b6b9c2;}
 QToolButton#rail:hover {background:#292b30;}
 QToolButton#rail:checked {background:#2C334A;color:#B2BFFF; font-weight:600;}
 QWidget#canvasbar,QWidget#stripbar {background:#1b1c1f;border-bottom:1px solid #2c2e33;}
@@ -121,7 +121,8 @@ QPushButton#primary:hover {background:#B2C0FF;}
 QPushButton#primary:pressed {background:#8198FB;}
 QPushButton#primary:disabled {background:#282E3E;color:#8F96B5;}
 QPushButton#quiet {border-radius:5px; padding:5px 7px; color:#b7bac2;}
-QPushButton#quiet:disabled, QPushButton#icon:disabled {color:#62656e;}
+QPushButton#quiet:disabled, QPushButton#icon:disabled {color:#80838d;}
+QPushButton#normal:disabled {background:transparent; color:#81848e; border-color:#303238;}
 QPushButton#quiet:checked, QPushButton#icon:checked {background:#2B3247;color:#C3CEFF;}
 QPushButton#icon {border:0; border-radius:4px; padding:2px;color:#c4c7cf;}
 QPushButton#icon:hover {background:#2c2e32;}
@@ -210,6 +211,8 @@ QWidget#sidebar QPushButton#directionTab:checked {background:#343742;color:#F6F6
 QWidget#sidebar QPushButton#directionTab:focus {border-color:#9BABF8;}
 QWidget#sidebar QWidget#directionOptions,QWidget#sidebar QWidget#directionOptions QWidget {background:#23252B;border-radius:5px;}
 QWidget#sidebar QLabel#dirDescription {color:#B6B9C4;font-size:12px;}
+QWidget#sidebar QLabel#hint {color:#a5a8b3;font-size:12px;}
+QWidget#sidebar QCheckBox:disabled, QWidget#sidebar QComboBox:disabled {color:#858993;}
 QWidget#sidebar QWidget#contourNotice {background:#25272E;border:1px solid #33363F;border-radius:6px;}
 QWidget#sidebar QWidget#contourNotice QWidget#noticeInfo,
 QWidget#sidebar QWidget#contourNotice QLabel {background:transparent;border:0;}
@@ -218,10 +221,11 @@ QWidget#sidebar QWidget#contourNotice QLabel#noticeBody {color:#B8BDCF;font-size
 QWidget#sidebar QWidget#contourNotice QPushButton#normal {color:#D7DEFF;background:#343C56;border:1px solid #4A5372;}
 QWidget#sidebar QWidget#contourNotice QPushButton#normal:hover {background:#414D76;}
 QWidget#sidebar QDoubleSpinBox,QWidget#sidebar QFrame#card QDoubleSpinBox {
- border:1px solid #3A3C44;background:#191A1F; padding:1px 5px; border-radius:4px;
+ border:1px solid transparent;background:#17181b; padding:1px 5px; border-radius:4px;
  font-size:12px;color:#DCDFE9;
 }
-QWidget#sidebar QDoubleSpinBox[changed="true"],QWidget#sidebar QFrame#card QDoubleSpinBox[changed="true"] {color:#B9C8FF;background:#242A3C;border-color:#394057;}
+QWidget#sidebar QDoubleSpinBox[changed="true"],QWidget#sidebar QFrame#card QDoubleSpinBox[changed="true"] {color:#bdcbff;background:#252b3d;}
+QWidget#sidebar QDoubleSpinBox:hover:enabled,QWidget#sidebar QFrame#card QDoubleSpinBox:hover:enabled {border-color:#747c96;}
 QWidget#sidebar QDoubleSpinBox:focus,QWidget#sidebar QFrame#card QDoubleSpinBox:focus {border-color:#A0B0FF;}
 QWidget#sidebar QComboBox:focus,QWidget#sidebar QFrame#card QComboBox:focus {border-color:#9EAEFC;}
 QWidget#sidebar QFrame#card QDoubleSpinBox:disabled,QWidget#sidebar QDoubleSpinBox:disabled {color:#828693;background:#202126;border-color:#2C2D32;}
