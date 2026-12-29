@@ -140,7 +140,8 @@ def _chroma_noise(lab, valid, metadata):
         return 0.
     # ISO alone is inconclusive. A small sensor can already be noisy at
     # moderate gain. Re-measure after any user-selected noise reduction.
-    sensitivity = _ramp(metadata.get("iso_speed") or 0., 200., 800.)
+    iso = metadata.get("iso_speed")
+    sensitivity = _ramp(iso, 200., 800.) if iso else 1.
     if not sensitivity:
         return 0.
     smooth = cv2.GaussianBlur(lab, (5, 5), 1.1)
@@ -154,6 +155,10 @@ def _chroma_noise(lab, valid, metadata):
     chroma = np.median(np.hypot(residual[:, 1], residual[:, 2]))
     # Foliage and textured fabric often have a strong lightness residual.
     relative = chroma / (.001 + np.median(np.abs(residual[:, 0])))
+    if not iso:
+        # Some mobile RAWs omit sensitivity. Require strong colour evidence
+        # relative to the lightness texture before limiting additional gain.
+        return _ramp(chroma, .0035, .0055) * _ramp(relative, .9, 1.35)
     return sensitivity * _ramp(chroma, .003, .007) * _ramp(relative, .55, .85)
 
 

@@ -523,3 +523,24 @@ metering, grade and RAW balance suites.
 
 The desktop and stdio MCP returned identical 1600×1202 RGB exports in
 all four cases, including matching Balance parameters.
+
+## Missing sensitivity and colour noise
+
+Ten of the 12 mobile and daylight files have no ISO value in the editor.
+Measure the same flat-region residual as in the sensor check above with
+`audit.py ../ffdd62a ../current --flat`. Compare 1100 px, 80% digital
+grades with identical source pixel hashes. Four files showed strong
+colour variation relative to lightness texture. For these, the increase
+in local a/b variation relative to the unedited render was as follows.
+
+| ID | Documentary before → after | Studio before → after |
+| --- | ---: | ---: |
+| hp020 | +5.54% → −0.12% | +11.65% → +0.63% |
+| hp048 | +6.92% → −0.26% | +13.22% → +1.03% |
+| hp059 | +5.96% → −0.01% | +14.97% → +1.72% |
+| hp109 | +4.65% → −0.67% | +11.58% → +0.69% |
+
+The other eight mobile/daylight and 15 previous natural RAWs retained
+all 138 digital outputs. At matching crops the darker clothing and night
+faces still show source noise. The grade limits additional saturation,
+without enabling denoise or smoothing the source. 147 tests passed.

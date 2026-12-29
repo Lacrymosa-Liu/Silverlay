@@ -324,6 +324,9 @@ def test_raw_noise_reduces_extra_chroma_only_with_measured_residuals(monkeypatch
     np.testing.assert_array_equal(output(clean, 100), output(clean, 6400))
     np.testing.assert_array_equal(output(noisy, 6400, False), low)
     np.testing.assert_array_equal(output(noisy, 800), high)
+    np.testing.assert_array_equal(output(noisy, None), high)
+    np.testing.assert_array_equal(output(noisy, 0), high)
+    np.testing.assert_array_equal(output(clean, None), output(clean, 100))
 
     def chroma(image):
         return np.std(image[..., 0] - image[..., 2])
@@ -370,3 +373,18 @@ def test_shade_protects_the_background_and_follows_the_current_exposure(monkeypa
     # Increasing manual exposure can itself reveal the shaded subject.
     bright = engine.render(doc, {"exposure": 3.})
     assert auto_grade._measure(bright, None, guard, direction, {}).fill == 0.
+
+
+def test_missing_sensitivity_needs_colour_noise_evidence_beyond_fine_texture():
+    rng = np.random.default_rng(18)
+    signal = rng.standard_normal((145, 231, 3)).astype("f4")
+    signal[..., 0] *= .012
+    signal[..., 1:] *= .007
+    signal[..., 0] += .55
+    valid = np.ones(signal.shape[:2], bool)
+    # A mixed fine pattern has appreciable chroma, and just as much
+    # lightness structure. Without ISO this is ambiguous.
+    assert auto_grade._chroma_noise(signal, valid, {"raw": True}) == 0.
+    signal[..., 0] = .55
+    assert auto_grade._chroma_noise(signal, valid, {"raw": True}) > .9
+    assert auto_grade._chroma_noise(signal, valid, {"raw": False}) == 0.
