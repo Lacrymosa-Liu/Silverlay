@@ -1,0 +1,201 @@
+"""Follow fine pale ends over dark clothing, without enlarging the face view.
+
+A small context map schedules at most one high-resolution window on each
+side. The context itself is never painted. Two independent, exposed roots
+must witness a group before a short crossing or tip can be considered.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import cv2
+import numpy as np
+
+from . import hair_view as view, stray_detail, stray_lines, stray_textile
+
+
+def _distance(mask, size):
+    return cv2.distanceTransform(np.uint8(~mask), cv2.DIST_L2, 5)/size
+
+
+def _cloth(fr, stack, hair):
+    return ((fr.sample(stack, 4) > 96) & (hair < 147) & (fr.sample(stack, 2) < 34)
+            & (fr.sample(stack, 5) < 18) & (fr.sample(stack, 3) < 30) & (fr.sample(stack, 0) < 32))
+
+
+def _patches(source, face, stack):
+    fr = view.frame(source, face, extent=(-1.56, .52, 1.56, 2.08), limit=680, minwidth=135)
+    if fr is None:
+        return
+    size = fr.unit
+    hair = fr.sample(stack, 1)
+    core = hair > 134
+    if core.sum() < .025*size**2:
+        return
+    u, v = fr.grid()
+    cloth = _cloth(fr, stack, hair) & (abs(u) > .34) & (abs(u) < 1.55) & (v > .62) & (v < 2.03)
+    limit = .005*size**2
+    near = _distance(core, size)
+    if (cloth & (near < .13)).sum() < limit:
+        return
+    gray = cv2.cvtColor(fr.photo(source), cv2.COLOR_RGB2GRAY)*255.
+    level = cv2.blur(gray, (int(np.clip(round(.025*size), 3, 9)),)*2)
+    pale = core & (level > 62.)
+    if not pale.any():
+        return
+    live = cloth & (near < .155) & (_distance(pale, size) < .28) & (level < 113.)
+    locks = cv2.blur(np.where(core, gray, 0.), (5, 5))
+    for side in (u < 0, u > 0):
+        local = live & side
+        if local.sum() < limit:
+            continue
+        base = np.median(level[local])
+        close = core & side & (_distance(local, size) < .31)
+        if base > 91. or not close.any() or np.percentile(locks[close], 90) < max(74., base+19.):
+            continue
+        y, x = np.nonzero(local)
+        pad = int(.113*size)
+        box = np.clip([x.min()-pad, y.min()-pad, x.max()+pad+1, y.max()+pad+1],
+                      0, [fr.width, fr.height]*2)
+        rows, cols = fr.slices((fr.h, fr.w), box)
+        w, h = cols.stop-cols.start, rows.stop-rows.start
+        scale = min(1., 1160/max(w, h), 1100/fr.span)
+        if min(w, h)*scale >= 56:
+            yield replace(fr, bounds=(cols.start, rows.start, cols.stop, rows.stop),
+                          width=round(w*scale), height=round(h*scale))
+
+
+def windows(source, face, others, stack, protect):
+    for fr in _patches(source, face, stack):
+        hair = fr.sample(stack, 1)
+        u, v = fr.grid()
+        cloth = (_cloth(fr, stack, hair) & (abs(u) > .23) & (abs(u) < 1.60)
+                 & (v > .59) & (v < 2.12))
+        cloth &= (view.avoid(fr, source, face, others) | fr.sample(protect)) == 0
+        if not cloth.any():
+            continue
+        distance = _distance(hair >= 124, fr.unit)
+        rgb = fr.photo(source)
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
+        yield fr, rgb, gray, cloth, distance
+
+
+def _profile(rgb, gray, domain, distance, size, xy):
+    if not 16 <= len(xy) <= min(300., .34*size):
+        return
+    line = stray_textile.compact(gray, xy, -1, paired=True)
+    if line is None or line.contrast < 8.:
+        return
+    q = line.points
+    y, x = np.rint(q).astype(int).T[::-1]
+    if not domain[y, x].all():
+        return
+    dist = distance[y, x]
+    root, tip = sorted((dist[0], dist[-1]))
+    if root > .113:
+        return
+    banks = stray_lines.sample(rgb, q, line.normal, [-3.1, 0., 3.1])*255.
+    base = .5*(banks[:, 0]+banks[:, 2])
+    channels = np.median(banks[:, 1]-base, axis=0)/line.contrast
+    if (channels.min() < .54 or np.ptp(channels) > .46 or np.median(base) > 104.
+            or stray_textile.repeated(gray, q, -1)
+            or stray_textile.exposed(rgb, gray, q, -1) is None):
+        return
+    # A straight silver thread parallel to a seam is a poor anchor.
+    rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(len(q))
+    if len(q) > 32 and rms < .1:
+        return
+    stable = (line.contrast >= 10. and line.signal > 5. and line.grain < 2.8
+              and line.skew < .36*line.contrast and line.reliable.mean() >= .78
+              and channels.min() > .65)
+    anchor = (stable and len(q) >= max(35., .039*size) and root < .036
+              and dist.max() > .027 and tip-root > .014 and rms > .20)
+    short = (root < .018 and line.signal > 6.5 and line.contrast > 14.
+             and line.reliable.mean() > .74 and channels.min() > .63)
+    if anchor or short or (len(q) > 24 and line.signal > 4.4 and rms > .17):
+        return line, anchor, short
+
+
+def _neighbours(line, peers, cloth, reach):
+    points = np.concatenate([p.points for p in peers])
+    normals = np.concatenate([p.normal for p in peers])
+    stride = max(1, len(points)//1500)
+    return stray_detail._relation(line, points[::stride], normals[::stride], cloth, reach)
+
+
+def paired(rgb, gray, cloth, distance, size):
+    zone = cloth & (distance < .215) & (cv2.blur(gray, (17, 17)) < 135.)
+    if not zone.any():
+        return
+    group = []
+    for i, (xy, _, _) in enumerate(stray_lines.measured_traces(gray, zone, 14., fine_sign=-1)):
+        if i >= 1200:
+            return
+        found = _profile(rgb, gray, zone, distance, size, xy)
+        if found is not None:
+            group.append(found)
+    roots = [line for line, anchor, _ in group if anchor]
+    if not 2 <= len(roots) <= 28 or len(group) > 96:
+        return
+    # Only a pair of distinct curves with an unobstructed crossing or
+    # similar tangents can witness neighbours. Never draw the connection.
+    reach = min(110., .14*size)
+    roots = [p for p in roots if _neighbours(p, [q for q in roots if q is not p],
+                                             cloth, reach) is not None]
+    if len(roots) < 2:
+        return
+    mask = np.zeros_like(gray, np.uint8)
+    for line in roots:
+        cv2.polylines(mask, [np.rint(line.points).astype(np.int32)], False, 1)
+    nearest = _distance(mask > 0, 1.)
+    for line, anchor, short in group:
+        if any(line is root for root in roots):
+            yield line
+            continue
+        y, x = np.rint(line.points).astype(int).T[::-1]
+        if nearest[y, x].min() > min(.16*size, 145.):
+            continue
+        if anchor or short or line.signal > 5.:
+            peers = [p for p, _, _ in group if p is not line]
+        else:
+            peers = roots
+        if _neighbours(line, peers, cloth, min(22., .044*size)) is not None:
+            yield line
+
+
+def locks(rgb):
+    """Find broad coloured wisps of a curl underneath a bright fine line.
+
+    A brown lock can be as dark as a blue jacket. Integrate along several
+    orientations in the chromatic plane, suppressing peaks that can be
+    explained by a bright hair. Require spatially coherent support.
+    """
+    height, width = rgb.shape[:2]
+    # Integrate over roughly 39 by 3 pixels on the source grid.
+    size = (round(width/3), round(height/3))
+    small = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)*255.
+    r, g, b = cv2.split(small)
+    colour = cv2.merge((.707*(r-b), .408*(r+b-2*g), cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)))
+    response = np.zeros((size[1], size[0]), np.float32)
+    for theta in np.arange(10)*np.pi/10:
+        x, y = np.cos(theta), np.sin(theta)
+        u, v = round(6*x), round(6*y)
+        kernel = np.zeros((13, 13), np.float32)
+        cv2.line(kernel, (6-u, 6-v), (6+u, 6+v), 1.)
+        avg = cv2.filter2D(colour, -1, kernel/kernel.sum())
+        # A true peak returns towards the same base colour on both sides.
+        dx, dy = round(-4.8*y), round(4.8*x)
+        banks = cv2.copyMakeBorder(avg, 5, 5, 5, 5, cv2.BORDER_REPLICATE)
+        a = avg-banks[5+dy:5+dy+size[1], 5+dx:5+dx+size[0]]
+        b = avg-banks[5-dy:5-dy+size[1], 5-dx:5-dx+size[0]]
+        power = np.sqrt(np.maximum(0., a[..., 0]*b[..., 0]+a[..., 1]*b[..., 1]))
+        light = .5*(a[..., 2]+b[..., 2])
+        np.maximum(response, power-np.maximum(light-2., 0.), out=response)
+    count, labels, sizes, _ = cv2.connectedComponentsWithStats(np.uint8(response > 7.5))
+    if count < 2:
+        return
+    keep = sizes[:, cv2.CC_STAT_AREA] >= 9
+    keep[0] = False
+    if keep.any():
+        dist = _distance(keep[labels], 1./3.)
+        return cv2.resize(dist, (width, height))

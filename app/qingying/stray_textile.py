@@ -90,7 +90,7 @@ def repeated(gray, q, sign):
     return bool(np.any(error < .22*abs(pitch)))
 
 
-def compact(gray, xy, sign):
+def compact(gray, xy, sign, *, paired=False):
     """Measure within the gap between strands instead of on the next one.
 
     A nearby parallel hair corrupts the usual six-pixel bank on one side.
@@ -98,7 +98,7 @@ def compact(gray, xy, sign):
     side all the way out to 16 pixels. A weave usually repeats on both.
     """
     normal = stray_lines.normals(xy, 3.)
-    if np.linalg.norm(normal[7:]-normal[:-7], axis=1).max() > .55:
+    if np.linalg.norm(normal[7:]-normal[:-7], axis=1).max() > (.64 if paired else .55):
         return
     q = stray_lines._smooth(xy, 1.5)
     offsets = np.float32([1., 1.75, 2.5, 3.25, 4., 6., 7., 8., 10., 12., 14., 16.])
@@ -118,16 +118,22 @@ def compact(gray, xy, sign):
     skew = np.median(abs(banks[:, 0]-banks[:, 1]))
     both = banks.min(1)
     reliable = (both > .15*power) & (banks.mean(1) > .32*power)
-    if reliable.mean() < .80 or np.median(both) < .50*power or skew > .43*power:
-        return
     outer = np.median(depth[:, 5:], axis=0)/power
     bottom = outer.min(0)
-    if bottom.max() < .55 or bottom.min() < -2.5 or outer.max(0).min() > 1.45:
-        return
     variation = np.median(np.median(abs(near-banks[:, None]), axis=(1, 2)))
     grain = np.median(abs(np.diff(sides[:, 2:5], axis=0)))
     signal = power/max(1., grain+variation)
-    if grain > 2.55 or signal < 4.:
+    if paired:
+        # Crossings break the response on both banks for a short interval.
+        # Only for the paired shoulder search, which separately verifies
+        # two roots, chromaticity, shape and proximity to the other tips.
+        if (reliable.mean() < .65 or np.median(both) < .43*power or skew > .56*power
+                or bottom.max() < .53 or bottom.min() < -1.25 or outer.max(0).min() > 1.7
+                or grain > 3.4 or signal < 3.6):
+            return
+    elif (reliable.mean() < .80 or np.median(both) < .50*power or skew > .43*power
+          or bottom.max() < .55 or bottom.min() < -2.5 or outer.max(0).min() > 1.45
+          or grain > 2.55 or signal < 4.):
         return
     return stray_lines.Profile(q, normal, sign, power, sigma, signal,
                                grain, variation, skew, 0., reliable)

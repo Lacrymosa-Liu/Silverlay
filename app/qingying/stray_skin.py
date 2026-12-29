@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from . import (hair_masks, hair_view as view, stray_detail, stray_follow, stray_links,
-               stray_lines, stray_restore, stray_textile, stray_wisp)
+               stray_lines, stray_restore, stray_shoulder, stray_textile, stray_wisp)
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
@@ -98,7 +98,7 @@ def _allowed(source, fr, face, others):
     material[guard > 0] = 0
     material[:6] = material[-6:] = 0
     material[:, :6] = material[:, -6:] = 0
-    return material, xx, yy, dist
+    return (material, xx, yy, dist), stack, protected
 
 
 def _within_fringe(gray, line, size):
@@ -285,11 +285,18 @@ def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=F
             same |= material[y, x] == _TEMPLE
         ok = np.flatnonzero(banks & same)
         ok = max(np.split(ok, np.flatnonzero(np.diff(ok) > 1)+1), key=len)
-        if len(ok) < max(16, .64*len(q)):
+        minimum = max(16, .64*len(q))
+        if wisp and kind == _CLOTH and len(q) < 32 and line.signal > 6.5:
+            # Only the visible part of a witnessed tip. Its hidden base
+            # cannot supply a donor or receive a dab.
+            minimum = max(9, .49*len(q))
+        if len(ok) < minimum:
             return
         q, left, right, reliable, banks = (a[ok] for a in (q, left, right, reliable, banks))
     if kind == _CLOTH:
-        if stray_textile.repeated(gray, q, line.sign):
+        # Paired tips were checked along their entire measured length before
+        # trimming. A 9-pixel crop alone cannot establish a persistent pattern.
+        if not wisp and stray_textile.repeated(gray, q, line.sign):
             return
         part = stray_textile.exposed(rgb, gray, q, line.sign)
         if part is None:
@@ -435,13 +442,7 @@ def _shield_glints(rgb, gray, material, paths, size):
             path.strength[:] *= view.smooth((distance[y-top, x-left]-2.)/1.45)
 
 
-def _measure(source, face, others):
-    fr = view.frame(source, face, extent=(-1.14, -.76, 1.14, 2.18), limit=2240, minwidth=135)
-    if not fr:
-        return
-    masks = _allowed(source, fr, face, others)
-    if masks is None:
-        return
+def _central(source, fr, masks):
     material = masks[0]
     if not material.any():
         return
@@ -523,6 +524,64 @@ def _measure(source, face, others):
     return fr, material, active, count
 
 
+def _shoulder(fr, rgb, gray, cloth, distance, existing):
+    material = np.uint8(cloth)*_CLOTH
+    tips = []
+    for line in stray_shoulder.paired(rgb, gray, cloth, distance, fr.unit):
+        path = _stroke(line, material, fr.unit, rgb, gray, _CLOTH, True, trim=True, wisp=True)
+        if path is not None:
+            tips.append(path)
+    if not tips:
+        return
+    # The main pass has precedence. Exclude its centres and donor edges
+    # from this search on the original (not a previously retouched) shot.
+    for region, _, paths, _ in existing:
+        x, y, u, v = region.bounds
+        px = np.float32([(u-x)/region.width, (v-y)/region.height])
+        for p in paths:
+            if p.material == _CLOTH:
+                q = (p.points+.5)*px+np.float32([x, y])-.5
+                q = fr.local(q/np.float32([fr.w-1, fr.h-1]))
+                radius = p.radius*fr.unit/region.unit
+                cv2.polylines(material, [np.rint(q).astype(np.int32)], False, 0, math.ceil(2*radius+2))
+    unique = []
+    for p in stray_detail.distinct(tips, material.shape):
+        x, y = np.rint(p.points).astype(int).T
+        if (material[y, x] == _CLOTH).mean() >= .55:
+            unique.append(p)
+    if not unique:
+        return
+    clearance = stray_shoulder.locks(rgb)
+    if clearance is not None:
+        material[clearance < 9.] = 0
+        for path in unique:
+            x, y = np.rint(path.points).astype(int).T
+            path.strength[:] *= view.smooth((clearance[y, x]-9.)/5.)
+    _shield_glints(rgb, gray, material, unique, fr.unit)
+    unique = tuple(p for p in unique if p.strength.any())
+    if not unique:
+        return
+    material.flags.writeable = False
+    return fr, material, unique, len(unique)
+
+
+def _measure(source, face, others):
+    fr = view.frame(source, face, extent=(-1.14, -.76, 1.14, 2.18), limit=2240, minwidth=135)
+    if not fr:
+        return
+    allowed = _allowed(source, fr, face, others)
+    if allowed is None:
+        return
+    masks, stack, protect = allowed
+    central = _central(source, fr, masks)
+    layers = [central] if central else []
+    for window in stray_shoulder.windows(source, face, others, stack, protect):
+        layer = _shoulder(*window, layers)
+        if layer:
+            layers.append(layer)
+    return tuple(layers)
+
+
 _cached = view.memo(capacity=5)(_measure)
 
 
@@ -556,7 +615,7 @@ def inspect(doc, face, others=()):
     plan = _plan(doc, face, others)
     if not plan:
         return {'status': 'skip', 'message': '未找到能安全分离的人物区域碎发'}
-    return {'status': 'ok', 'message': '已找到跨过人物区域的细丝', 'traces': plan[3]}
+    return {'status': 'ok', 'message': '已找到跨过人物区域的细丝', 'traces': sum(p[3] for p in plan)}
 
 
 def _project(fr, paths, shape):
@@ -618,14 +677,13 @@ def _windows(paths, w, h):
         yield kind, (a, b, c, d)
 
 
-def _rebuild(doc, rgb, plan, strength, checkpoint):
+def _rebuild(doc, rgb, plan, strength, checkpoint, result=None):
     fr, material, curves, _ = plan
     h, w = rgb.shape[:2]
     paths = tuple(_project(fr, curves, (h, w)))
     margin = math.ceil(4.6*max(p.radius for p in paths)+10)
     x0, y0, x1, y1 = fr.bounds
     sx, sy = fr.width/(x1-x0), fr.height/(y1-y0)
-    result = None
     for kind, (a, b, c, d) in _windows(paths, w, h):
         checkpoint()
         # Use the original render as input for every tile. Crossings are
@@ -659,8 +717,11 @@ def _rebuild(doc, rgb, plan, strength, checkpoint):
         x, y = u+left, v+top
         use = (x >= a) & (x < c) & (y >= b) & (y < d)
         if use.any():
-            if result is None:
+            if result is None or result is rgb:
                 result = rgb.copy()
+            # No second dose where preview rounding brings two protected
+            # source footprints onto the same output pixel.
+            use &= np.all(result[y, x] == rgb[y, x], axis=1)
             result[y[use], x[use]] += delta[use]
     return rgb if result is None else result
 
@@ -673,4 +734,7 @@ def apply(doc, rgb, face, strength, others=(), checkpoint=lambda: None):
     checkpoint()
     plan = _plan(doc, face, others)
     checkpoint()
-    return rgb if not plan else _rebuild(doc, rgb, plan, strength, checkpoint)
+    result = rgb
+    for layer in plan or ():
+        result = _rebuild(doc, rgb, layer, strength, checkpoint, result)
+    return result
