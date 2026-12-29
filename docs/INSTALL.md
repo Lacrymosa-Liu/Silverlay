@@ -4,7 +4,7 @@
 
 ## 安装与升级
 
-请使用上方的 0.8 安装包或明确标注的 [0.8 源码](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e)。这是供有仓库权限的用户下载的私有测试版。建议使用 Windows 10 或 11 x64、Windows PowerShell 5.1、16 GB 内存和至少 3 GB 安装余量。原片、项目、缓存和成片需要额外空间。安装包尚未签名。
+请使用上方的 0.8 安装包或明确标注的 [0.8 源码](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e)。这是公开测试版，无需 GitHub 账户即可下载。建议使用 Windows 10 或 11 x64、Windows PowerShell 5.1、16 GB 内存和至少 3 GB 安装余量。原片、项目、缓存和成片需要额外空间。安装包尚未签名。
 
 1. **保留旧版。** 升级前关闭旧程序，备份项目、原片、外部 LUT 和个人工作目录。把新 ZIP 完整解压到一个新的短路径，例如 `D:\Photos\Silverlay-080`。不要覆盖原有的 `runtime`。
 2. **确认版本。** 进入能看到 `Install.cmd` 的目录。安装包内应同时有 `Silverlay.exe`、`Start.cmd`、`app`、`SILVERLAY-BUILD.json` 和 `SHA256SUMS.txt`。在该目录打开 Windows PowerShell，按下方说明校验。若下载的是仓库源码，请改看[源码启动说明](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/BUILD.md)。
@@ -61,7 +61,7 @@ if ($build.revision -ne '481ce209a2d4557e7587de06a593a97c5973f692') { throw 'Wro
 
 [**Download Silverlay 0.8.0 Beta 1 for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/4a5d56456245a4edfcb50f9e3a318f0129e44f69.zip) · [English overview](../README.en.md)
 
-Use the Windows download above or the [0.8 source tree](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e). This private, unsigned beta requires repository access and an Internet connection for the initial setup. Editing then works offline. Plan for Windows 10 or 11 x64, Windows PowerShell 5.1, 16 GB RAM and 3 GB of setup space plus your work files.
+Use the Windows download above or the [0.8 source tree](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e). This public, unsigned beta is available without a GitHub account and requires an Internet connection for initial setup. Editing then works offline. Plan for Windows 10 or 11 x64, Windows PowerShell 5.1, 16 GB RAM and 3 GB of setup space plus your work files.
 
 1. Keep the previous installation. Close it and back up projects, originals, linked LUTs and work data. Extract the complete ZIP to a new short path such as `D:\Photos\Silverlay-080`.
 2. Locate `Install.cmd`, `Silverlay.exe`, `Start.cmd`, `app`, `SILVERLAY-BUILD.json` and `SHA256SUMS.txt`. Run the PowerShell verification above from this folder. For a source checkout, use [the developer instructions](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/BUILD.md).
@@ -75,6 +75,6 @@ Before removing an installation, back up originals, projects, LUTs, presets and 
 
 ## 验证范围 · Verification scope
 
-[0.8 整合记录](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/validation/integration-0.8.md)包含桌面与 MCP 的原尺寸导出核对，以及 RAW 解码线程差异。0.8 在实体 Windows 上的完整首装和 GPU 路径仍待验收。
+[0.8 整合记录](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/validation/integration-0.8.md)包含桌面与 MCP 的原尺寸导出核对，以及 RAW 解码线程差异。0.8 已在实体 Windows 上使用现有运行环境升级并启动，用户试修认可效果；本安装包的全新安装及 GPU 路径仍待验收。
 
-See the [0.8 integration notes](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/validation/integration-0.8.md) for full-size desktop and MCP comparisons and the RAW threading limitation. A complete first installation on physical Windows and the GPU path remain unverified for this build.
+See the [0.8 integration notes](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/validation/integration-0.8.md) for full-size desktop and MCP comparisons and the RAW threading limitation. An upgrade using an existing runtime has launched on physical Windows and the owner tested retouching. A clean installation of this package and the GPU path remain unverified.

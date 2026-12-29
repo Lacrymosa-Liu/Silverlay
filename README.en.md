@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · **English**
 
-**Silverlay is a free, open-source desktop photo editor for portrait photographers.** Compare six film looks on your own photographs, refine skin, features and hair for each person, then carry the colour through a whole shoot. Your originals stay intact and you can return to the settings later.
+**Silverlay is a free, open-source, local-first photo editor for portrait retouching, film-inspired colour, and everyday photography.** Compare six film looks on your own photographs, refine skin, features and hair for each person, then carry the colour through a whole shoot. Your originals stay intact and you can return to the settings later.
 
 [**Download Silverlay 0.8.0 Beta 1 · Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/4a5d56456245a4edfcb50f9e3a318f0129e44f69.zip) · [Install and verify](docs/INSTALL.md#english) · [0.8 source](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e) · [Build guide](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/BUILD.md) · [Changes](CHANGELOG.md)
 
-This private beta requires repository access to download. The first installation needs Internet access. After setup, you can edit offline without a subscription or cloud account. The Windows build is unsigned. Try a copy of a photo and inspect the export before using it for client work.
+This public beta is available to everyone. The first installation needs Internet access. After setup, you can edit offline without a subscription or cloud account. The Windows build is unsigned. Try a copy of a photo and inspect the export before using it for client work.
 
 ![Silverlay 0.8 in Chinese, showing the import and project controls and six illustrated film rolls](docs/media/welcome-080.png)
 

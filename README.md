@@ -2,11 +2,11 @@
 
 **简体中文** · [English](README.en.md)
 
-**Silverlay 是一款免费、开源、在本机运行的人像照片编辑器。** 你可以用自己的照片比较六款胶片，逐人调整肤质、五官和头发，再把喜欢的光色同步到整组作品。原片保持不变，所有调整都可以留到下次继续。
+**Silverlay 是一款免费、开源、在本机运行的照片编辑器，专注人像精修与胶片色彩。** 你可以用自己的照片比较六款胶片，逐人调整肤质、五官和头发，再把喜欢的光色同步到整组作品。原片保持不变，所有调整都可以留到下次继续。
 
 [**下载 Silverlay 0.8.0 Beta 1 · Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/4a5d56456245a4edfcb50f9e3a318f0129e44f69.zip)　·　[安装与校验](docs/INSTALL.md)　·　[0.8 源码](https://github.com/Lacrymosa-Liu/Silverlay/tree/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e)　·　[构建指南](https://github.com/Lacrymosa-Liu/Silverlay/blob/6a02f542a20fb1fab4b85cdedc30bbd6fa64244e/docs/BUILD.md)　·　[更新记录](CHANGELOG.md)
 
-这是私有测试版，下载需要仓库访问权限。首次安装需联网，完成后可离线修图，无需订阅或云端账户。Windows 安装包尚未签名，建议先用照片副本试修并核对成片。
+这是公开测试版，任何人都可以下载。首次安装需联网，完成后可离线修图，无需订阅或云端账户。Windows 安装包尚未签名，建议先用照片副本试修并核对成片。
 
 ![Silverlay 0.8 中文启动页，提供导入照片、导入文件夹、打开项目和六卷自绘胶片](docs/media/welcome-080.png)
 
