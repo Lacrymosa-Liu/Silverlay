@@ -566,12 +566,30 @@ class PhotoCanvas(GradientHandles,QWidget):
                         p.drawLine(target+d*(r/length),donor-d*(r/length))
         p.restore()
 
-    @staticmethod
-    def _compare_label(painter, left, title):
-        badge = QRectF(left, 12, 66, 24)
-        painter.fillRect(badge, QColor(17, 17, 19, 210))
+    def _badge_rect(self, photo, right):
+        # Prefer the matte. If the entire label cannot fit there, place it
+        # inside the photograph, never across a high-contrast frame edge.
+        visible = photo.intersected(QRectF(self.rect()))
+        width = self.fontMetrics().horizontalAdvance(self.comparison_labels[right]) + 16
+        gap = 8
+        space = self.width()-visible.right() if right else visible.left()
+        inset = gap if space < width+2*gap else -width-gap
+        x = visible.right()-inset-width if right else visible.left()+inset
+        y = visible.top() + (gap if visible.top() < 24+2*gap else -24-gap)
+        return QRectF(x, y, width, 24)
+
+    def _compare_label(self, painter, photo, right=False, split=None):
+        badge = self._badge_rect(photo, right)
+        if split is not None and (badge.left() <= split+4 if right else badge.right() >= split-4):
+            return
+        painter.save()
+        if badge.intersects(photo):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(17, 17, 19, 210))
+            painter.drawRoundedRect(badge, 3, 3)
         painter.setPen(QColor("#ECEBE8"))
-        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, title)
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, self.comparison_labels[right])
+        painter.restore()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -626,13 +644,11 @@ class PhotoCanvas(GradientHandles,QWidget):
         if self.show_hair_guide and self.hair_guide is not None and not self.original and not self.compare:
             p.drawImage(rect, self.hair_guide)
         if self.original:
-            self._compare_label(p, max(12,rect.left()-78), self.comparison_labels[0])
+            self._compare_label(p, rect)
             return
         if self.compare:
-            if x >= 80:
-                self._compare_label(p, max(12,rect.left()-78), self.comparison_labels[0])
-            if x <= self.width()-80:
-                self._compare_label(p, min(self.width()-78,rect.right()+12), self.comparison_labels[1])
+            self._compare_label(p, rect, split=x)
+            self._compare_label(p, rect, right=True, split=x)
         if self.pixel_pending and not self.original:
             p.fillRect(QRectF(16,self.height()-40,160,25),QColor(16,17,24,200))
             p.setPen(QColor("#DCE4FF"))

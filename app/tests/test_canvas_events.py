@@ -111,3 +111,22 @@ def test_magnification_keeps_an_off_centre_inspection_and_the_split(app):
     panel.set_native(False)
     assert panel.offset.isNull() and panel.zoom_scale is None
     panel.close()
+
+
+def test_comparison_captions_never_straddle_photo_edges(app):
+    from PySide6.QtCore import QRectF
+    from qingying.canvas import PhotoCanvas
+
+    canvas = PhotoCanvas()
+    canvas.resize(697, 424)
+    area = QRectF(canvas.rect())
+    for captions in (("原图", "调整后"), ("参照", "试片")):
+        canvas.comparison_labels = captions
+        for margin in range(-40, 155, 5):
+            for top in (0, 14, 42, 90):
+                photo = area.adjusted(margin, top, -margin, -top)
+                for right in (False, True):
+                    badge = canvas._badge_rect(photo, right)
+                    assert area.contains(badge)
+                    assert photo.contains(badge) or not photo.intersects(badge)
+    canvas.close()
