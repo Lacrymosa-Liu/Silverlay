@@ -443,3 +443,57 @@ def test_lifting_exposure_or_shadows_keeps_brightening_a_shaded_subject(monkeypa
                 center = engine.render(doc, p)[29, 45]
                 measured.append(center @ np.array([.2126, .7152, .0722]))
             assert np.all(np.diff(measured) > 0.), (key, level, name, measured)
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_dark_raw_grade_separates_neutral_steps_without_changing_black_or_a_lamp(monkeypatch, key):
+    ramp = np.linspace(0., .48, 220, dtype="f4")
+    image = np.broadcast_to(ramp[None, :, None], (96, 220, 3)).copy()
+    image[:9, 30:63] = .998
+    doc = document(image)
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    p = parameters(key, 100)
+    developed = engine.render(doc, p)
+    doc.metadata["raw"] = True
+    corrected = engine.render(doc, p)
+    assert .018 < (corrected[45] - developed[45]).mean() < .105
+    assert np.max(np.ptp(corrected, axis=2)) < 2e-6
+    assert np.min(np.diff(corrected[45, :, 0])) > 0.
+    assert corrected[:, 0].max() == 0.
+    assert .99 < corrected[3, 35].min() and corrected.max() < .999
+    np.testing.assert_allclose(engine.render(doc, parameters(key, 50)),
+                               .5 * (engine.render(doc, {}) + corrected), atol=2e-6)
+
+
+@pytest.mark.parametrize("bounds", [(.60, .96), (.16, .17), (.0, .02)])
+def test_raw_grade_leaves_bright_frames_flat_fields_and_empty_shadows_alone(bounds):
+    rgb = np.broadcast_to(np.linspace(*bounds, 185, dtype="f4")[None, :, None], (112, 185, 3))
+    doc = document(rgb)
+    for direction in auto_grade.DIRECTIONS.values():
+        assert auto_grade._measure(rgb, None, None, direction, {"raw": True}, doc).lift == 0.
+
+
+def test_raw_curve_meters_noise_at_the_reference_exposure_and_obeys_user_controls(monkeypatch):
+    # A dark capture can cross the noise threshold while the photographer
+    # moves the exposure slider. This must not disable the tonal allowance.
+    pixels = np.broadcast_to(np.linspace(.04, .45, 164, dtype="f4")[None, :, None], (112, 164, 3))
+    doc = document(pixels)
+    doc.metadata.update(raw=True, iso_speed=3200.)
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    threshold = float(auto_grade._lab(doc.rgb)[..., 0].mean()) * 2.**(.75 / 3.)
+    monkeypatch.setattr(auto_grade, "_chroma_noise", lambda lab, *args: float(lab[..., 0].mean() > threshold))
+    d = auto_grade.DIRECTIONS["auto_air"]
+    readings, allowance, noise = [], [], []
+    for ev in np.arange(0, 1.51, .1):
+        layer = engine.render(doc, {"exposure": float(ev)})
+        stats = auto_grade._measure(layer, None, None, d, doc.metadata, doc)
+        allowance.append(stats.lift)
+        noise.append(stats.noise)
+        result = engine.render(doc, {"exposure": float(ev), **parameters("auto_air", 100)})
+        readings.append(result[52, 88].mean())
+    assert set(noise) == {0., 1.}
+    assert min(allowance) > .15 and np.ptp(allowance) == 0.
+    assert min(np.diff(readings)) > 0.
+    monkeypatch.setattr(auto_grade, "_chroma_noise", lambda *args: 1.)
+    noisy = auto_grade._measure(pixels, None, None, d, doc.metadata, doc)
+    assert 0 < noisy.lift < .5 * min(allowance)

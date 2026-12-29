@@ -110,6 +110,7 @@ class Scene:
     structure: np.ndarray | None
     noise: float
     fill: float
+    lift: float
 
 
 def _structure(light, coverage, strength):
@@ -162,6 +163,38 @@ def _chroma_noise(lab, valid, metadata):
     return sensitivity * _ramp(chroma, .003, .007) * _ramp(relative, .55, .85)
 
 
+def _raw_lift(linear, reference, valid, protection, direction, metadata):
+    """Budget a display curve for a dark, unnormalised camera decode.
+
+    Work from the as-shot exposure. Recomputing this allowance on the
+    edited layer could undo the photographer's exposure or shadow edits.
+    """
+    base_lab = _lab(linear)
+    light = base_lab[..., 0]
+    low, median, upper, high = np.percentile(light[valid], [4, 50, 85, 96])
+    # Broad tones dominate the key. Single lamps in a dark restaurant
+    # do not define diffuse white. Leave a flat field or lens cap alone.
+    key = .28 * median + .52 * upper + .20 * high
+    room = 2.35 * max(0., .69 - key)
+    signal = _ramp(high - low, .105, .32) * _ramp(upper, .13, .29)
+    if not signal:
+        return 0.
+    if protection is not None:
+        subject = valid & (cv2.resize(protection, valid.shape[::-1], interpolation=cv2.INTER_AREA) > .78)
+        if subject.sum() >= 32:
+            # Require independent support for extra fill. A dark object
+            # against the sky may be an intentional silhouette.
+            ratio = np.median(light[subject]) / high
+            deep = 1. - _ramp(ratio, .22, .49)
+            if deep:
+                room += .55 * deep * _shade(reference, valid, protection)
+    # Meter noise at the same exposure as the key. A positive exposure
+    # edit raises the noise floor too. It must not switch off the lift.
+    noise = _chroma_noise(base_lab, valid, metadata)
+    response = .72 + 1.62 * direction.mid
+    return .54 * min(.91, float(room)) * signal * response * (1. - .63 * noise)
+
+
 def _measure(rgb, alpha, protection, direction, metadata, source=None):
     small, coverage = _proxy(rgb, alpha, 320)
     size = small.shape[1::-1]
@@ -171,7 +204,15 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     linear = engine.srgb_to_linear(small)
     lab = _lab(linear)
     noise = _chroma_noise(lab, valid, metadata)
-    fill = _shade(small, valid, protection, source) * (1. - .57 * noise)
+    lift = 0.
+    reference = None
+    if source is not None and (protection is not None or metadata.get("raw")):
+        original, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
+        if original.shape[:2] == valid.shape:
+            reference = engine.linear_to_srgb(original)
+            if metadata.get("raw"):
+                lift = _raw_lift(original, reference, valid, protection, direction, metadata)
+    fill = _shade(small, valid, protection, reference) * (1. - .57 * noise)
     light, a, b = lab[valid].T
     low, median, upper, top = np.percentile(light, [5, 50, 83, 98])
     dark = 1. - _ramp(.74 * median + .26 * upper, .27, .53)
@@ -199,7 +240,7 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
                  float(da) * direction.neutral, float(db) * direction.neutral,
-                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill)
+                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill, lift)
 
 
 def _tile(rgb, guard, d, scene, structure):
@@ -225,6 +266,11 @@ def _tile(rgb, guard, d, scene, structure):
         # Apply one smooth global bend. The measurement never becomes
         # a bright outline around the confidence map.
         target += weight * scene.fill * (.56 + .64 * d.mid) * (1. - light) ** 2
+    if scene.lift:
+        # The slope stays positive over [0, 1]. Raise diffuse tones with
+        # a gentle toe and let the correction die out at specular white.
+        lift = scene.lift * target * (1. - target * target) ** 2 * np.minimum(1., light * 7.)
+        target += lift
     palette = 1. - .83 * guard
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
     sat = d.chroma + d.saturation[0] * green + d.saturation[1] * blue + d.saturation[2] * red
@@ -236,6 +282,10 @@ def _tile(rgb, guard, d, scene, structure):
     reduce = palette + (.19 + .43 * follow) * guard
     gain = (1. + np.where(sat < 0., reduce, palette) * sat) / np.sqrt(1. + angle * angle)
     gain *= 1. + .38 * (1. - .65 * scene.noise) * (target - light) / np.maximum(light, .001)
+    if scene.lift:
+        # Avoid grey shadows after a substantial lift. Noise should not
+        # receive the same extra chroma as coherent material colour.
+        gain *= 1. + .46 * (1. - scene.noise) * lift / np.maximum(light, .04)
     mix = np.clip((light - .26) / .57, 0., 1.)
     mix *= mix * (3. - 2. * mix)
     strength = 4. * weight * palette * scene.colour * (1. - .32 * scene.vivid)

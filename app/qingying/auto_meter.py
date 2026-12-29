@@ -84,7 +84,7 @@ def _protection(source):
         return None
 
 
-def _shade(rgb, valid, protection, source=None):
+def _shade(rgb, valid, protection, reference=None):
     """Estimate fill from the gap between subject and ambient highlights.
 
     An upper quantile allows lit skin to veto a lift even with deep shadows
@@ -106,12 +106,9 @@ def _shade(rgb, valid, protection, source=None):
     # Measure the gap once against the unedited subject. Reclassifying a
     # scene as the photographer raises exposure can cancel the edit.
     change = 0.
-    if source is not None:
-        base, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
-        if base.shape[:2] == valid.shape:
-            base = engine.linear_to_srgb(base)
-            change = float(np.median((rgb[foreground] - base[foreground]) @ _Y))
-            rgb = base
+    if reference is not None:
+        change = float(np.median((rgb[foreground] - reference[foreground]) @ _Y))
+        rgb = reference
     subject = float(np.percentile(rgb[foreground] @ _Y, 85))
     background = float(np.percentile(rgb[ambient] @ _Y, 95))
     difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
