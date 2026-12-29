@@ -413,3 +413,15 @@ street scenes, the garden, backlit trees and metal against dark fabric.
 The 15 RAW previews still have seven isolated new peaks on 6645, 1955
 and 1974, down from 9,162. The metering proxy can miss tiny reflections.
 74 tests passed across automatic metering and RAW balance.
+
+A second pass selects one actual pixel per horizontal band (up to 128)
+before the proxy reduction. The extra pixels affect only the shoulder.
+Across the same 37 previews, all seven remaining new peaks disappeared.
+The largest mean RGB change relative to f51ac80 was under 0.002 codes out
+of 255. Inspected matched crops at the flowers in 6645, white facade in
+1955 and roof through branches in 1974. At native size, only c4 changed
+of the six JPEGs, with no new peaks or blacks. These are counts for
+these files and strength 85, without further edits, not a general guarantee
+of zero clipping. 78 tests passed. On this Linux CPU, the median time for
+`_pinpoints` alone on w1 over ten warm calls was 0.76 ms at 733×1100,
+2.20 ms at 1200×1800 and 14.49 ms at 2944×4416.

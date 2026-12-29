@@ -80,7 +80,25 @@ def white_balance(doc):
     return _cast(*_sample(doc))
 
 
-def _reserve_highlights(samples, patch, strength):
+def _pinpoints(doc):
+    """One actual peak per band, before a small light is averaged away.
+
+    Use this evidence only for the shoulder. A hot pixel must never set
+    the exposure, contrast or neutral of the whole photograph.
+    """
+    rows = (doc.height + 127) // 128
+    peaks = []
+    for top in range(0, doc.height, rows):
+        band = doc.rgb[top:top + rows]
+        if doc.alpha is not None:
+            valid = doc.alpha[top:top + rows] >= .98
+            band = np.where(valid[..., None], band, 0.)
+        y, x = divmod(int(band.argmax()) // 3, doc.width)
+        peaks.append(band[y, x].copy())
+    return np.array(peaks)
+
+
+def _reserve_highlights(samples, patch, strength, peaks):
     """Check the final editable stack on a small set of measured highlights.
 
     A linear shoulder alone cannot budget for the later display contrast,
@@ -90,7 +108,8 @@ def _reserve_highlights(samples, patch, strength):
     from . import recipe
     count = min(128, len(samples))
     rows = np.argpartition(samples, -count, axis=0)[-count:].ravel()
-    highlights = engine.Document("", samples[rows][None])
+    measured = np.concatenate((samples[rows], peaks))
+    highlights = engine.Document("", measured[None])
     params = recipe.default_params()
     # Match the final editable slider precision in analysis.analyze_document.
     params.update({key: round(float(value), 2 if key == "exposure" else 1)
@@ -170,6 +189,8 @@ def balance(doc, strength):
                  shadows=shadows * s, highlights=-9. * _ramp(p95, .69, .96) * s,
                  blacks=blacks, whites=3. * top_room * s,
                  highlight_rolloff=rolloff * s, vibrance=(7. - 6. * vivid) * s)
-    if projected > .84 and s:
-        _reserve_highlights(samples, patch, s)
+    if s:
+        peaks = _pinpoints(doc) if linear is not doc.rgb else samples[:0]
+        if projected > .84 or peaks.max(initial=0.) * 2. ** (exposure * s) > .64:
+            _reserve_highlights(samples, patch, s, peaks)
     return patch, confidence

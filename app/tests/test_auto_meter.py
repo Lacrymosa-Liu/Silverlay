@@ -181,3 +181,26 @@ def test_scarce_near_black_detail_survives_on_a_light_background(strength):
     assert strip[0] == 0.
     assert np.rint(strip[1] * 255.) >= 1.
     assert (np.diff(strip) > 0).all()
+
+
+@pytest.mark.parametrize("point", [[.976, .971, .948], [.99, .20, .11], [.76, .04, .994]])
+def test_tiny_reflections_affect_only_the_shoulder(point):
+    rgb = ramp(.19, .49, (532, 1640))
+    before = balance(frame(rgb))["patch"]
+    rgb[305, 1108] = point
+    doc = frame(rgb)
+    after = balance(doc)["patch"]
+    assert after["highlight_rolloff"] > before["highlight_rolloff"]
+    assert {k: v for k, v in after.items() if k != "highlight_rolloff"} == {
+        k: v for k, v in before.items() if k != "highlight_rolloff"}
+    assert .93 < engine.render(doc, after)[305, 1108].max() < .998
+
+
+def test_hidden_reflections_do_not_influence_the_shoulder():
+    rgb = ramp(.17, .46, (572, 1630))
+    alpha = np.ones(rgb.shape[:2], "f4")
+    alpha[201:231, 580:630] = 0.
+    before = balance(frame(rgb, alpha=alpha))["patch"]
+    rgb[210, 610] = [1., 1., 1.]
+    after = balance(frame(rgb, alpha=alpha))["patch"]
+    assert before == after
