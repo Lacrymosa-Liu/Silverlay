@@ -156,6 +156,23 @@ def test_repeated_suit_stripes_touching_hair_cannot_seed_an_extension(monkeypatc
     np.testing.assert_allclose(out, woven, atol=2e-5)
 
 
+@pytest.mark.parametrize('case', ['alone', 'neighbour', 'darker', 'woven', 'brief', 'strong'])
+def test_isolated_bright_tip_must_stand_out_on_light_fabric(case):
+    y, x = np.indices((88, 171), np.float32)
+    q = np.column_stack((np.arange(19, 154), np.full(135, 44.))).astype(np.float32)
+    base = 106. if case == 'darker' else 193.
+    gray = np.full_like(y, base)
+    gray += (52. if case == 'strong' else 20.)*np.exp(-.5*((y-44.)/.92)**2)
+    if case != 'alone':
+        gray += 47.*np.exp(-.5*((y-36.-.8*np.sin(x/8.))/1.15)**2)
+    if case not in ('alone', 'neighbour'):
+        end = 28 if case == 'brief' else 116
+        gray += (x < end)*42.*np.exp(-.5*((y-53.)/1.6)**2)
+    rgb = np.repeat(gray[..., None], 3, axis=2)/255.
+    assert (stray_textile.exposed(rgb, gray, q, -1) is None) == (case == 'woven')
+    assert stray_textile.exposed(rgb, gray, q, 1) == slice(None)
+
+
 @pytest.mark.parametrize('mode', ['smooth', 'cross', 'short', 'rib', 'edge', 'blue'])
 def test_specular_weave_accepts_only_an_independent_crossing(mode):
     y, x = np.indices((342, 349), np.float32)

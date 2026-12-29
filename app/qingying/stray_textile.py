@@ -38,7 +38,23 @@ def _embellished(rgb, q):
 
 def exposed(rgb, gray, q, sign):
     """Return one safe stretch of a crossing, or veto an ambiguous thread."""
-    if sign > 0 or not _embellished(rgb, q):
+    if sign > 0:
+        return slice(None)
+    x, y = np.rint(q).astype(int).T
+    if np.median(gray[y, x]) > 155.:
+        # Pale ends interleave with the highlights of a light weave. The
+        # individual ridges can be thin and well measured, but none stands
+        # out from both banks. A single parallel hair is insufficient.
+        normal = stray_lines.normals(q, 4.)
+        strip = stray_lines.sample(gray, q, normal, np.arange(-16, 17))
+        banks = np.stack((strip[:, :13], strip[:, 20:]), axis=1)
+        level = np.median(banks)
+        if level > 140. and np.median(strip[:, 16])-level < .5*(255.-level):
+            wide = .5*(banks[:, :, 1:]+banks[:, :, :-1])
+            bright = wide.max(2) > strip[:, 16:17]-3.
+            if bright.all(1).mean() > .20 and bright.any(1).mean() > .72:
+                return
+    if not _embellished(rgb, q):
         return slice(None)
     if len(q) < 80:
         return
