@@ -241,7 +241,7 @@ def trace(gray, domain, min_length):
         yield xy, sign
 
 
-def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False):
+def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False, fragments=False):
     """Report the largest qualifying length for independent downstream gates.
 
     A resampled path may contain interpolated gaps. Its length alone cannot
@@ -249,6 +249,8 @@ def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False):
     count and chord constraints when sharing a graph between two searches.
     In the paired body search a hook may double back toward its start.
     A chord between two interior points may then supply the span instead.
+    Fragments use direct reciprocal links only. A brief sparse fragment
+    must be independently verified at a second scale by the caller.
     """
     if min(gray.shape) <= 12:
         return
@@ -258,8 +260,10 @@ def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False):
     if peaks is None:
         return
     points = np.column_stack((peaks[2], peaks[3], peaks[6]))
-    groups = _chains(_links(peaks, gray.shape))
-    for line in _join([points[g] for g in groups], gray, domain, 22):
+    groups = [points[g] for g in _chains(_links(peaks, gray.shape))]
+    if not fragments:
+        groups = _join(groups, gray, domain, 22)
+    for line in groups:
         if len(line) < .6*min_length:
             continue
         chord = np.linalg.norm(line[-1, :2]-line[0, :2])
@@ -271,7 +275,7 @@ def measured_traces(gray, domain, min_length, *, fine_sign=None, bends=False):
         # treated as permission to continue. Validate the resampled path.
         q = line[:, :2]
         distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
-        if distance[-1] < min_length or len(line) < .64*distance[-1]:
+        if distance[-1] < min_length or len(line) < (.60 if fragments else .64)*distance[-1]:
             continue
         along = np.arange(0., distance[-1]+.001)
         xy = np.column_stack([np.interp(along, distance, axis) for axis in q.T]).astype(np.float32)

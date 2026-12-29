@@ -489,6 +489,7 @@ def _shield_glints(rgb, gray, material, paths, size):
 def _tangles(rgb, gray, masks, size):
     material, xx, yy, distance = masks
     body, shadow = material == _BODY, material == _POSSIBLE_BODY
+    seeds = []
     for line in stray_tangle.pairs(rgb, gray, body, shadow, xx, yy, distance, size):
         local, pixels = material, None
         reach = max(3.8, 2.4*line.sigma+1.5)
@@ -502,7 +503,15 @@ def _tangles(rgb, gray, masks, size):
             local[pixels] = _BODY
         path = _stroke(line, local, size, rgb, gray, _BODY, True, trim=True, wisp=True)
         if path is not None:
+            start = np.argmin(np.linalg.norm(line.points-path.points[0], axis=1))
+            section = slice(start, start+len(path.points))
+            seeds.append(replace(line, points=path.points, normal=line.normal[section],
+                                 reliable=line.reliable[section]))
             yield path, pixels
+    for line in stray_tangle.branches(rgb, gray, body, seeds, size):
+        path = _stroke(line, material, size, rgb, gray, _BODY, True, trim=True, wisp=True)
+        if path is not None:
+            yield path, None
 
 
 def _additional(tangles, active, material, gray, size):

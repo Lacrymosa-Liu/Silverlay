@@ -3,17 +3,18 @@
 A strand can curve through another strand before reaching either the hair
 mask or an existing anchor. Use mutual support only for independently
 exposed ridges. In particular, two fragments on one rail cannot support
-each other, and these observations cannot seed further searches.
+each other. A verified pair can witness a short crossing arm at two
+scales. No arm can support another.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import cv2
 import numpy as np
 
-from . import stray_lines
+from . import stray_follow, stray_lines, stray_links
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ def _hook(normal):
     return np.ptp(angle) > 2.1 and abs(acceleration).max() < .63
 
 
-def _measure(rgb, gray, xy, horizontal, vertical, near):
+def _evidence(rgb, gray, xy):
     q = stray_lines._smooth(xy, 1.15)
     n = stray_lines.normals(xy, 3.35)
     turn = np.linalg.norm(n[8:]-n[:-8], axis=1)
@@ -61,9 +62,22 @@ def _measure(rgb, gray, xy, horizontal, vertical, near):
     skew = np.median(abs(close[:, 0]-close[:, 1]))
     height = np.median(close.min(1))/power
     sigma = math.sqrt(-.5/math.log(1.-min(.82, levels[0]/power)))
-    thin = sigma < 1.07
-    if tight and (not thin or signal < 3.8 or clear.mean() < .86):
+    if tight and (sigma >= 1.07 or signal < 3.8 or clear.mean() < .86):
         return
+    left, mid, right = stray_lines.sample(rgb, q, n, [-3., 0., 3.]).transpose(1, 0, 2)
+    colour = np.median(.5*(left+right)-mid, axis=0)*255.
+    line = stray_lines.Profile(q, n, 1., power, sigma, signal, grain, variation, skew, 0., clear)
+    return line, turn, height, colour, levels[-1]
+
+
+def _measure(rgb, gray, xy, horizontal, vertical, near):
+    found = _evidence(rgb, gray, xy)
+    if found is None:
+        return
+    line, turn, height, colour, _ = found
+    sigma, power = line.sigma, line.contrast
+    signal, skew, clear = line.signal, line.skew, line.reliable
+    thin = sigma < 1.07
     if thin:
         # A narrow, steep-sided peak can bend tightly in a tangle.
         ordinary = (clear.mean() >= .77 and height >= .61 and skew <= .34*power
@@ -80,11 +94,8 @@ def _measure(rgb, gray, xy, horizontal, vertical, near):
                          power > 22. or clear.mean() < .65 or height < .46 or
                          skew > .50*power or signal < 2.65 or turn.max() > .58):
         return
-    left, mid, right = stray_lines.sample(rgb, q, n, [-3., 0., 3.]).transpose(1, 0, 2)
-    colour = np.median(.5*(left+right)-mid, axis=0)*255.
     if colour.min() < .35*power or np.ptp(colour) > (.42 if thin else .74)*power:
         return
-    line = stray_lines.Profile(q, n, 1., power, sigma, signal, grain, variation, skew, 0., clear)
     return _Run(line, near, vertical, thin, not ordinary)
 
 
@@ -199,6 +210,117 @@ def pairs(rgb, gray, body, shadow, horizontal, vertical, distance, size):
                 paired.update((i, j))
     for i in sorted(paired):
         yield runs[i].line
+
+
+def _branch(rgb, gray, xy, body, seeds, reach):
+    """A broken arm must resemble one of the *original* pair, on bare skin."""
+    found = _evidence(rgb, gray, xy)
+    if found is None:
+        return
+    line, turn, height, colour, far = found
+    power = line.contrast
+    if (turn.max() > .56 or height < .43 or line.signal < 2.8 or power < 6.5
+            or line.reliable.mean() < .69 or line.skew > .51*power
+            or not .25*power < far < 1.48*power or colour.min() < .35*power):
+        return
+    p = line.points
+    lo, hi = p.min(0)-reach, p.max(0)+reach
+    best, match = reach, None
+    for seed in seeds:
+        q = seed.points
+        if np.any(q.max(0) < lo) or np.any(q.min(0) > hi):
+            continue
+        d = np.linalg.norm(p[:, None]-q, axis=2)
+        i, j = np.unravel_index(np.argmin(d), d.shape)
+        if d[i, j] < best:
+            best = d[i, j]
+            match = seed, i, j, np.median(d.min(1))
+    if match is None:
+        return
+    seed, i, j, separation = match
+    if (separation < 2.5 or abs(line.normal[i] @ seed.normal[j]) > .98
+            or abs(line.sigma-seed.sigma) > .43
+            or not .4*seed.contrast < power < 1.85*seed.contrast):
+        return
+    x, y = np.rint(np.linspace(p[i], seed.points[j], 19)).astype(int).T
+    if not body[y, x].all():
+        return
+    if np.ptp(colour) > .45*power:
+        # The red channel on warm skin can have much less contrast.
+        # Verify the same imbalance on the witnessed hair.
+        left, mid, right = stray_lines.sample(
+            rgb, seed.points, seed.normal, [-3., 0., 3.]).transpose(1, 0, 2)
+        reference = np.median(.5*(left+right)-mid, axis=0)*255.
+        if abs(reference/seed.contrast-colour/power).max() > .24:
+            return
+    return line
+
+
+def _finish(gray, body, line):
+    """Avoid leaving a broken end just beyond the common two-scale run."""
+    q, reliable = line.points, line.reliable
+    limit = min(32, len(q))
+    for step, tail, normal, good in stray_follow.follow(gray, body, line, 1., limit):
+        if good.mean() < .82:
+            continue
+        left, core, right = stray_lines.sample(gray, tail, normal, [-3., 0., 3.]).T
+        peak = np.median(.5*(left+right)-core)
+        if not .38*line.contrast < peak < 1.7*line.contrast:
+            continue
+        q = np.concatenate((q[::step], tail))[::step]
+        reliable = np.concatenate((reliable[::step], good))[::step]
+    if len(q) == len(line.points):
+        return line
+    return replace(line, points=q, reliable=reliable, normal=stray_lines.normals(q, 2.9))
+
+
+def branches(rgb, gray, body, seeds, size):
+    """Re-check direct, unjoined arms beside a verified pair at two scales."""
+    if not 2 <= len(seeds) <= 48:
+        return
+    points = np.concatenate([p.points for p in seeds])
+    radius = int(np.clip(.11*size, 32, 82))
+    x, y = np.maximum(0, np.floor(points.min(0)-radius-12)).astype(int)
+    u, v = np.ceil(points.max(0)+radius+13).astype(int)
+    box = np.s_[y:v, x:u]
+    origin = np.float32([x, y])
+    nearby = np.zeros(gray[box].shape, np.uint8)
+    paths = [np.rint(p.points-origin).astype(np.int32) for p in seeds]
+    cv2.polylines(nearby, paths, False, 1)
+    zone = cv2.dilate(nearby, np.ones((2*radius+1,)*2, np.uint8))
+    search = body[box] & (zone > 0)
+    confirmed = np.zeros_like(nearby)
+    minimum = max(18., .028*size)
+    clearance = None
+    for scale in (None, 1.):
+        curves = stray_lines.measured_traces(gray[box], search, minimum,
+                                             fine_sign=scale, fragments=True)
+        for xy, sign, _ in curves:
+            if sign < 0 or len(xy) > min(110., .19*size):
+                continue
+            ix, iy = np.rint(xy).astype(int).T
+            if scale and confirmed[iy, ix].mean() < .48:
+                continue
+            line = _branch(rgb, gray, xy+origin, body, seeds, min(8., .017*size))
+            if line is None:
+                continue
+            if scale:
+                line = _finish(gray, body, line)
+                # Cutting a little piece out of a longer strand touching
+                # jewellery can leave a pair of conspicuous loose ends.
+                if clearance is not None:
+                    x, y = np.rint(line.points-origin).astype(int).T
+                    if (x.min() < 0 or y.min() < 0 or x.max() >= clearance.shape[1] or
+                            y.max() >= clearance.shape[0] or clearance[y, x].min() < 4.):
+                        continue
+                yield line
+            else:
+                cv2.polylines(confirmed, [np.rint(xy).astype(np.int32)], False, 1, 2)
+        if not confirmed.any():
+            return
+        if scale is None:
+            n = int(np.clip(round(.012*size), 4, 10))
+            clearance = stray_links.distance(rgb[box], gray[box], body[box], n)
 
 
 def bridge(line, body, shadow, size, reach):

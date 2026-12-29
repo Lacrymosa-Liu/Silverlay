@@ -187,3 +187,53 @@ def test_weak_pair_detection_with_grain_and_an_oblique_gradient(case):
         assert min(len(p.points) for p in paths) > 70
     else:
         assert not paths
+
+
+@pytest.mark.parametrize('case', ['arm', 'lone', 'barrier', 'tiny', 'parallel',
+                                   'wide', 'tinted', 'remote', 'bright', 'jewel'])
+def test_direct_arm_needs_two_scale_support_and_cannot_cut_a_link(case):
+    y, x = np.indices((229, 277), np.float32)
+    body = np.ones_like(y, bool)
+    t = np.arange(61., 187., dtype=np.float32)
+    q = np.column_stack((np.full_like(t, 128.), t))
+    r = np.column_stack((88.+.14*(t-120.), t))
+
+    def profile(p):
+        return stray_lines.Profile(p, stray_lines.normals(p, 2.35), 1., 24., .95,
+                                   6., .9, 1., 2., 0., np.ones(len(p), bool))
+
+    seeds = [profile(q), profile(r)]
+    a, b = x-132., y-130.
+    if case == 'remote':
+        a -= 13.
+    if case == 'barrier':
+        body[:, 130] = False
+    if case == 'lone':
+        seeds = seeds[:1]
+    slope = .995 if case == 'parallel' else .6
+    co = np.sqrt(1.-slope*slope)
+    along, off = a*co-b*slope, a*slope+b*co
+    first = (abs(y-125) < 63)*np.exp(-.5*((x-128.)/.95)**2)
+    second = (abs(y-125) < 63)*np.exp(-.5*((x-88.-.14*(y-120.))/.95)**2)
+    length = 10 if case == 'tiny' else 48
+    sigma = 2. if case == 'wide' else .95
+    short = ((along >= 0) & (along < length))*np.exp(-.5*(off/sigma)**2)
+    if case == 'bright':
+        short = -short
+    channels = np.float32([1.1, .75, .1] if case == 'tinted' else [1., 1., 1.])
+    rgb = np.float32([180., 142., 114.])-24*(first+second)[..., None]
+    rgb -= np.float32(22.*short[..., None]*channels)
+    if case == 'jewel':
+        metal = abs(x-162) < 17
+        rgb[metal & (abs(y-84) < 5)] = 52.
+        rgb[metal & (abs(y-84) < 2) & (np.mod(x, 6) < 4)] = 248.
+    gray = rgb @ np.float32([.299, .587, .114])
+    arms = list(stray_tangle.branches(rgb/255., gray, body, seeds, 460.))
+    if case == 'arm':
+        assert len(arms) == 1
+        arm = arms[0]
+        assert len(arm.points) == len(arm.reliable) == len(arm.normal) > 36
+        ix, iy = np.rint(arm.points).astype(int).T
+        assert np.median(abs(off[iy, ix])) < .65
+    else:
+        assert not arms
