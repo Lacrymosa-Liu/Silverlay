@@ -845,3 +845,49 @@ previews, recipe reloads, undo/redo and native PNG pixels. They used
 dev18/001 and dev18/002 at silk 100, dev18/006 at silk 50,
 challenge8/004 at silk 100 and protected/011 at part fill 65. The eight
 isolated lustre PNGs matched the 995a24d run byte for byte.
+
+### Rejoining a group of disrupted strands
+
+Individual crests alone left short, overlapping wisps in the blond
+crown and the loose brown forelock. Predict two bands along the existing
+curved lock on a grid tied to face scale. Pool unsigned directions, use
+the projected midpoint to follow a bend, check room against the native
+matte and give priority to crests sustained by the two nearby samples.
+The local phase correlation limits amplitude compensation. Only borrow
+from the photographed lock, leaving the broad light and the finest
+fibres out of these bands. Account for any same-sign repair already
+applied by the single crossing pass.
+
+The new test `test_silk_repairs_a_group_at_viewing_scale_without_losing_its_profile`
+superimposes 22 light and dark wavy components on known fibres, a curved
+base and a wider reflection. Report RMS L* error after a Gaussian with
+σ = 1.7 × scale. In the last two columns, project the native residual on
+the true base and fine pattern at 100. A value of 0 means no net gain
+or loss in that component.
+
+| Scale | Input | 5054aab 100 | New 50 | New 100 | Base | Fine |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| .68 | 1.759 | 1.552 | 1.603 | 1.480 | −.005 | −.028 |
+| 1 | 1.782 | 1.586 | 1.675 | 1.583 | −.015 | −.045 |
+| 2.5 | 1.812 | 1.452 | 1.244 | .858 | .090 | −.014 |
+| 3.7 | 1.788 | 1.381 | 1.160 | .810 | .163 | −.012 |
+
+The two larger-scale cases failed on 5054aab. At scale 1 the new pass
+barely helps on this pattern. At 3.7 it still reinforces some of the
+underlying profile. The pattern is a controlled diagnostic. Judge the
+look from unaltered portraits as well.
+
+A second test forces an off-grid tile origin at scales 1.8 and 3.7.
+Without horizontal grid alignment the maximum RGB errors were .01661
+and .01297 on a 0–1 scale. Both aligned runs passed at .00001. Six
+additional four-tile checks on reflected native hair crops, with holes
+in the matte and scales .68–3.7, differed from single-tile output by
+at most .0000006.
+
+For the 128 single-line trials per scale, core L* error, shoulder
+P97 and high-pass correlation became 6.599, 3.741, .560 at scale 1
+and 5.563, 5.147, .575 at 2.8. The first profile prototype raised the
+scale-1 shoulder measure to 3.973. Accounting for the signed correction
+and protecting the footprint reduced that cost, though both scales are
+still slightly above the single-line baseline. All 342 CPU hair tests
+passed including the new group and tile checks.

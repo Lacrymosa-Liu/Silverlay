@@ -893,6 +893,165 @@ def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
     return gap * (.14 + .78 * disorder)
 
 
+def _profile_step(scale):
+    """Keep the profile grid near one cell per lock sample."""
+    if scale >= 3.24:
+        return 4
+    return 2 if scale >= 1.62 else 1
+
+
+def _profile_intent(field, mask, unit, disorder, texture, envelope):
+    """Require visible disarray inside a stable, resolved family of locks."""
+    tx, ty, confidence = field
+    radius = round(13. * unit)
+
+    def mean(a):
+        return cv2.boxFilter(a, -1, (2 * radius + 1,) * 2)
+
+    # Compare axes using double angles. A large turn is legitimate even
+    # when individual strands disagree locally. A near-constant direction
+    # rarely needs any work beyond the repair of individual crossings.
+    level = mean(confidence)
+    agreement = cv2.magnitude(mean(confidence * (tx * tx - ty * ty)),
+                              mean(2. * confidence * tx * ty)) / (level + .002)
+    steady = view.smooth((agreement - .70) / .20) * view.smooth((level - .18) / .22)
+    spread = view.smooth((.999 - agreement) / .049)
+    spread = np.maximum(.13 + .87 * spread, .85 * view.smooth((level - .49) / .24))
+    busy = view.smooth((mean(disorder) - .06) / .27)
+    # A few highlights cannot establish a whole patch of frizz.
+    detail = mean(np.minimum(abs(texture), 4.5))
+    body = mean(abs(envelope))
+    resolved = view.smooth((detail - .59) / 1.22)
+    resolved *= view.smooth((detail - .31 * body) / (.41 * body + .14))
+    active = steady * resolved * np.sqrt(busy * spread) * view.smooth((confidence - .06) / .19)
+    active = cv2.GaussianBlur(active, (0, 0), 1.68 * unit)
+    return active * view.smooth((mean(mask) - .62) / .34) * view.smooth((mask - .58) / .39)
+
+
+def _follow_profile(field, mask, unit, bands, room):
+    """Borrow two spatial bands from within the same curved lock."""
+    tx, ty, coherence = field
+    axes = np.dstack((tx * tx, tx * ty, coherence, mask))
+    sample = np.dstack((*bands, mask, coherence))
+    sums = [.56 * b for b in bands]
+    totals = [.56, .56]
+    near = []
+    for distance in (2.56, 5.6, 9.8, 15.45):
+        span = distance * unit
+        inside = view.smooth((room - span - .5) / 2.)
+        for sign in (-1., 1.):
+            # Project the incoming tangent onto the axis at the midpoint.
+            # Interpolating signed directions can cancel at a sign flip.
+            step = sign * span
+            u, r, c, cover = cv2.split(_shift(axes, .5 * step * tx, .5 * step * ty))
+            a, b = u * tx + r * ty, r * tx + (1. - u) * ty
+            norm = cv2.magnitude(a, b)
+            reach = step / np.maximum(.46, norm)
+            first, second, m, k = cv2.split(_shift(sample, reach * a, reach * b))
+            if len(near) < 2:
+                near.append((first, second))
+            valid = inside * view.smooth((norm - .69) / .28)
+            valid *= view.smooth((np.minimum(cover, m) - .62) / .33)
+            valid *= .20 + .80 * view.smooth((np.minimum(c, k) - .07) / .29)
+            for i, value in enumerate((first, second)):
+                # The narrower profile has a shorter predictable span.
+                if i == 0 and distance > 11.:
+                    continue
+                weight = valid * (1. - distance / (17., 31.)[i])
+                sums[i] += weight * value
+                totals[i] = totals[i] + weight
+    result = np.zeros_like(mask)
+    for i, band in enumerate(bands):
+        radius = round((6.1, 9.)[i] * unit)
+
+        def mean(x):
+            return cv2.boxFilter(x, -1, (2 * radius + 1,) * 2)
+
+        prediction = sums[i] / totals[i]
+        power, fitted = mean(band * band), mean(prediction * prediction)
+        # Stay close to the actual local amplitude and phase. An existing
+        # crest sustained on both sides gets priority over a long estimate.
+        corr = mean(band * prediction) / np.sqrt((power + .15) * (fitted + .15))
+        trust = view.smooth((totals[i] - .82) / 2.) * (.30 + .70 * view.smooth((corr - .05) / .57))
+        rms = np.sqrt(power + .23)
+        scale = rms / np.sqrt(fitted + .23)
+        gain = 1. + np.clip(scale - 1., -.08, .42) * corr * corr
+        lower = np.minimum(band * near[0][i], band * near[1][i])
+        intact = view.smooth((lower - .13 * power) / (.72 * power + .3))
+        aligned = view.smooth((band * prediction - .08 * power) / (.59 * power + .3))
+        delta = np.clip(gain * prediction - band, -1.68 * rms, 1.68 * rms)
+        delta *= 1. - .82 * intact * (.64 + .36 * aligned)
+        result += trust * (delta - mean(delta))
+    return result
+
+
+def _profile_delta(y, mask, scale, field, bridge, disorder):
+    """Rejoin interrupted groups without replacing individual fibres or light."""
+    if not np.any(disorder > .06):
+        return np.zeros_like(mask)
+    detail = abs(y - cv2.GaussianBlur(y, (0, 0), max(.82, .945 * scale)))
+    step = _profile_step(scale)
+    unit = max(.83, scale / step)
+    tx, ty, coherence = field
+    footprint = cv2.GaussianBlur(abs(bridge), (0, 0), 2.15)
+    levels = []
+    if step > 1:
+        light = np.dstack((y * mask, bridge * mask, mask, disorder))
+        axes = np.dstack((coherence * (tx * tx - ty * ty), 2. * coherence * tx * ty))
+        for _ in range(step.bit_length() - 1):
+            levels.append(light.shape[:2][::-1])
+            detail = cv2.pyrDown(detail)
+            light = cv2.pyrDown(light)
+            axes = cv2.pyrDown(axes)
+        y, bridge, coverage, disorder = cv2.split(light)
+        denom = np.maximum(.02, coverage)
+        y /= denom
+        bridge /= denom
+        u, v = cv2.split(axes)
+    else:
+        coverage = mask
+        u, v = coherence * (tx * tx - ty * ty), 2. * coherence * tx * ty
+    width = 2 * round(2.34 * unit) + 1
+    u, v = (cv2.boxFilter(z, -1, (width, width)) for z in (u, v))
+    angle = .5 * cv2.phase(u, v)
+    field = np.cos(angle), np.sin(angle), cv2.magnitude(u, v)
+
+    # Keep the native fibres and broad illumination outside the two
+    # predicted bands. Normalize by hair coverage near a part or edge.
+    work = np.dstack((y * coverage, bridge * coverage, coverage))
+
+    def smooth(sigma):
+        data = cv2.GaussianBlur(work, (0, 0), sigma * unit)
+        return data[..., :2] / np.maximum(data[..., 2:], .02)
+
+    fine, middle, broad = (smooth(s) for s in (.925, 2.36, 4.90))
+    whole, correction = cv2.split(fine - broad)
+    active = _profile_intent(field, coverage, unit, disorder, detail, whole)
+    active = np.maximum(active - .004, 0.)
+    left, top, w, h = cv2.boundingRect(np.uint8(active > 0.))
+    if not w:
+        return np.zeros_like(mask)
+    # Include the longest chord and both local statistics windows.
+    halo = round(34. * unit) + 3
+    region = np.s_[max(0, top - halo):top + h + halo, max(0, left - halo):left + w + halo]
+    # A narrow alpha hole may be smaller than a pyramid cell. Measure
+    # available room in the full matte before taking a coarser sample.
+    room = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)[::step, ::step] / step
+    first = (fine[..., 0] - middle[..., 0])[region]
+    bands = first, whole[region] - first
+    axes = tuple(axis[region] for axis in field)
+    delta = np.zeros_like(coverage)
+    delta[region] = _follow_profile(axes, coverage[region], unit, bands, room[region])
+    # A just-repaired crossing must not be corrected twice. Only count
+    # the part of the adjustment with the same sign as the prediction.
+    shared = np.clip(correction, np.minimum(delta, 0.), np.maximum(delta, 0.))
+    delta = 1.25 * active * (delta - shared)
+    for size in reversed(levels):
+        delta = cv2.pyrUp(delta, dstsize=size)
+    guard = view.smooth((mask - .59) / .38) / (1. + np.square(footprint / 1.17))
+    return delta * guard
+
+
 def _detached_heads(matte, frame, rect, landmarks):
     """Exclude large, disconnected hair masses away from this sitter.
 
@@ -967,7 +1126,11 @@ def _flow(lab,mask,scale,values,exclude=None):
             repaired = clean + bridge
             fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
             lock = _lock_relief(clean, target, scale, field, repaired, disorder)
-            delta += silk * resolved * (bridge + fine + lock)
+            profile = _profile_delta(clean, target, scale, field, bridge, disorder)
+            available = np.maximum(0., repaired + fine + lock)
+            profile *= view.smooth((clean - .8) / 5.)
+            profile = np.clip(profile, -.33 * available, .36 * available + .4)
+            delta += silk * resolved * (bridge + fine + lock + profile)
             lab[..., 1:] += (silk * resolved)[..., None] * chroma
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
@@ -1049,6 +1212,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     # Balance both dimensions for the longer tracing halo. Bound the
     # largest padded tile by the old 416 by 1152 tile at maximum scale.
     silk = bool(values.get("hair_silk"))
+    snap = _profile_step(scale) if silk else 1
     rows = _tile_extent(h, 816) if silk else 416
     for row in range(0, h, rows):
         checkpoint()
@@ -1066,8 +1230,9 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         for left, right in spans:
             cols = 1152
             if silk:
-                padded = min(h, stop - row + 2 * pad)
-                limit = min(cols, 1_382_400 // padded - 2 * pad)
+                extra = 2 * pad + snap - 1
+                padded = min(h, stop - row + extra)
+                limit = min(cols, 1_382_400 // padded - extra)
                 cols = _tile_extent(right - left, limit)
             for col in range(left, right, cols):
                 checkpoint()
@@ -1087,6 +1252,9 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
                     end_y = min(end_y, b + y + dy + rim)
                     a += max(0, x - rim)
                     b += max(0, y - rim)
+                # Keep the same sampling grid as a single full render.
+                a -= a % snap
+                b -= b % snap
                 sl = np.s_[b:end_y, a:end_x]
                 edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
                                t[sl].astype(np.float32) / 255., d, values, scale,

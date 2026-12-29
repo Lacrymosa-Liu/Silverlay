@@ -45,6 +45,54 @@ def test_bending_fibres_survive_while_uncorrelated_noise_falls(scale, angle):
     assert np.sqrt(np.mean(error ** 2)) < 1.25
 
 
+def _interrupted_group(scale, angle, shape=(194, 225)):
+    """Densely superposed light and dark wisps with a known curved substrate."""
+    rng = np.random.default_rng(4032)
+    y, x = np.indices(shape, np.float32)
+    x -= shape[1] / 2.
+    y -= shape[0] / 2.
+    u = (x * np.cos(angle) - y * np.sin(angle)) / scale
+    v = (y * np.cos(angle) + x * np.sin(angle)) / scale
+    u += 5. * np.sin(v / 25.) + 1.6 * np.cos(v / 18.)
+    body = 4. * np.sin(.38 * u) + 3.6 * np.cos(.72 * u + .23)
+    light = 25. + 7. * np.exp(-.5 * ((v - .22 * u) / 26.) ** 2)
+    fibres = 2.8 * np.sin(2.1 * u * scale + .15 * np.cos(.14 * v))
+    fibres += 2.65 * np.sin(1.3 * u + .45 * np.sin(.025 * v))
+    clean = np.float32(light + body + fibres)
+    wisps = np.zeros_like(clean)
+    for _ in range(22):
+        a = rng.uniform(.28, 1.38) * rng.choice([-1, 1])
+        p = u * np.cos(a) + v * np.sin(a)
+        q = v * np.cos(a) - u * np.sin(a)
+        bent = p + 1.9 * np.sin(.19 * q + rng.uniform(-3., 3.))
+        layer = np.sin(rng.uniform(.52, 1.6) * bent + rng.uniform(-3., 3.))
+        wisps += layer * abs(layer)
+    return clean, np.clip(clean + 1.53 * wisps, 0., 91.), body, fibres
+
+
+@pytest.mark.parametrize("scale, angle", [(.68, .37), (1., -.8), (2.5, -1.), (3.7, -.47)])
+def test_silk_repairs_a_group_at_viewing_scale_without_losing_its_profile(scale, angle):
+    clean, src, body, fibres = _interrupted_group(scale, angle)
+    area = np.s_[34:-34, 34:-34]
+    result = _flow(src, scale=scale, values={"hair_silk": 100.})
+    half = _flow(src, scale=scale, values={"hair_silk": 50.})
+    np.testing.assert_allclose(half, .5 * (src + result), atol=1.e-5)
+
+    def visible_error(photo):
+        error = cv2.GaussianBlur(photo - clean, (0, 0), 1.7 * scale)
+        return np.sqrt(np.mean(np.square(error[area])))
+
+    # The camera resolves many more individual strands at export scale.
+    # A simple blur can also hide wisps, so check both underlying signals.
+    limit = .93 if scale <= 1. else .65
+    assert visible_error(result) < limit * visible_error(src)
+    assert visible_error(result) < visible_error(half) < visible_error(src)
+    error = (result - clean)[area]
+    for signal, tolerance in ((body, .22), (fibres, .10)):
+        original = signal[area]
+        assert abs(np.mean(error * original)) < tolerance * np.mean(original ** 2)
+
+
 @pytest.mark.parametrize("scale", [.68, 1., 2.35, 3.7])
 def test_unresolved_shadow_grain_does_not_supply_fibre_directions(scale):
     y, x = np.indices((165, 238), dtype=np.float32)
@@ -287,6 +335,32 @@ def test_native_finish_tiles_match_whole_frame_and_protect_alpha(monkeypatch, sc
     expected = hair._tile(source, mask, None, support, settings, scale)
     np.testing.assert_array_equal(actual[mask == 0], source[mask == 0])
     np.testing.assert_allclose(actual, expected, atol=1. / 1024.)
+
+
+@pytest.mark.parametrize("scale", [1.8, 3.7])
+def test_interrupted_locks_use_the_same_grid_on_both_sides_of_a_tile(monkeypatch, scale):
+    h, w = 177, 571
+    _, y, _, _ = _interrupted_group(scale, -.79, (h, w))
+    rgb = np.repeat((y * .01)[..., None], 3, axis=-1)
+    alpha = np.ones_like(y)
+    alpha[31:125, 349] = .25
+    matte = np.full((h, w), 255, np.uint8)
+    frame = hair_view.Frame(w, h, (0, 0, w, h), w, h, None, None, 485. * scale)
+    support = SimpleNamespace(frame=frame, rect=(0, 0, w, h), ends=None,
+                              matte=matte, progress=np.zeros_like(matte))
+    monkeypatch.setattr(hair, "_support", lambda *args: support)
+    # Force one off-grid origin. Keep this small enough for routine CPU tests.
+    monkeypatch.setattr(hair, "_tile_extent", lambda size, limit: 287 if size == w else size)
+    settings = {"hair_silk": 100.}
+    doc = SimpleNamespace(alpha=alpha)
+    actual = hair.finish(doc, rgb, {}, settings)
+    expected = hair._tile(rgb, np.float32(alpha == 1.), None, support, settings, scale)
+    np.testing.assert_array_equal(actual[alpha < 1.], rgb[alpha < 1.])
+    np.testing.assert_allclose(actual, expected, atol=1.e-5)
+    # A no-op would hide a registration error on an inactive crop.
+    monkeypatch.setattr(hair, "_profile_delta", lambda y, *args: np.zeros_like(y))
+    control = hair._tile(rgb, np.float32(alpha == 1.), None, support, settings, scale)
+    assert abs(control[:, 287:] - expected[:, 287:]).max() > .003
 
 
 @pytest.mark.parametrize("method", [cv2.INTER_LINEAR, cv2.INTER_CUBIC])
