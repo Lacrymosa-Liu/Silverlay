@@ -653,11 +653,12 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         if paths:
             self.open_paths(paths)
 
-    def open_with_film(self,identifier):
+    def open_with_film(self,identifier,path=None):
         """Start a single new photo with a chosen stock or the comparison tray."""
         if self.locked() or self.paths or self.doc is not None or not self.film_available:
             return
-        path,_=QFileDialog.getOpenFileName(self,"选择一张照片试用胶片","",photo_filter())
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,"选择一张照片试用胶片","",photo_filter())
         if not path:
             return
         try:

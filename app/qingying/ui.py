@@ -320,6 +320,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.setWindowTitle("Silverlay")
         self.resize(1520, 950); self.setMinimumSize(900, 420); self.setStyleSheet(STYLE)
         self.setAcceptDrops(True)
+        self._single_drop=False
         self.doc = self.preview = self.fast_preview = None
         self.original_cache = {}; self.mask_cache = {}; self.render_tier = None
         from .preview_cache import PreviewCache
@@ -2182,13 +2183,52 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def error(self,message):QMessageBox.warning(self,"无法完成操作",message)
 
+    def _trial_drop(self,urls):
+        if not (self.welcome.isVisible() and self.film_available and len(urls)==1 and urls[0].isLocalFile()):
+            return False
+        path=Path(urls[0].toLocalFile())
+        return path.suffix.lower() in engine.SUPPORTED_EXTENSIONS and path.is_file()
+
     def dragEnterEvent(self,event):
-        if event.mimeData().hasUrls():event.acceptProposedAction()
+        urls=event.mimeData().urls()
+        if not any(url.isLocalFile() for url in urls):
+            event.ignore()
+            return
+        self._single_drop=self._trial_drop(urls)
+        self.dragMoveEvent(event)
+
+    def dragMoveEvent(self,event):
+        # A library import references the original. Never report a Move to
+        # the source application, even when dragging with Shift held down.
+        if self.locked() or not event.possibleActions() & Qt.DropAction.CopyAction:
+            self.welcome.clear_drop()
+            event.ignore()
+            return
+        self.welcome.guide_drop(event.position().toPoint(),self._single_drop)
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+
+    def dragLeaveEvent(self,event):
+        self.welcome.clear_drop()
+        event.accept()
 
     def dropEvent(self,event):
-        if self.locked():return
-        paths=[url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-        if paths:self.open_paths(paths)
+        urls=event.mimeData().urls()
+        paths=[url.toLocalFile() for url in urls if url.isLocalFile()]
+        action=None
+        if (not self.locked() and paths and event.possibleActions() & Qt.DropAction.CopyAction):
+            if self._trial_drop(urls):
+                action=self.welcome.guide_drop(event.position().toPoint(),True)
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+        self.welcome.clear_drop()
+        if event.isAccepted():
+            if action:
+                self.open_with_film(action,paths[0])
+            else:
+                self.open_paths(paths)
 
     def closeEvent(self,event):
         if self.locked():

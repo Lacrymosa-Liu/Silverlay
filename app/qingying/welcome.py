@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import QAbstractButton, QSizePolicy
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QSizePolicy, QWidget
 
 from .film_presets import catalog
 from .shell import box, button, hline, label
@@ -76,6 +76,7 @@ class FilmChoice(QAbstractButton):
     def __init__(self, item):
         super().__init__()
         self.key = item["id"]
+        self.receiving = None
         self.caption, _, name = item["name"].partition(" · ")
         self.setText(name or self.caption)
         self.setToolTip(item["description"])
@@ -116,13 +117,13 @@ class FilmChoice(QAbstractButton):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        on = self.isChecked()
-        hot = self.underMouse() or self.hasFocus()
+        on = self.isChecked() if self.receiving is None else self.receiving
+        hot = self.receiving is None and (self.underMouse() or self.hasFocus())
         if not self.isEnabled():
             p.setOpacity(.42)
         if hot or on:
             p.setPen(QPen(QColor("#aabaff" if on or self.hasFocus() else "#383b44"), 1.4))
-            p.setBrush(QColor("#252b3d" if on else "#202226"))
+            p.setBrush(QColor("#35446b" if self.receiving else "#252b3d" if on else "#202226"))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
         p.save()
         space = self.height() - 62
@@ -141,16 +142,72 @@ class FilmChoice(QAbstractButton):
         font.setWeight(QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor("#bac8fc" if on else "#abaeb6"))
-        p.drawText(QRectF(0, space+23, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.caption)
+        p.drawText(QRectF(0, space+23, self.width(), 22), Qt.AlignmentFlag.AlignCenter,
+                   "松开试用" if self.receiving else self.caption)
         if on:
             p.setPen(QPen(QColor("#bac8ff"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(QPointF(12, 16), QPointF(16, 20))
-            p.drawLine(QPointF(16, 20), QPointF(23, 12))
+            if self.receiving:
+                p.drawLine(QPointF(17, 10), QPointF(17, 21))
+                p.drawLine(QPointF(12, 16), QPointF(17, 21))
+                p.drawLine(QPointF(17, 21), QPointF(22, 16))
+            else:
+                p.drawLine(QPointF(12, 16), QPointF(16, 20))
+                p.drawLine(QPointF(16, 20), QPointF(23, 12))
         p.end()
 
 
+class WelcomePage(QWidget):
+    """Advertise the action under the pointer without changing the selection."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("empty")
+        self._message = None
+
+    def guide_drop(self, pos, single_photo):
+        if not self.isVisible() or not self.isEnabled():
+            return None
+        owner = self.window()
+        if self._message is None:
+            self._message = owner.start_film_status.text(), owner.start_apply.text()
+        target = self.childAt(self.mapFrom(owner, pos)) if single_photo and owner.film_available else None
+        preview = target is owner.start_apply
+        if preview:
+            target = next((b for b in owner.start_films.values() if b.isChecked()), None)
+        if not isinstance(target, FilmChoice):
+            target = None
+        for button in owner.start_films.values():
+            if button.receiving != (button is target):
+                button.receiving = button is target
+                button.update()
+        if target:
+            owner.start_apply.setText("松开试用   " + target.text())
+            owner.start_film_status.setText("将应用到拖入的这张照片，可以调整强度或撤销。")
+            return target.key
+        if preview:
+            owner.start_apply.setText("松开预览六款胶片")
+            owner.start_film_status.setText("使用同一张原片比较六种效果。")
+            return "preview"
+        owner.start_apply.setText(self._message[1] if single_photo else "仅导入照片")
+        hint = "   ·   拖到胶卷上可直接试用" if single_photo and owner.film_available else ""
+        owner.start_film_status.setText("松开以导入，不应用胶片" + hint)
+        return None
+
+    def clear_drop(self):
+        if self._message is not None:
+            owner = self.window()
+            owner.start_film_status.setText(self._message[0])
+            owner.start_apply.setText(self._message[1])
+            for button in owner.start_films.values():
+                button.receiving = None
+                button.update()
+            self._message = None
+
+
 def welcome(owner):
-    root, layout = box("empty", margins=(32, 24, 32, 24))
+    root = WelcomePage()
+    layout = QHBoxLayout(root)
+    layout.setContentsMargins(32, 24, 32, 24)
+    layout.setSpacing(0)
     layout.addStretch()
     panel, content = box("welcomeActions", True, gap=10)
     owner.start_layout = content
