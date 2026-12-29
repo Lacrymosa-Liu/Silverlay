@@ -266,3 +266,23 @@ CPU 原尺寸，强度 100，目标和控制笔触与前轮相同，仍使用 b4
 另测 01、44、50、16、29 原大，4 条长丝接近度 0.7905，五官未动，12 框只有 01 的
 两点同前。模拟低亮度余量的同反差粗线保持原样，窄线中心修后平均绝对误差小于 0.01。
 相关 274 项测试通过。
+
+## 衣物局部压力测试
+
+`cloth.json` 单独记录开发原片中的短发梢和跨条纹暗丝。先检查开发候选和原片，再针对弱点
+标线。它是定向回归集，不与上面 55 段混算，也不替代独立测试集。116 中间的长丝在条纹
+交界处会吸附到黑边，逐行复核后手动校正轨迹。拍摄者和许可沿用两份来源表。
+人工选点和复核由本会话完成，未经过独立修图师打分。
+
+```sh
+python app/tools/check_flyaways.py "$PHOTOS" --annotations docs/validation/flyaways/cloth.json \
+    --crops --out "$RUN/cloth-ref"
+python app/tools/check_flyaways.py "$PHOTOS" --annotations docs/validation/flyaways/cloth.json \
+    --crops --baseline "$RUN/cloth-ref" --out "$RUN/cloth-new"
+```
+
+生成参考目录时用 `PYTHONPATH` 指向 05b83aa 的 app，第二次指向待测版本的 app。
+同一套检查也可以使用另外保存的同结构标注，来源仍要求属于所选分组且原片哈希匹配。
+05b83aa 在 11 张原大照片强度 100 下，16 段均未命中，其中 11 段亮、5 段暗。
+19 条控制线完整，可核验的五官变化为 0。原大复看 07 斜丝、54 蓝外套、56 红外套和 116 条纹，
+标线修复能明显减弱这些目标。5 项分组及标注校验测试通过。

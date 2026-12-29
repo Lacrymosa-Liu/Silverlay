@@ -241,17 +241,24 @@ def main():
     parser.add_argument('--review', action='store_true', help='Also score positive review boxes')
     parser.add_argument('--fine', action='store_true',
                         help='Additional short, faint, crossing and preservation annotations')
+    parser.add_argument('--annotations', type=Path,
+                        help='Use a separate fine-format selection on registered sources')
     parser.add_argument('--baseline', type=Path, help='Previous --crops directory at the same size')
     args = parser.parse_args()
     if args.edge < 0:
         parser.error('Preview edge must be positive or zero')
-    marks = json.loads((DATA / ('fine.json' if args.fine else 'marks.json')).read_text(encoding='utf8'))
+    args.fine = args.fine or args.annotations is not None
+    labels = args.annotations or DATA / ('fine.json' if args.fine else 'marks.json')
+    marks = json.loads(labels.read_text(encoding='utf8'))
     with (DATA / 'sources.csv').open(encoding='utf8') as f:
         photos = {r['id']: r for r in csv.DictReader(f) if r['split'] == args.split
                   and (not args.fine or r['id'] in marks)}
     if args.fine:
         with (DATA / 'fine_sources.csv').open(encoding='utf8') as f:
-            photos.update({r['id']: r for r in csv.DictReader(f) if r['split'] == args.split})
+            photos.update({r['id']: r for r in csv.DictReader(f) if r['split'] == args.split
+                           and (not args.annotations or r['id'] in marks)})
+    if not photos:
+        parser.error('No registered sources in this split and annotation set')
     ids = args.ids or list(photos)
     if set(ids) - photos.keys():
         parser.error('Unknown ID for this split')

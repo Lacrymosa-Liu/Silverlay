@@ -46,7 +46,8 @@ def test_unresolved_marks_and_protected_paths_stay_in_denominators():
         assert list(group.values()) == [expected]
 
 
-def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits():
+@pytest.mark.parametrize('file_name', ['fine.json', 'cloth.json'])
+def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_name):
     data = Path(__file__).resolve().parents[2] / 'docs' / 'validation' / 'flyaways'
     ids, digests = {}, set()
     for file in ('sources.csv', 'fine_sources.csv'):
@@ -56,7 +57,7 @@ def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits():
                 assert row['author'] and row['license'] and row['split'] in ('dev', 'holdout')
                 ids[row['id']] = row['split']
                 digests.add(row['sha256'])
-    for key, sample in json.loads((data/'fine.json').read_text(encoding='utf8')).items():
+    for key, sample in json.loads((data/file_name).read_text(encoding='utf8')).items():
         assert key in ids
         tags = set()
         for tag, sign, radius, path in sample.get('remove', [])+sample.get('protect', []):
