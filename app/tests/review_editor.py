@@ -18,6 +18,7 @@ Use --work-area 1920x1000 --scale 1.75 for a simulated 1080p desktop with
 from __future__ import annotations
 
 import argparse
+from contextlib import chdir, nullcontext
 import hashlib
 import json
 import os
@@ -559,12 +560,15 @@ def main():
         config.write_text(json.dumps({"screens": [
             dict(name="Review", x=0, y=0, width=px, height=py,
                  logicalDpi=96, logicalBaseDpi=96, dpr=1.0)]}), encoding="utf-8")
-        os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config}"
+        # Qt's offscreen plugin can abort on non-ASCII platform arguments.
+        # Pass just the filename, also avoiding the Windows drive separator.
+        os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config.name}"
         os.environ["QT_SCALE_FACTOR"] = str(args.scale or 1)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from main import application, shutdown
     report = {"sources": sources, "steps": [], "exported": []}
-    app, window = application([])
+    with chdir(dest) if args.work_area else nullcontext():
+        app, window = application([])
     try:
         if args.work_area:
             screen = app.primaryScreen()
