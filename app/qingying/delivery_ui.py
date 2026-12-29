@@ -2,8 +2,8 @@
 from __future__ import annotations
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget,QHBoxLayout,QVBoxLayout
+from PySide6.QtCore import QEvent,Qt
+from PySide6.QtWidgets import QSizePolicy,QWidget,QHBoxLayout,QVBoxLayout
 
 from .framing import final_size
 from .shell import label,button
@@ -28,9 +28,10 @@ class DeliveryPreview(QWidget):
         self.path=None
         self.index=0
         self.selection=None
+        compact=dialog.settings_scroll is not None
         layout=QVBoxLayout(self)
         layout.setContentsMargins(10,10,10,12)
-        layout.setSpacing(8)
+        layout.setSpacing(6 if compact else 8)
         head=QHBoxLayout()
         self.previous=button("上一张",lambda:self.step(-1))
         self.next=button("下一张",lambda:self.step(1))
@@ -41,11 +42,18 @@ class DeliveryPreview(QWidget):
         head.addWidget(self.next)
         layout.addLayout(head)
         self.photo=label("","deliveryPhoto")
-        self.photo.setFixedSize(248,228)
+        self.photo.setFixedWidth(248)
+        if compact:
+            self.photo.setMinimumHeight(60)
+            self.photo.setMaximumHeight(228)
+            self.photo.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Ignored)
+            self.photo.installEventFilter(self)
+        else:
+            self.photo.setFixedHeight(228)
         self.photo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.photo.setAccessibleName("当前导出范围的构图预览")
         self.photo.setToolTip("使用图库中的编辑预览。输出的色彩配置和位深以导出设置为准。")
-        layout.addWidget(self.photo)
+        layout.addWidget(self.photo,1)
         self.name=label("","cardTitle")
         self.name.setFixedWidth(248)
         layout.addWidget(self.name)
@@ -56,8 +64,14 @@ class DeliveryPreview(QWidget):
         self.status=label("","accent")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        layout.addStretch()
+        if not compact:
+            layout.addStretch()
         self.owner.thumbs.changed.connect(self.refresh)
+
+    def eventFilter(self,watched,event):
+        if watched is self.photo and event.type()==QEvent.Type.Resize:
+            self.refresh(self.path)
+        return super().eventFilter(watched,event)
 
     def step(self,amount):
         self.index+=amount
@@ -94,7 +108,8 @@ class DeliveryPreview(QWidget):
             self.photo.setText("此图无法预览" if path in self.owner.thumbs.errors else "正在读取…")
             return
         ratio=self.devicePixelRatioF()
-        fitted=pix.scaled(round(248*ratio),round(228*ratio),Qt.AspectRatioMode.KeepAspectRatio,
+        fitted=pix.scaled(round(self.photo.width()*ratio),round(self.photo.height()*ratio),
+                          Qt.AspectRatioMode.KeepAspectRatio,
                           Qt.TransformationMode.SmoothTransformation)
         fitted.setDevicePixelRatio(ratio)
         self.photo.setPixmap(fitted)

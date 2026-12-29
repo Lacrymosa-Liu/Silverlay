@@ -62,7 +62,10 @@ class Panel(QDialog):
             content=QWidget()
             self.body=QVBoxLayout(content)
             self.settings_scroll.setWidget(content)
-            self.root.addWidget(self.settings_scroll,1)
+            self.settings_row=QHBoxLayout()
+            self.settings_row.setSpacing(12)
+            self.settings_row.addWidget(self.settings_scroll,1)
+            self.root.addLayout(self.settings_row,1)
             bar=self.settings_scroll.verticalScrollBar()
             def hint(*_):
                 cue.setVisible(bar.maximum()>0)
@@ -642,7 +645,8 @@ class ExportPanel(Panel):
         form=QFormLayout()
         main.addLayout(form,1)
         self.preview=DeliveryPreview(self)
-        main.addWidget(self.preview)
+        # Keep the frame and delivery specs in view while paging through the form.
+        (self.settings_row if self.settings_scroll else main).addWidget(self.preview)
         form.setHorizontalSpacing(13)
         form.setVerticalSpacing(8)
         if self.tickets:
@@ -698,11 +702,11 @@ class ExportPanel(Panel):
             control.setAccessibleName(title)
         self.private_note=label("配方含原片路径和人物关键点。交付给他人时，请确认是否需要一并提供。","deliveryWarning")
         self.private_note.setWordWrap(True)
-        self.body.addWidget(self.private_note)
         self.notice=label("","count")
         self.notice.setWordWrap(True)
         self.body.addWidget(self.notice)
         self.footer("开始导出",self.validate)
+        self.footer_row.insertWidget(0,self.private_note,1)
         self._template_before=self.template.text()
         self._sidecar_before=self.sidecar.isChecked()
         self.format.currentIndexChanged.connect(self.format_changed)
@@ -932,6 +936,8 @@ class ExportPanel(Panel):
             self.preview.clear_details()
             self.sample.setText(str(error))
             self.sample.setToolTip(str(error))
+            if self.settings_scroll:
+                self.preview.status.setText(str(error))
             self.ok.setEnabled(False)
 
     def validate(self):

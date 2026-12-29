@@ -945,7 +945,7 @@ def test_narrow_toolbar_menu_forwards_actions_and_checked_state(studio, tmp_path
     assert w.history_index == 0
 
 
-@pytest.mark.parametrize("height", [571, 500])
+@pytest.mark.parametrize("height", [571, 500, 468])
 def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, tmp_path, monkeypatch, height):
     from types import SimpleNamespace
 
@@ -965,6 +965,16 @@ def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, 
             view = dialog.settings_scroll
             assert view is not None and not view.horizontalScrollBar().maximum()
             fully_visible(dialog.ok)
+            if isinstance(dialog, ExportPanel):
+                dialog.scope.setCurrentIndex(dialog.scope.count()-1)
+                preview = dialog.preview
+                QTest.qWait(30)
+                pinned = (preview.previous, preview.position, preview.next, preview.photo,
+                          preview.name, preview.size_label, preview.output, preview.status)
+                for widget in pinned:
+                    fully_visible(widget)
+                assert preview.photo.pixmap().deviceIndependentSize().height() <= preview.photo.height()+1
+                primary = dialog.ok.geometry()
             view.setFocus()
             for _ in range(3):
                 QTest.keyClick(view, Qt.Key.Key_PageDown)
@@ -974,10 +984,25 @@ def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, 
                 fully_visible(dialog.proof)
             if isinstance(dialog, ExportPanel):
                 fully_visible(dialog.sidecar)
+                click(dialog.sidecar)
+                assert dialog.sidecar.isChecked() and "配方" in preview.status.text()
+                fully_visible(dialog.private_note)
+                for widget in pinned:
+                    fully_visible(widget)
+                click(preview.next)
+                assert preview.path == w.paths[1] and "2 / 2" in preview.position.text()
+                assert dialog.ok.geometry() == primary
+                view.setFocus()
             for _ in range(3):
                 QTest.keyClick(view, Qt.Key.Key_PageUp)
             assert not view.verticalScrollBar().value()
             fully_visible(dialog.ok)
+            if isinstance(dialog, ExportPanel):
+                fully_visible(dialog.private_note)
+                assert not view.horizontalScrollBar().maximum()
+                dialog.directory.setText("relative")
+                assert not dialog.ok.isEnabled() and "绝对路径" in preview.status.text()
+                fully_visible(preview.status)
         finally:
             dialog.reject()
 
