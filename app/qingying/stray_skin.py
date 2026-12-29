@@ -669,7 +669,12 @@ def _shoulder(fr, rgb, gray, cloth, distance, mixed, existing):
         path = _stroke(line, material, fr.unit, rgb, gray, _CLOTH, True, trim=True, wisp=True)
         if path is not None:
             if confirmed and line.signal >= 5.3:
-                path = replace(path, fabric=stray_shoulder.cloth_evidence(rgb, path))
+                # Only a reacquired tip can lie entirely beyond the
+                # original search band. Both banks must remain clear.
+                x, y = np.rint(line.points).astype(int).T
+                across = distance[y, x].min() >= stray_shoulder.INNER_LIMIT
+                fabric = stray_shoulder.cloth_evidence(rgb, path, across=across)
+                path = replace(path, fabric=fabric)
             tips.append(path)
     if not tips:
         return

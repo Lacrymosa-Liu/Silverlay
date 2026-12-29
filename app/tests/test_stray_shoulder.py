@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 import pytest
 
-from qingying import engine, hand_masks, segmentation, stray_lines, stray_shoulder, stray_skin
+from qingying import engine, hand_masks, segmentation, stray_lines, stray_shoulder, stray_skin, stray_textile
 from tests.test_hair_masks import _face
 
 
@@ -158,6 +158,63 @@ def test_exposed_tip_needs_one_continuous_usable_run_after_all_guards(case):
         material[:, ::14] = 0
     path = stray_skin._Path(points, weight, 2.5, -1., stray_skin._CLOTH)
     assert stray_skin._exposed_tip(path, material) == (case == 'open')
+
+
+@pytest.mark.parametrize('angle', [0., .7, 1.6, 2.9])
+@pytest.mark.parametrize('case', ['fold', 'open', 'barrier', 'tint', 'weak', 'brief', 'long'])
+def test_opposite_tip_must_end_cleanly_without_using_the_fold_as_ink(angle, case):
+    y, x = np.indices((211, 269), np.float32)
+    c, s = np.float32([np.cos(angle), np.sin(angle)])
+    along = (x-118)*c+(y-106)*s
+    across = -(x-118)*s+(y-106)*c
+    t = np.arange(-65., 1., dtype=np.float32)
+    q = np.column_stack((118.+t*c, 106.+t*s))
+    cloth = np.ones(x.shape, bool)
+    if case == 'barrier':
+        cloth[(along > 11.) & (along < 16.)] = False
+    rgb = np.full(x.shape+(3,), [42., 46., 70.], np.float32)
+    if case != 'open':
+        rgb[(along > 1.) & (along < 15.) & (across > 1.)] += 57.
+    end = {'long': 79., 'brief': 22.}.get(case, 47.)
+    peak = np.exp(-.5*(across/.83)**2)*((along > -69.) & (along < end))
+    rgb += np.float32([81., 78., 82.])*peak[..., None]
+    if case == 'tint':
+        rgb[along > 14., 2] -= peak[along > 14.]*63.
+    if case == 'weak':
+        rgb[along > 14.] -= peak[along > 14., None]*57.
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    line = stray_textile.compact(gray, q, -1., paired=True)
+    assert line is not None
+    tip = stray_shoulder._far_tip(rgb/255., gray, cloth, line, np.ones(3))
+    if case != 'fold':
+        assert tip is None
+        return
+    assert tip is not None and len(tip.points) > 23
+    i, j = np.rint(tip.points).astype(int).T
+    assert along[j, i].min() > 17. and along[j, i].max() > 44.
+    assert abs(across[j, i]).max() < 1.2
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('case', ['clear', 'step', 'brief', 'turn'])
+def test_cut_near_a_grazing_fold_or_before_an_abrupt_turn(reverse, case):
+    y, x = np.indices((123, 210), np.float32)
+    t = np.arange(20., 180., dtype=np.float32)
+    q = np.column_stack((t, np.full_like(t, 51.)))
+    gray = 48.+70.*np.exp(-.5*((y-51.)/.78)**2)
+    if case == 'turn':
+        q[120:, 0] = 140.
+        q[120:, 1] += np.arange(40)
+    if case in ('step', 'brief'):
+        gray[(x > 131.) & (x < (135. if case == 'brief' else 200.)) & (y > 52.)] += 49.
+    if reverse:
+        q = q[::-1]
+    draw = stray_shoulder._before_fold(gray, x/595., q)
+    if case in ('step', 'turn'):
+        assert 114. <= draw[-1, 0] <= 135.
+    else:
+        assert len(draw) == len(q)
+    assert draw[0, 0] == 20.
 
 
 @pytest.mark.parametrize('angle', [0., .65, 1.23, 2.2])

@@ -13,6 +13,8 @@ import numpy as np
 
 from . import hair_view as view, stray_detail, stray_follow, stray_lines, stray_textile
 
+INNER_LIMIT = .215
+
 
 def _distance(mask, size):
     return cv2.distanceTransform(np.uint8(~mask), cv2.DIST_L2, 5)/size
@@ -65,6 +67,13 @@ def _patches(source, face, stack):
                       0, [fr.width, fr.height]*2)
         rows, cols = fr.slices((fr.h, fr.w), box)
         w, h = cols.stop-cols.start, rows.stop-rows.start
+        # Reserve context for a tip beyond a crossing. At native resolution
+        # this costs no sampling precision and stays inside the same budget.
+        border = min(46, (1160-max(w, h))//2)
+        if border > 0 and fr.span <= 1100:
+            rows = slice(max(0, rows.start-border), min(fr.h, rows.stop+border))
+            cols = slice(max(0, cols.start-border), min(fr.w, cols.stop+border))
+            w, h = cols.stop-cols.start, rows.stop-rows.start
         scale = min(1., 1160/max(w, h), 1100/fr.span)
         if min(w, h)*scale >= 56:
             yield replace(fr, bounds=(cols.start, rows.start, cols.stop, rows.stop),
@@ -153,10 +162,110 @@ def _needle(rgb, gray, zone, distance, size, line):
     return line, tint, anchor
 
 
-def _needles(gray, cloth, zone, size, runs):
+def _before_fold(gray, distance, xy):
+    """Protect a fold picked up by a ridge at the free end of a strand."""
+    x, y = np.rint(xy[[0, -1]]).astype(int).T
+    if distance[y[0], x[0]] > distance[y[1], x[1]]:
+        xy = xy[::-1]
+    n = stray_lines.normals(xy, 3.)
+    turn = np.linalg.norm(n[7:]-n[:-7], axis=1)
+    # An abrupt turn here can be a jump onto a vertical seam.
+    if turn.max() > .49:
+        stop = int(np.argmax(turn > .49))-4
+        if stop < 42:
+            return
+        xy = xy[:stop]
+        n = n[:stop]
+    # A grazing strand may instead come alongside a bright fold with
+    # almost no turn. Stop before a sustained imbalance at the tip.
+    strip = stray_lines.sample(gray, xy, n, [-8., -7., -6., -5., -4., -3.,
+                                            0., 3., 4., 5., 6., 7., 8.])
+    left, mid, right = np.median(strip[:, :6], axis=1), strip[:, 6], np.median(strip[:, 7:], axis=1)
+    power = np.median(mid-.5*(left+right))
+    weak = (abs(left-right) > .34*power) | (mid-np.maximum(left, right) < .31*power)
+    support = cv2.blur(np.float32(weak)[:, None], (1, 13), borderType=cv2.BORDER_REPLICATE)
+    # A sustained split can occupy much of the curve if the ridge follows
+    # the seam itself. Short crossovers inside the strand are harmless.
+    start = .55 if weak[-(len(xy)//4):].mean() > .5 else .70
+    cut = np.flatnonzero((support.ravel() > .55) & (np.arange(len(xy)) >= start*len(xy)))
+    return xy[:cut[0]-4] if len(cut) else xy
+
+
+def _outer(rgb, gray, zone, distance, size):
+    """Longer arcs beside a verified pair. These can never witness a root."""
+    for i, (xy, _, _) in enumerate(stray_lines.measured_traces(gray, zone, 21., fine_sign=-1)):
+        if i >= 1200:
+            return
+        if not 42 <= len(xy) <= min(380., .68*size):
+            continue
+        x, y = np.rint(xy).astype(int).T
+        d = distance[y, x]
+        if d.max() < INNER_LIMIT or d.min() > .16:
+            continue
+        xy = _before_fold(gray, distance, xy)
+        if xy is None or not 42 <= len(xy) <= min(300., .51*size):
+            continue
+        line = stray_textile.compact(gray, xy, -1, paired=True)
+        if line is None or line.signal < 5.3 or line.contrast < 22.:
+            continue
+        found = _needle(rgb, gray, zone, distance, size, line)
+        if found is not None:
+            yield line, found[1], False
+
+
+def _far_tip(rgb, gray, cloth, line, tint):
+    """Reacquire the free end beyond a fold without drawing across it."""
+    tail = stray_follow.continuation(line.points, gray, cloth, -1., line.sigma,
+                                     line.contrast, line.grain, 56)
+    if tail is None:
+        return
+    points, good = tail
+    if not 23 <= len(points) < 56 or good.mean() < .78:
+        return
+    q = stray_lines._smooth(points, 1.)
+    normal = stray_lines.normals(q, 2.7)
+    if np.linalg.norm(normal[6:]-normal[:-6], axis=1).max() > .36:
+        return
+    left, mid, right = stray_lines.sample(gray, q, normal, [-3., 0., 3.]).T
+    peak = mid-.5*(left+right)
+    active = (peak > .32*line.contrast) & (abs(left-right) < .40*peak)
+    # The tracker stops on two-pixel knots. Do not extend a missing last
+    # sample into a false second gap with the replicated filter boundary.
+    if not active[-3:].any():
+        return
+    end = np.flatnonzero(active)[-1]+1
+    steady = cv2.blur(np.float32(active[:end])[:, None], (1, 9), borderType=cv2.BORDER_REPLICATE)
+    gap = np.flatnonzero(steady.ravel() < .67)
+    if len(gap) < 5 or gap[0] > 6 or gap[-1] > 25:
+        return
+    tip = q[gap[-1]+3:end]
+    if len(tip) < 16:
+        return
+    x, y = np.rint(q).astype(int).T
+    if not cloth[y, x].all() or stray_textile.repeated(gray, tip, -1):
+        return
+    extra = stray_textile.compact(gray, tip, -1., paired=True)
+    if (extra is None or extra.signal < 5. or abs(extra.sigma-line.sigma) > .25
+            or not .48*line.contrast < extra.contrast < 1.6*line.contrast):
+        return
+    strip = stray_lines.sample(rgb, extra.points, extra.normal, [-3.1, 0., 3.1])*255.
+    colour = np.median(strip[:, 1]-.5*(strip[:, 0]+strip[:, 2]), axis=0)
+    if abs(colour/extra.contrast-tint).max() < .24:
+        return extra
+
+
+def _needles(rgb, gray, cloth, distance, zone, size, runs):
     """Require two independent, similarly coloured roots at both scales."""
     if not 2 <= sum(anchor for _, _, anchor in runs) <= 28 or len(runs) > 60:
         return
+    outer = []
+    margin = cloth & (distance >= INNER_LIMIT) & (distance < .29)
+    if margin.any():
+        zone = zone | (margin & (cv2.blur(gray, (17, 17)) < 135.))
+        extra = list(_outer(rgb, gray, zone, distance, size))
+        if len(extra) <= 12:
+            outer = [line for line, _, _ in extra]
+            runs = runs+extra
     # Keep the second graph narrow, even for a full shoulder.
     near = np.zeros_like(gray, np.uint8)
     for line, _, _ in runs:
@@ -183,9 +292,13 @@ def _needles(gray, cloth, zone, size, runs):
     for p, colour, _ in active:
         if any(p is root for root, _ in roots) or beside(p, colour, roots, min(108., .14*size)):
             yield p
+            if any(p is line for line in outer):
+                tip = _far_tip(rgb, gray, cloth, p, colour)
+                if tip is not None:
+                    yield tip
 
 
-def cloth_evidence(rgb, path):
+def cloth_evidence(rgb, path, *, across=False):
     """Where do both sides have the same, distinct garment colour?
 
     A dark saturated textile can look like a lock, especially under a
@@ -193,7 +306,7 @@ def cloth_evidence(rgb, path):
     to rise above both, over a sustained part of a verified narrow arc.
     """
     q = path.points
-    if len(q) < 36 or path.radius > 2.92:
+    if len(q) < (20 if across else 36) or path.radius > 2.92:
         return
     n = stray_lines.normals(q, 2.9)
     strip = stray_lines.sample(rgb, q, n, [-5., -4., -3., 0., 3., 4., 5.])*255.
@@ -214,14 +327,14 @@ def cloth_evidence(rgb, path):
     if contrast < 22.:
         return
     steady = hue & (peak > .35*contrast) & (abs(left-right) < .66*contrast)
-    if steady.mean() >= .68:
+    if steady.mean() >= (.90 if across else .68):
         support = cv2.blur(np.float32(steady)[:, None], (1, 15), borderType=cv2.BORDER_REPLICATE)
         return support.ravel()
 
 
 def paired(rgb, gray, cloth, distance, size):
     """Yield each supported line once and indicate two-scale confirmation."""
-    zone = cloth & (distance < .215) & (cv2.blur(gray, (17, 17)) < 135.)
+    zone = cloth & (distance < INNER_LIMIT) & (cv2.blur(gray, (17, 17)) < 135.)
     if not zone.any():
         return
     group, narrow = [], []
@@ -239,7 +352,7 @@ def paired(rgb, gray, cloth, distance, size):
         needle = _needle(rgb, gray, zone, distance, size, line)
         if needle is not None:
             narrow.append(needle)
-    confirmed = tuple(_needles(gray, cloth, zone, size, narrow))
+    confirmed = tuple(_needles(rgb, gray, cloth, distance, zone, size, narrow))
     for line in confirmed:
         yield line, True
     roots = [line for line, anchor, _ in group if anchor]
