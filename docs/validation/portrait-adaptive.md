@@ -898,3 +898,42 @@ and +9.95 / −6.93 / −2.67%. High corner travel was 6.12 to 6.47 px both
 before and after the final cap. The smaller observed movement at the
 joint between stubble and a bright window can be part of the actual
 jaw, so it remains included in the all-background measure.
+
+### Native background ablation at 723bebe
+
+Used the same source, landmarks, modern recipe, sampled field and PNG
+exporter in each pair. Only the automatic boundary input was bypassed.
+No brush or new slider was added to select another rendering path.
+Numbers before and after the slash below denote bypass / protection.
+The corner column reports the maximum of the four eye-corner travel
+magnitudes after the final cap. All lengths are in export pixels.
+
+| Scene and combined strength | Max line drift | Worst bend RMS | Global scale | Corner after cap | Eye width change (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stripes 1.0 | 10.699 / <0.001 | 1.152 / <0.001 | .493 / 1 | 2.16 / 4.39 | 3.12 / 6.54 |
+| Stripes 1.5 | 10.606 / <0.001 | 1.119 / <0.001 | .329 / 1 | 2.13 / 6.47 | 3.07 / 9.95 |
+| Window 1.0 | 6.377 / .007 | .575 / .001 | .303 / 1 | 1.42 / 4.70 | 1.89 / 6.53 |
+| Window 1.5 | 6.295 / .007 | .561 / .001 | .202 / 1 | 1.40 / 6.93 | 1.86 / 9.46 |
+| Brick 1.0 | 16.976 / 1.009 | .805 / .049 | 1 / 1 | 2.82 / 2.82 | 6.54 / 4.87 |
+| Brick 1.5 | 25.681 / 1.116 | 1.223 / .054 | 1 / 1 | 4.16 / 4.16 | 9.95 / 7.40 |
+
+Both arms had the same pre-cap maximum on these six runs, equal to
+the protected post-cap column. This aggregate can hide a different
+corner going to zero. On brick at 1.5 the fourth corner is stationary
+with protection and the two widths change by +9.88 and +4.95%.
+Inspect that edge before interpreting the reduced width as a global
+scale issue. The worst protected segment crop contains an overlap with
+hair. At the window, 93 of 362503 confident samples still move over
+0.5 px at high strength, with 3.449 px peak by the jaw. None of the
+356133 interior samples exceeds 0.5 px. Their peak is 0.333 px.
+
+Retested face only at normal and high with both the modern and historical
+control sets. At high on stripes the modern line peak fell from 34.44
+to below 0.001 px with eye width +9.95% and scale 1 in both arms.
+The historical pair kept its 0.87248 scale and +7.60% eye width, with
+line peak 26.13 to below 0.001 px. At the window the modern line peak
+fell from 34.70 to 0.007 px and eye width went from +9.95 to +9.46%.
+The historical pair kept its 0.77483 scale and changed width from
++6.69 to +6.54%, with line peak 23.70 to below 0.001 px. All four
+normal-strength pairs had scale 1 before and after. These are paired
+measurements on three development scenes, not general guarantees.
