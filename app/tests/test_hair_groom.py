@@ -58,6 +58,34 @@ def test_silk_models_light_and_shade_of_locks_without_lifting_the_head():
     np.testing.assert_allclose(half, (full + source) * .5, atol=1.e-5)
 
 
+@pytest.mark.parametrize("scale, angle, sign", [(3.7, .57, 1.), (3.7, -.77, -1.)])
+def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign):
+    y, x = np.indices((220, 284), dtype=np.float32)
+    x -= 142
+    y -= 110
+    u = x * np.cos(angle) + y * np.sin(angle)
+    v = y * np.cos(angle) - x * np.sin(angle)
+    u += 1.8 * scale * np.sin(.13 * v / scale)
+    clean = 30. + 2. * np.cos(.88 * u / scale) + 1.2 * np.sin(1.67 * u / scale) + 1.8 * np.sin(.23 * u / scale)
+    arc = v - 5. * np.sin(.025 * u) - .09 * u
+    centre = (abs(x) < 107) & (abs(y) < 83)
+    target = centre & (abs(arc) < .85)
+    adjacent = centre & (abs(arc) > 4.) & (abs(arc) < 20.)
+
+    def silk(light):
+        return _flow(np.float32(light), scale=scale, values={"hair_silk": 100.})
+
+    reference = silk(clean)
+    hairline = sign * 22. * np.exp(-.5 * (arc / .78) ** 2)
+    difference = silk(clean + hairline) - reference
+    assert abs(difference[target]).mean() < .35 * abs(hairline[target]).mean()
+    # A dark echo to either side of a removed bright line would also fail.
+    assert np.percentile(abs(difference[adjacent]), 98) < 1.35
+    # Broad illumination can run across the lock in exactly the same direction.
+    light = 22. * np.exp(-.5 * (arc / 14.) ** 2)
+    assert (silk(clean + light) - reference)[target].mean() > .85 * light[target].mean()
+
+
 def test_groom_ignores_content_under_exclusions_and_has_no_spurious_colour_cast():
     y, x = np.indices((120, 140), dtype=np.float32)
     mask = np.float32((x > 13) & (x < 127) & (abs(y - 60.) > 3.))
@@ -104,11 +132,15 @@ def test_native_finish_tiles_match_whole_frame_and_protect_alpha(monkeypatch, sc
 def test_streamline_tracing_is_independent_of_eigenvector_sign():
     y, x = np.indices((160, 220), dtype=np.float32)
     source = 34. + 3. * np.cos(.9 * x + 8. * np.sin(y * .1)) + 2. * np.sin(y * .8)
-    tx, ty, coherence = hair._luma_guide(source, 1.)
+    guide = hair._luma_guide(source, 1.)
+    # A high-frequency pattern alone does not establish a broad lock.
+    assert np.std(hair._lock_relief(source, np.ones_like(source), 1., guide)) < .1
+    source += 4. * np.cos(.21 * x + 1.2 * np.sin(.1 * y))
+    tx, ty, coherence = hair._bundle_field(source, np.ones_like(source), 1.)
     sign = np.float32(np.where((x + y) % 2, 1., -1.))
     mask = np.ones_like(source)
-    first = hair._along_bundle(source, mask, 1., tx, ty, coherence, 1., 1.)
-    second = hair._along_bundle(source, mask, 1., sign * tx, sign * ty, coherence, 1., 1.)
+    first = hair._lock_relief(source, mask, 1., (tx, ty, coherence))
+    second = hair._lock_relief(source, mask, 1., (sign * tx, sign * ty, coherence))
     assert np.std(first) > .2
     np.testing.assert_allclose(first, second, atol=1.e-5)
 

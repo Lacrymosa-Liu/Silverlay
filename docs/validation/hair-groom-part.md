@@ -296,3 +296,26 @@ For 8729ae6, at 50 and 100, the two horizontal arcs in 08 retained
 These are hand-selected local diagnostics. Smoothness at normal viewing
 size, adjacent texture quality and preservation of the whole light band
 need separate review.
+
+### Reconstructing crossings in the photographed fibre field
+
+The second approach pools double-angle votes across the lock and consults
+the surrounding cells when the centre disagrees. Both ends of a fine
+interruption must predict a correction of the same sign. A transverse run
+then has to support it on both sides. The original ends supply lightness
+at the crossing. The short-range correction uses a separate, locally
+calibrated estimate on integer sensor rows or columns. For the wider
+modelling pass, compare the two curving ends of the lock and check
+the normals before changing an existing crest or valley.
+
+In the first native run of this approach, with silk alone, the two 08
+arcs retained 48.9% / 21.0% and 59.2% / 32.0% at 50 / 100. The three
+07 crossings retained 15.9–29.5% at 100 and the two 04 crossings
+36.7–42.4%. The six retention paths measured 83.5–107.1%. On the same
+eight full frames the long locks had clearer boundaries in 07 and 08.
+The 08 diagonal was still visible, with less uniform fine texture along
+the vertical locks than at 8729ae6. The small black bob in 01 and
+underexposed short curls in 05 still changed very little at normal size.
+02 retained visible loose tips. The sky outside this mask is intentionally
+left alone. A synthetic high-contrast crossing also confuses the field at
+small working scales. This is an intermediate comparison, not a sign-off.
