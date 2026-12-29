@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-import portrait_benchmark as bench
+from tests import portrait_benchmark as bench
 
 
 def _row(name, split, **extra):
@@ -71,3 +71,26 @@ def test_native_evidence_preserves_input_and_cannot_overwrite(tmp_path, monkeypa
     assert sha256(src.read_bytes()).hexdigest() == digest
     with pytest.raises(FileExistsError):
         bench.compare(case, tmp_path, ["auto"])
+
+
+def test_desktop_series_varies_only_shape_and_measures_rendered_spans():
+    from types import SimpleNamespace
+    from tests.test_personal_fit import mesh
+
+    series = [bench.options("cover_"+key) for key in ("low", "normal", "high")]
+    assert [p.pop("shape") for p in series] == [25, 74, 98]
+    assert series[0] == series[1] == series[2]
+    assert series[0]["intent"] == "cover" and series[0]["strength"] == 92
+    face, _ = mesh()
+    doc = SimpleNamespace(width=512, height=512)
+    state = dict(face=face, people=[])
+    params, edits = bench._shape_only(dict(eye_size=50, skin_smooth=37), state)
+    assert params == {"eye_size": 50} and edits == state
+    sample, = bench.measured(doc, params, edits, [face])
+    assert sample["residual_px"] < .01
+    # The actual finite-difference fold bound can attenuate the nominal 10%.
+    assert 8. < sample["delta_pct"]["eyes"] <= 10.1
+    assert sample["delta_pct"]["jaw"] == pytest.approx(0, abs=.01)
+    assert sample["p95_px"] > 0
+    plain, = bench.measured(doc, {}, edits, [face])
+    assert plain["p95_px"] == 0. and all(v == 0 for v in plain["delta_pct"].values())

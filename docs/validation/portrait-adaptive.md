@@ -69,3 +69,37 @@ still include local features and face-to-neck tone matching.
   with both eyes and mouth partly obscured by hands escaped detection. These
   examples motivate checking the actual rendered displacement separately from
   the proposed slider values and from the desktop defaults.
+
+## Geometric controls and the desktop default
+
+```sh
+python -m tests.portrait_benchmark /private/manifest.json /private/shape --split dev --directions cover_low cover_normal cover_high --isolate-shape --measure
+python -m tests.portrait_benchmark /private/manifest.json /private/print --split dev --edge 0 --directions cover_low cover_normal cover_high --measure
+```
+
+`cover_low`, `cover_normal` and `cover_high` hold overall strength at 92 and
+defined makeup at 100. Only shape varies from 25 to 74 to 98. Replace
+`cover_` with `natural_` for the same sweep under Natural. The original
+always occupies the left column. The second command includes the full local
+treatment. Both include nose, mouth, eye and cheek crops at the scale rendered.
+The normal setting matches the desktop's portrait-only recommendation. On
+groups the runner also enables all people. With `--isolate-shape`, the
+analysis is unchanged but only the proposed face geometry goes to the renderer.
+
+`--measure` runs the canvas projector at the output resolution, including
+the displacement limiter and the actual resampler. Iterative inversion at
+the 478 source landmarks yields an error in pixels, the 95th percentile
+movement in pixels and changes in spans, measured along the original eye
+line and its normal. This is distinct from both the slider values and the
+solver prediction. Treat a large residual or an occluded span as inconclusive.
+
+The baseline Linux Qt window selected Commercial, 92/74/100 by default. On
+a smiling male studio photo the automatic treatment predicted eye width
++0.27%, jaw width −0.41% and nose width −0.38%. Eye size and lip thickness
+both had values of 0.4 and displayed as zero. Direct slider probes on four
+development photos also showed an independent field placement issue. At +85
+the measured nose width gains were 1.697%, 0%, 0% and 0.523%. This requires
+a localized correction to the shared `geometry._face_fields` nose operator
+as well as the detailed `face_shape` operator. Preserve the parameter names,
+ranges, neutral values, side trims, transform order and file schema. Existing
+nonzero nose adjustments will render with the recalibrated footprint.

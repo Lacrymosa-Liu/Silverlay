@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from qingying import batch, beauty, engine, fit_face, portrait, segmentation, treatments
+from qingying import batch, beauty, engine, fit_face, geometry, portrait, projection, segmentation, treatments
 
 
 def cases(manifest, split):
@@ -47,7 +47,13 @@ def options(direction):
                 face_preset="follow", makeup="soft", makeup_strength=78, all_people=True,
                 include_face=True, include_hair=False, include_light=False, include_scene=False,
                 include_detail=False)
-    if direction == "moderate":
+    levels = {"low": 25, "normal": 74, "high": 98}
+    mode, _, level = direction.partition("_")
+    if mode in ("cover", "natural") and level in levels:
+        # Desktop defaults with only the shape slider varied, and local
+        # portrait options applied to all detected faces in a group.
+        opts.update(intent=mode, strength=92, shape=levels[level], makeup="defined", makeup_strength=100)
+    elif direction == "moderate":
         opts.update(strength=75, shape=48, makeup_strength=40)
     elif direction == "auto_look":
         opts.update(look="auto")
@@ -93,6 +99,55 @@ def _stats(source, result, zones):
     return out
 
 
+def _shape_only(params, state):
+    def keep(values):
+        return {k: values[k] for k in geometry.ALL_FACE_KEYS if values.get(k)}
+    people = [dict(row, params=keep(row["params"])) for row in state.get("people", [])]
+    return keep(params), dict(state, people=people)
+
+
+def _forward(field, points):
+    """Invert the rendered source map at the original landmarks by iteration."""
+    size = np.array([field.shape[1]-1, field.shape[0]-1])
+    xy = points.copy()
+    for _ in range(32):
+        x, y = np.minimum(np.floor(xy).astype(int), size-1).T
+        u, v = (xy - np.stack((x, y), axis=-1)).T[..., None]
+        top = (1-u) * field[y, x, :2] + u * field[y, x+1, :2]
+        bottom = (1-u) * field[y+1, x, :2] + u * field[y+1, x+1, :2]
+        residual = points - ((1-v)*top + v*bottom) * size
+        error = np.linalg.norm(residual, axis=1).max()
+        if error < .001:
+            break
+        xy = np.clip(xy + residual, 0., size)
+    return xy, float(error)
+
+
+def measure_field(face, field):
+    """Measure a recorded canvas map, including fold prevention and clipping."""
+    old = np.asarray(face["landmarks"]) * [field.shape[1]-1, field.shape[0]-1]
+    new, residual = _forward(field, old)
+    axis = (old[263]+old[362]) - (old[33]+old[133])
+    axis /= max(1., np.linalg.norm(axis))
+    basis = np.stack([axis, [-axis[1], axis[0]]])
+    before = fit_face._measure(old, basis, 1., 1.)
+    after = fit_face._measure(new, basis, 1., 1.)
+    # Report only usable apertures and spans, never the mesh itself.
+    ratios = {k: round(float((b-a)*100/a), 3)
+              for k, a, b in zip(fit_face._NAMES[:19], before, after) if a >= 2.}
+    return dict(delta_pct=ratios, residual_px=round(residual, 5),
+                p95_px=round(float(np.percentile(np.linalg.norm(new-old, axis=1), 95)), 3))
+
+
+def measured(doc, params, state, faces):
+    """Send coordinates through the same projector used by the preview canvas."""
+    if not faces:
+        return []
+    project = projection.projector(doc, params, state)
+    field = projection.sampling_grid(doc.width, doc.height, project)
+    return [measure_field(face, field) for face in faces]
+
+
 def _tile(image, size):
     return np.asarray(Image.fromarray(image).resize(size, Image.Resampling.LANCZOS))
 
@@ -116,7 +171,8 @@ def _samples(rgb, faces):
                            key=lambda p: np.linalg.norm(points[p[1]] - points[p[0]]))
         eye = (points[a] + points[b]) / 2
         cheek = eye * .49 + points[corner] * .51
-        for key, center in (("eye", eye), ("cheek", cheek)):
+        mouth = (points[61] + points[291]) / 2
+        for key, center in (("eye", eye), ("cheek", cheek), ("nose", points[4]), ("mouth", mouth)):
             width, height = min(280, w), min(152, h)
             u, v = np.clip(np.rint(center).astype(int) - [width // 2, height // 2],
                            0, [w - width, h - height])
@@ -137,7 +193,7 @@ def _render(doc, params, state, native, directory):
             return np.asarray(image.convert("RGB"))
 
 
-def compare(case, output, directions, edge=1500, keep=False):
+def compare(case, output, directions, edge=1500, keep=False, measure=False, isolate_shape=False):
     name, path, digest = case
     settings = {direction: options(direction) for direction in directions}
     doc = engine.load_document(path)
@@ -150,7 +206,7 @@ def compare(case, output, directions, edge=1500, keep=False):
     folder = output / name
     folder.mkdir(parents=True, exist_ok=False)
     report = dict(id=name, sha256=digest, faces=len(faces), size=[target.width, target.height],
-                  guide_size=list(size), native_export=not edge, directions={})
+                  guide_size=list(size), native_export=not edge, isolate_shape=isolate_shape, directions={})
     original = _render(target, {}, None, not edge, folder)
     guide = _guide(original, size)
     samples = [_samples(original, faces)]
@@ -159,6 +215,8 @@ def compare(case, output, directions, edge=1500, keep=False):
     del original
     for direction, opts in settings.items():
         params, state, analysis = batch.auto_pair(proxy, {}, None, faces, **opts)
+        if isolate_shape:
+            params, state = _shape_only(params, state)
         rgb = _render(target, params, state, not edge, folder)
         samples.append(_samples(rgb, faces))
         if keep:
@@ -171,6 +229,8 @@ def compare(case, output, directions, edge=1500, keep=False):
         if state["face"]:
             entry["predicted_pct"] = fit_face.predicted(
                 state["face"], proxy.width, proxy.height, {}, params)
+        if measure:
+            entry["measured"] = measured(target, params, state, faces)
         report["directions"][direction] = entry
         del rgb
     for part in samples[0]:
@@ -192,6 +252,8 @@ def main():
     parser.add_argument("--directions", nargs="+", default=["moderate", "auto", "surface"])
     parser.add_argument("--ids", nargs="+")
     parser.add_argument("--keep", action="store_true", help="also keep all unscaled renderings")
+    parser.add_argument("--measure", action="store_true", help="measure the actual rendered coordinate map")
+    parser.add_argument("--isolate-shape", action="store_true", help="render only the proposed face geometry")
     args = parser.parse_args()
     if args.edge and args.edge < 32:
         parser.error("edge must be zero or at least 32")
@@ -207,7 +269,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     try:
         for case in selected:
-            result = compare(case, args.output, args.directions, args.edge, args.keep)
+            result = compare(case, args.output, args.directions, args.edge, args.keep,
+                             args.measure, args.isolate_shape)
             print(result["id"], result["faces"], result["size"], flush=True)
     finally:
         portrait.close_models()
