@@ -88,6 +88,25 @@ def test_skip_features_wrinkles_and_broad_locks(monkeypatch, case):
     assert stray_skin.apply(doc, image, face, 100) is image
 
 
+@pytest.mark.parametrize('sign', [1, -1])
+@pytest.mark.parametrize('spacing', [6., 11., 14.])
+def test_preserve_fringe_including_outermost_highlights(monkeypatch, sign, spacing):
+    # A low-resolution class map can report reliable skin under wispy bangs.
+    # The adjacent ridges are visible in the source even if absent in the map.
+    _, face, _, clean, _, _ = _scene(monkeypatch)
+    y, x = np.indices(clean.shape[:2], np.float32)
+    off = x-389.-11.*np.sin((y-99.)/29.)
+    image = clean.copy()
+    for i in range(-5, 6):
+        distance = off-i*spacing-(y-139.)*.009*i
+        strand = (y > 104+i) & (y < 204+i*2)
+        impact = (.12+.03*np.cos(i*2))*np.exp(-.5*(distance/.92)**2)
+        image -= sign*(strand*impact)[..., None]
+    doc = engine.Document('', engine.srgb_to_linear(image))
+    result = stray_skin.apply(doc, image, face, 100)
+    np.testing.assert_array_equal(result, image)
+
+
 def test_symmetric_repair_of_bright_peak_and_dark_sharpening_rim(monkeypatch):
     doc, face, image, clean, core, _ = _scene(monkeypatch, sign=-1, sigma=.58,
                                                amplitude=68., halo=True)

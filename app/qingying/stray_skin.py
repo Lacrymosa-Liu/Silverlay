@@ -92,7 +92,39 @@ def _allowed(source, fr, face, others):
     return material, xx, yy, dist
 
 
-def _candidate(line, masks, size, rgb):
+def _within_fringe(gray, line, size):
+    """Look for other strands running down both sides of the same lock.
+
+    Straighten the surrounding strip and integrate *along* the proposed
+    strand. Skin grain loses coherence while adjacent filaments survive.
+    A single crossing or a lock on one side can still leave an open bank.
+    """
+    reach = int(np.clip(round(.08*size), 50, 64))
+    z = np.arange(reach+1)
+    strip = stray_lines.sample(gray, line.points, line.normal, np.r_[-z, z])
+    banks = cv2.GaussianBlur(strip, (1, 17), 3., borderType=cv2.BORDER_REPLICATE)
+    full = banks.reshape(len(line.points), 2, -1)
+    banks = full[:, :, 5:]
+    across = np.median(abs(np.diff(banks, axis=2)).mean(2), axis=0)
+    along = np.median(abs(np.diff(banks, axis=0)).mean(2), axis=0)
+    relief = line.sign*(np.median(banks, axis=2, keepdims=True)-banks)
+    neighbour = np.median(relief.max(axis=2), axis=0)
+    if np.all((across > 1.55) & (across > 1.7*(along+.2)) &
+              (neighbour > max(9., .27*line.contrast))):
+        return True
+    # Preserve the outermost strand too if several narrow companions
+    # persist on one side for at least half the run.
+    center = full[:, :, 4:-4]
+    response = np.minimum(line.sign*(full[:, :, 8:]-center),
+                          line.sign*(full[:, :, :-8]-center))
+    mid = response[:, :, 1:-1]
+    peaks = (mid >= response[:, :, :-2]) & (mid > response[:, :, 2:])
+    peers = peaks & (mid > max(4., .25*line.contrast))
+    close = peers[:, :, :11].any(axis=2).mean(axis=0)
+    return np.any((np.median(peers.sum(2), axis=0) >= 3) & (close > .5))
+
+
+def _candidate(line, masks, size, rgb, gray):
     """Test location, hair attachment and both flanks over an entire arc."""
     material, xx, yy, dist = masks
     q = line.points
@@ -116,7 +148,8 @@ def _candidate(line, masks, size, rgb):
         if (vertical < .45 or length < .085 or (near < .03 and length < .13)
                 or (near > .14 and length < .19)
                 or (length < .18 and line.signal < 3.)
-                or (length < .20 and near < .03 and line.variation > 3.6)):
+                or (length < .20 and near < .03 and line.variation > 3.6)
+                or _within_fringe(gray, line, size)):
             return
     elif kind == _FACE:
         if (near > .15 or length < .12 or cy < .145 or line.signal < 2.65
@@ -245,7 +278,7 @@ def _measure(source, face, others):
     for xy, sign in stray_lines.trace(gray, domain, max(31., fr.unit*.05)):
         profile = stray_lines.profile(gray, xy, sign)
         if profile is not None:
-            path = _candidate(profile, masks, fr.unit, rgb)
+            path = _candidate(profile, masks, fr.unit, rgb, gray)
             if path is not None:
                 paths.append(path)
     active, count = _connect(paths, material, gray, fr.unit)
