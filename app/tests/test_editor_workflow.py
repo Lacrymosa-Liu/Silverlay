@@ -113,6 +113,36 @@ def test_welcome_film_controls_do_not_move_on_selection_or_need_external_images(
             assert w.doc is None
 
 
+def test_home_keyboard_browses_one_row_and_distinguishes_trial_from_regular_import(studio, monkeypatch):
+    w = studio
+    w.film_available = True
+    w._workspace_chrome()
+    w.resize(960, 452)
+    QTest.qWait(40)
+    opened = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: (opened.append("normal") or [], ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (opened.append("trial") or "", ""))
+    w.start_import.setFocus()
+    QTest.keyClick(w.start_import, Qt.Key.Key_Return)
+    assert opened == ["normal"]
+    first, *_, last = w.start_films.values()
+    first.setFocus()
+    QTest.keyClick(first, Qt.Key.Key_Left)
+    assert last.hasFocus() and not any(b.isChecked() for b in w.start_films.values())
+    QTest.keyClick(last, Qt.Key.Key_Right)
+    assert first.hasFocus()
+    QTest.keyClick(first, Qt.Key.Key_Enter)
+    assert first.isChecked() and w.start_apply.objectName() == "primary"
+    assert w.start_import.text() == "仅导入照片" and w.start_import.objectName() == "normal"
+    QTest.keyClick(first, Qt.Key.Key_Tab)
+    assert w.start_apply.hasFocus()
+    QTest.keyClick(w.start_apply, Qt.Key.Key_Return)
+    assert opened == ["normal", "trial"] and first.isChecked() and w.doc is None
+    QTest.keyClick(w.start_apply, Qt.Key.Key_Escape)
+    assert not first.isChecked() and w.start_import.objectName() == "primary"
+    assert w.start_apply.objectName() == "normal" and w.welcome.isVisible()
+
+
 def test_missing_film_backend_explains_why_without_blocking_normal_import(studio):
     w = studio
     w.film_available = False

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy
 
 from .film_presets import catalog
 from .shell import box, button, hline, label
+from .studio_theme import icon
 
 
 # These are our own canister markings, not previews or manufacturer artwork.
@@ -97,9 +98,18 @@ class FilmChoice(QAbstractButton):
         super().leaveEvent(event)
         self.update()
 
+    def focusInEvent(self, event):
+        # One Tab stop for the row. Left/right still browse without applying.
+        for stock in self.parentWidget().findChildren(FilmChoice):
+            stock.setFocusPolicy(Qt.FocusPolicy.StrongFocus if self is stock else Qt.FocusPolicy.ClickFocus)
+        super().focusInEvent(event)
+
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.click()
+        key = event.key()
+        if event.modifiers() == Qt.KeyboardModifier.NoModifier and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            row = self.parentWidget().layout()
+            step = -1 if key == Qt.Key.Key_Left else 1
+            row.itemAt((row.indexOf(self) + step) % row.count()).widget().setFocus()
             return
         super().keyPressEvent(event)
 
@@ -197,6 +207,16 @@ def welcome(owner):
     owner.start_film_status = description
     owner.start_apply = apply
     selected = None
+    import_icon = owner.start_import.icon()
+    plain_icon = icon("in", "#C3C6CF", 18)
+
+    def role(action, primary):
+        name = "primary" if primary else "normal"
+        if action.objectName() != name:
+            action.setObjectName(name)
+            action.style().unpolish(action)
+            action.style().polish(action)
+            action.update()
 
     def choose(item=None):
         nonlocal selected
@@ -204,6 +224,14 @@ def welcome(owner):
         for key, stock in owner.start_films.items():
             stock.setChecked(selected == key)
         clear.setVisible(item is not None)
+        # Ordinary import can add a whole folder. The selected stock is
+        # intentionally scoped to the single-photo action below the row.
+        role(owner.start_import, item is None)
+        role(apply, item is not None)
+        owner.start_import.setIcon(plain_icon if item else import_icon)
+        owner.start_import.setText("仅导入照片" if item else "导入照片")
+        owner.start_import.setToolTip(owner.start_import.text() + "  Ctrl+O")
+        owner.start_import.setAccessibleName(owner.start_import.toolTip())
         if item:
             description.setText(item["description"])
             apply.setText("导入并应用   " + owner.start_films[selected].text())
@@ -216,12 +244,28 @@ def welcome(owner):
 
     for item in catalog():
         stock = FilmChoice(item)
+        if owner.start_films:
+            stock.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         owner.start_films[item["id"]] = stock
         stock.clicked.connect(lambda checked, item=item: choose(item if checked else None))
         row.addWidget(stock, 1)
+    if owner.start_films:
+        root.setTabOrder(next(reversed(owner.start_films.values())), apply)
     clear.clicked.connect(lambda: choose())
     owner.canvas_stack.currentChanged.connect(
         lambda _: choose() if owner.canvas_stack.currentWidget() is not root else None)
     choose()
     apply.clicked.connect(lambda: owner.open_with_film(selected))
+
+    def activate():
+        target = root.focusWidget()
+        if isinstance(target, QAbstractButton):
+            target.click()
+
+    for key, action in ((Qt.Key.Key_Return, activate), (Qt.Key.Key_Enter, activate),
+                        (Qt.Key.Key_Escape, lambda: clear.click() if clear.isVisible() else None)):
+        shortcut = QShortcut(QKeySequence(key), root)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.setAutoRepeat(False)
+        shortcut.activated.connect(action)
     return root
