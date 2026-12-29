@@ -70,9 +70,11 @@ def _warp(positions,fields,width,height):
     return xy
 
 
-def _frame(face,width,height):
+def _frame(face,width,height,*,local=False):
     p=np.asarray(face.get("landmarks",[]),np.float32)
     if p.shape!=(478,2) or not np.isfinite(p).all():
+        return None
+    if local and (np.any(p < 0.) or np.any(p > 1.)):
         return None
     p=p*np.float32([width-1,height-1])
     right=(p[263]+p[362])-(p[33]+p[133])
@@ -86,8 +88,10 @@ def _frame(face,width,height):
     h=float(aligned[152,1]-aligned[10,1])
     if w<65 or not .77*w<h<1.70*w:
         return None
-    if any(np.any((p[ids,:]<1.)|(p[ids,:]>np.float32([width-2,height-2])))
-           for ids in ([152,234,454],[33,263,61,291])):
+    # Full and lower-face fits need a visible chin and both side anchors.
+    # For isolated interior fields, keep the feature checks in force.
+    ids=[33,263,61,291] if local else [152,234,454,33,263,61,291]
+    if np.any((p[ids,:]<1.)|(p[ids,:]>np.float32([width-2,height-2]))):
         return None
     return p,basis,w,h
 
@@ -580,9 +584,9 @@ def fit(face,width,height,form,stats,amount,policy=None):
                          predicted_delta_pct=deltas)
 
 
-def predicted(face,width,height,before,after):
+def predicted(face,width,height,before,after,*,local=False):
     """Estimate the change between two actual recipes, including user trims."""
-    frame=_frame(face,width,height)
+    frame=_frame(face,width,height,local=local)
     if not frame:
         return None
     old,basis,fw,fh=frame
@@ -591,7 +595,7 @@ def predicted(face,width,height,before,after):
         return _measure(_warp(old,fields,width,height),basis,fw,fh)
     a,b=observe(before),observe(after)
     return {_NAMES[i]:round(float((b[i]-a[i])/max(.01,a[i])*100),2)
-            for i in (1,5,7,10,12,13,15,17)}
+            for i in ((12,13,15,17) if local else (1,5,7,10,12,13,15,17))}
 
 
 OUTLINE_KEYS=("v_face","chin_width","chin_length")
@@ -604,7 +608,7 @@ def outline_eligible(stats):
                 and .88<stats.get("face_ratio",0.)<1.43
                 and stats.get("occlusion_hint",1.)<.069
                 and stats.get("hand_lips",0.)<.76 and stats.get("hand_jaw",0.)<.57
-                and not stats.get("cut_mouth") and not stats.get("cut_face")
+                and not stats.get("cut_mouth") and not stats.get("cut_face") and not stats.get("cut_outline")
                 and not stats.get("occluded_features"))
 
 
@@ -612,7 +616,8 @@ def caution(stats,*,outline=False):
     """Explain the measured limits of automatic geometry without diagnosing the subject."""
     if not stats or not stats.get("width_proxy"):
         return "未找到可靠的面部区域"
-    if stats.get("cut_face") or stats.get("cut_mouth") or (not outline and stats.get("cut_eyes")):
+    if (stats.get("cut_face") or stats.get("cut_mouth") or stats.get("cut_outline")
+            or (not outline and stats.get("cut_eyes"))):
         return "部分轮廓超出画面"
     if stats.get("hand_eyes",0.)>.58 or stats.get("hand_lips",0.)>.76:
         return "手部可能挡住五官"

@@ -46,7 +46,10 @@ def observe(stack, face):
     span = float(np.linalg.norm(p[454] - p[234]))
     radius = np.clip(span * .012, 1., 6.)
     offsets = np.float32([(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1)]) * radius
-    result = {}
+    # Clamped jaw or temple coordinates should block the whole-face fit
+    # even when only a small part of the silhouette left the photograph.
+    contour = p[[152, 234, 454]]
+    result = {"cut_outline": bool(np.any((contour <= 0.) | (contour >= (w-1, h-1))))}
     for zone, ids in _SITES.items():
         sites = p[list(ids)]
         if zone == "chin":
@@ -71,7 +74,7 @@ def adapt(stats, measured):
     stats.update(measured)
     if stats.get("covered_left_eye") or stats.get("covered_right_eye"):
         stats["eye_geometry_ok"] = False
-    if (any(stats.get("covered_" + zone) for zone in _SITES)
+    if (stats.get("cut_outline") or any(stats.get("covered_" + zone) for zone in _SITES)
             or stats.get("hand_nose", 0.) > .38
             or stats.get("hand_lips", 0.) > .46 or stats.get("hand_eyes", 0.) > .40):
         stats["shape_ok"] = False
@@ -100,6 +103,26 @@ def exposed_eye(proxy, face, stats):
     return ""
 
 
+def _interior_fields(face, width, height, patch):
+    """Keep only controls whose whole falloff fits inside this crop."""
+    from . import geometry
+    from .face_shape import detail_fields
+
+    result = {}
+    for key, value in patch.items():
+        # Probe at nonzero strength even for a dedicated shape reset.
+        fields = detail_fields(face, geometry._checked_values({key: 1.}), width, height)
+        if not fields:
+            continue
+        for field in fields:
+            x0, y0, x1, y1 = geometry._bounds(field, width, height)
+            if min(x0, y0, width-x1, height-y1) < 1:
+                break
+        else:
+            result[key] = value
+    return result
+
+
 def visible_fit(face, width, height, form, stats, amount, policy=None):
     """Offer strictly local controls when a whole-face fit is unsafe.
 
@@ -119,7 +142,10 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
             or any(stats.get(k) for k in ("occluded_features", "cut_face", "cut_eyes", "cut_mouth"))
             or "support_nose" not in stats):
         return unavailable
-    frame = fit_face._frame(face, width, height)
+    local = bool(stats.get("cut_outline"))
+    if local and (yaw > .46 or roll > .38 or stats.get("hand_unavailable")):
+        return unavailable
+    frame = fit_face._frame(face, width, height, local=local)
     if frame is None:
         return unavailable
     p, basis, fw, fh = frame
@@ -190,6 +216,10 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
         patch["lip_size"] = scale(18) / .002
         patch["mouth_width"] = scale(17) / .0015
 
+    if local:
+        patch = _interior_fields(face, width, height, patch)
+        if not patch:
+            return unavailable
     if not amount:
         # A dedicated shape pass at zero resets only the enabled controls.
         # A full auto pass at zero preserves all previous geometry.
@@ -197,8 +227,9 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     patch = {k: round(float(v), 1) for k, v in patch.items()}
     if not any(patch.values()):
         return unavailable
+    prediction = fit_face.predicted(face, width, height, {}, patch, local=local)
     return patch, {"applied": True, "partial": True, "reason": _partial_reason(patch),
-                   "predicted_delta_pct": fit_face.predicted(face, width, height, {}, patch)}
+                   "predicted_delta_pct": prediction}
 
 
 def _partial_reason(patch):

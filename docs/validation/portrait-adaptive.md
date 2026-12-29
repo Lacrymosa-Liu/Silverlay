@@ -1017,8 +1017,8 @@ bridge and the cheek below each eye. Neither fallback is enabled below
 32 px between the eye centres. They feed the existing eye safety signal.
 Explicit eye controls, image serialization and the warp remain unchanged.
 
-Development observations against 723bebe, comparing the two checks on
-identical pixels and meshes within each run:
+Each development comparison against 723bebe used the same pixels and
+meshes in both arms.
 
 * On 162 faces from 145 cached development photographs, the five
   additional detections all contained eyewear on inspection. All 24
@@ -1063,3 +1063,42 @@ the marked points still but gave roughly 2–2.6% iris aspect change on
 five meshes. A lower-face-only alternative reached a low aviator rim.
 Neither alternative is enabled. The remaining local fit may adjust a
 verified nose or mouth. A zero frame error by itself is insufficient.
+
+### Interior adjustments on a cropped silhouette
+
+When an outer cheek or chin anchor lay exactly at the boundary, the
+global fit rejected the frame. If the other checks had succeeded, this
+failure also bypassed the local fallback. Four real photographs in the
+development set lost all automatic shape adjustments in this way.
+
+Route those cases through the visible-region fit when semantic evidence
+is available. Keep the normal pose and visibility tests and require a
+complete local falloff inside the photograph for each proposed control.
+Use the same support check at shape zero to preserve unrelated edits.
+Whole-face and outline solvers still require the uncut anchors.
+Predictions omit the unavailable head and jaw dimensions.
+
+Run the portrait benchmark at `--edge 0 --directions cover_normal
+cover_high --isolate-shape --measure`. These measurements come from
+the first interior-fit trial with native PNG readback. The final guard
+retains the previous 0.88 minimum aspect ratio. All four trials were
+above it. Width changes below are signed percentages, normal / high.
+
+| Input | Eyes | Nose | Mouth | Jaw |
+| --- | --- | --- | --- | --- |
+| Cropped temple, 2736 × 3648 | 5.84 / 7.92 | −3.80 / −5.04 | 1.19 / 1.56 | 0 / 0 |
+| Yellow veil, 1080 × 720 | 0 / 0 | −2.81 / −3.74 | 0 / 0 | 0 / 0 |
+| Four detected faces, 960 × 960, largest face | 2.16 / 2.86 | −2.05 / −2.72 | 0.04 / 0.06 | 0.02 / 0.02 |
+| Stage lashes, 2320 × 2900 | 4.30 / 5.98 | −4.34 / −5.76 | 0.71 / 0.94 | 0.12 / 0.16 |
+
+Inspected the original, both results and native details. The veil still
+covers one eye, and the lip field crosses the crop. Only the nose was
+eligible there. Across these measurements the maximum iris aspect change
+was 0.021%, with inversion residuals below 0.001 px. The stage-makeup
+case has a visible upper contour just beside an eye. Even without jaw
+or temple controls its upper width changed by 0.59% at high. A fixed
+photo edge does not imply every nearby contour mark is stationary.
+
+The final focused run passed 219 tests, including three crop directions,
+incomplete mouth falloff, obstructed eyes, missing hand evidence, failed
+anchor validation, full auto, shape reset and manual contour retention.

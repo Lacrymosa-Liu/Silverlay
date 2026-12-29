@@ -331,8 +331,12 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
         entry = dict(options=opts, rgb_sha256=sha256(rgb).hexdigest(),
                      zones=_stats(guide, after, zones), analysis=analysis)
         if state["face"]:
+            # An older checkout may have no partial fit or local mode.
+            local = (analysis.get("measurements", {}).get("cut_outline")
+                     and analysis.get("fit", {}).get("partial"))
             entry["predicted_pct"] = fit_face.predicted(
-                state["face"], proxy.width, proxy.height, {}, params)
+                state["face"], proxy.width, proxy.height, {}, params,
+                **({"local": True} if local else {}))
         if isolate_surface and state["face"]:
             stack, _ = segmentation._semantic(proxy)
             entry["surface"] = portrait_surface_probe.observe(
