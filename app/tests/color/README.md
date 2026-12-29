@@ -21,7 +21,7 @@ features or miss small or occluded faces. No inference of identity or ethnicity
 is needed. Do not interpret the measurements as a rating of beauty or quality.
 
 ```bash
-export QINGYING_GPU=0 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+export QINGYING_GPU=0 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 python app/tests/color/matrix.py ../input ../base-dev --app ../base/app
 python app/tests/color/matrix.py ../input ../base-raw --app ../base/app --split raw
 python app/tests/color/matrix.py ../input ../new-dev --sets balance adaptive film reference
@@ -73,3 +73,27 @@ probabilities and cancellation. Keep analysis changes confined to the
 white-balance estimate for local decisions and should remain independent.
 Any new style identifiers require this revision or later to load. No
 migration of old saved recipes or presets is needed.
+
+## Standalone balance and Auto WB
+
+With identical base pixels (22 development photos) the mean sampled black
+fraction was 1.240% unedited, 4.710% with b899d9a balance and 1.134% with
+the revised metering. Mean channel clipping was 0.409%, 0.456% and 0.002%
+respectively. No development photo gained sampled black, but f2 gained
+0.036 percentage points of channel clipping. These measurements cannot
+tell whether highlights lost in the source are recoverable.
+
+Viewed matched full frames, including c4 (0.01% black after the change),
+h2 (24.14% black), j2 (0% sampled channel clipping), the lifted freckles
+on g2, and the flash-lit face on w2. Reduced the first iteration's w2
+correction from +0.49 EV to +0.34 EV to avoid lifting the lit subject too
+far. The dark suit and car stay low-key. The new balance patch changes
+only light and colour. With insufficient neutral evidence it omits WB
+controls, leaving any manual edit intact. Auto WB uses the same estimate
+at full strength. Other automatic intents keep their original metering.
+196 focused tests passed, including standalone metering, RAW, detail and
+studio coverage.
+
+Use OMP_NUM_THREADS=1 to compare decoder pixels. With two OpenMP threads,
+separate decodes of the two X-Trans samples differed by up to two 8-bit
+codes. With one thread all four unedited RAW preview hashes matched.

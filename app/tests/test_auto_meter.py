@@ -1,0 +1,130 @@
+"""Regressions for editable standalone exposure and WB, independent of retouching."""
+from copy import deepcopy
+
+import numpy as np
+import pytest
+
+from qingying import analysis, auto_meter, engine, raw_balance, recipe, sync
+
+
+def frame(rgb, *, alpha=None, **meta):
+    return engine.Document("", engine.srgb_to_linear(rgb), alpha=alpha, metadata=meta)
+
+
+def ramp(start, stop, shape=(160, 256)):
+    return np.broadcast_to(np.linspace(start, stop, shape[1], dtype="f4")[None, :, None],
+                           (*shape, 3)).copy()
+
+
+def balance(doc, strength=85, **kwargs):
+    return analysis.analyze_document(doc, intent="balance", strength=strength,
+                                     include_detail=False, **kwargs)
+
+
+@pytest.mark.parametrize("strength", [40, 85, 100])
+def test_low_key_preserves_black_differences_and_near_white_clothing(strength):
+    rgb = ramp(.005, .18)
+    rgb[19:31, 108:158] = [.96, .945, .90]
+    doc = frame(rgb)
+    report = balance(doc, strength)
+    result = engine.render(doc, report["patch"])
+    assert np.min(result) > 0
+    assert np.max(result) < .999
+    assert np.all(np.diff(result[60, :, 0]) > 0)
+    assert .005 < result[60, 10].mean() < .07
+    assert np.median(result) > np.median(rgb)
+    assert report["patch"]["exposure"] > 0
+
+
+def test_hot_red_light_is_detected_even_when_luma_is_in_midtones():
+    rgb = ramp(.025, .52)
+    rgb[30:130, 40:150] = [.995, .31, .02]
+    doc = frame(rgb)
+    patch = balance(doc)["patch"]
+    assert patch["highlight_rolloff"] >= 15
+    out = engine.render(doc, patch)
+    assert np.max(out[..., 0]) < .999
+    assert out[70, 60, 0] > .91
+    assert np.min(out[70, 60]) > 0
+
+
+def test_scene_key_preserves_high_key_and_avoids_lifting_a_flash_subject_twice():
+    bright = frame(ramp(.68, .965))
+    corrected = engine.render(bright, balance(bright)["patch"])
+    assert .73 < np.median(corrected) < .84
+    dark = ramp(.035, .36)
+    flash = dark.copy()
+    flash[30:90, 40:180] = [.89, .73, .63]
+    assert balance(frame(flash))["patch"]["exposure"] < balance(frame(dark))["patch"]["exposure"]
+
+
+@pytest.mark.parametrize("cast", [(.92, 1., 1.08), (1.08, 1., .94), (1., 1.08, 1.), (1., .93, 1.)])
+def test_shared_wb_residual_is_smaller_on_cast_grey_and_independent_of_camera(cast):
+    gray = engine.srgb_to_linear(ramp(.24, .88))
+    linear = gray * np.array(cast, dtype=np.float32)
+    before = engine.linear_to_srgb(linear)
+    doc = engine.Document("", linear, metadata={"raw": True, "camera_wb_gains": [2., 1., 1.5]})
+    patch, confidence = raw_balance.automatic(doc)
+    assert confidence > .8 and patch["raw_kelvin"] == 0
+    assert not {"camera_wb_gains", "raw_wb_matrix"}.intersection(patch)
+    report = balance(doc, 100)
+    for key in ("temperature", "tint"):
+        assert report["patch"][key] == patch[key]
+    after = engine.render(doc, patch)
+    assert np.ptp(after, axis=2).mean() < .65 * np.ptp(before, axis=2).mean()
+
+
+@pytest.mark.parametrize("mode", ["two_lights", "mixed_tiles", "coloured", "corner", "transparent"])
+def test_unreliable_neutral_does_not_reset_existing_wb(mode):
+    rgb = np.empty_like(ramp(.1, .8))
+    rgb[:] = [.74, .35, .15]
+    alpha = None
+    if mode in ("two_lights", "mixed_tiles"):
+        rgb[:] = ramp(.4, .85)
+        rows = np.arange(len(rgb))
+        left = rows < 80 if mode == "two_lights" else rows % 2 == 0
+        rgb[left] *= [.91, 1., 1.02]
+        rgb[~left] *= [1.02, 1., .91]
+    elif mode == "corner":
+        rgb[:18, :30] = ramp(.46, .79, (18, 30))
+    elif mode == "transparent":
+        alpha = np.ones(rgb.shape[:2], "f4")
+        rgb[:100] = ramp(.48, .79, (100, 256))
+        alpha[:100] = 0.
+    doc = frame(rgb, alpha=alpha)
+    before = {"temperature": 8., "tint": -2.}
+    with pytest.raises(ValueError, match="可靠"):
+        raw_balance.automatic(doc)
+    report = balance(doc)
+    assert report["measurements"]["wb_confidence"] == 0
+    assert not set(before).intersection(report["patch"])
+    result = analysis.apply_suggestion(before, report)
+    assert all(result[key] == value for key, value in before.items())
+
+
+def test_balance_is_non_destructive_repeatable_and_does_not_add_person_or_film_edits():
+    doc = frame(ramp(.025, .33))
+    initial = recipe.validate_params({"skin_smooth": 20., "hair_lustre": 33., "film_enabled": True,
+                                      "film_amount": 76., "filter_style": "fresh_mint", "filter_amount": 42.})
+    saved = deepcopy(initial)
+    pixels = doc.rgb.copy()
+    report = balance(doc)
+    assert set(report["patch"]) <= set(sync.group_keys(["light", "color"]))
+    p = analysis.apply_suggestion(initial, report)
+    assert p == analysis.apply_suggestion(p, balance(doc))
+    assert all(p[k] == v for k, v in saved.items() if k not in report["patch"])
+    assert not balance(doc, 0)["patch"] and not balance(doc, include_light=False)["patch"]
+    assert initial == saved
+    np.testing.assert_array_equal(doc.rgb, pixels)
+
+
+def test_balance_preserves_featureless_frames_and_does_not_meter_hidden_rgb():
+    for code in (0., .11, .8, 1.):
+        doc = frame(ramp(code, code))
+        np.testing.assert_array_equal(engine.render(doc, balance(doc)["patch"]), engine.render(doc, {}))
+    alpha = np.zeros((160, 256), "f4")
+    alpha[:80] = 1.
+    rgb = ramp(.24, .79)
+    first = auto_meter.balance(frame(rgb, alpha=alpha), 85)
+    rgb[80:] = [1., .14, 0.]
+    assert auto_meter.balance(frame(rgb, alpha=alpha), 85) == first

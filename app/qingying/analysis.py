@@ -376,7 +376,10 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 "recommendation":suggestion,"fit":fit_summary,"subject":subject,
                 "direction":{"look":style_id,"face_preset":form,"makeup":palette,"makeup_strength":makeup_strength},
                 "measurements":{"scene":scene,"portrait_available":bool(stats),**(stats or {})},"warnings":warnings}
-    if include_light and strength:
+    if intent=="balance" and include_light and strength:
+        from .auto_meter import balance as meter_light
+        proposal,confidence=meter_light(doc,strength)
+    elif include_light and strength:
         proposal.update(exposure=exposure*a,temperature=temp*a,tint=tint*a,
             shadows=(4+low*18+(10 if scene=="逆光" else 0) if p10<.35 else 0)*a,
             highlights=-(high*7+min(8,clip*125))*a,

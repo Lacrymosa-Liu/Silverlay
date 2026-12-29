@@ -318,12 +318,8 @@ def neutral_patch(doc,point,diameter=7):
 
 def automatic(doc):
     """Use the same conservative cast detector as one-click correction."""
-    from . import engine, analysis
-    preview = engine.prepare_preview(doc,520)
-    rgb = engine.linear_to_srgb(preview.rgb)
-    y = rgb @ analysis.Y
-    valid = np.ones(y.shape,bool) if preview.alpha is None else preview.alpha >= .98
-    temp,tint,confidence = analysis._wb(rgb,y,valid)
+    from .auto_meter import white_balance
+    temp,tint,confidence = white_balance(doc)
     if confidence < .07:
         raise ValueError("缺少可靠的中性区域，已保留当前白平衡")
     return {"raw_kelvin":0,"temperature":round(temp,1),"tint":round(tint,1)},confidence
