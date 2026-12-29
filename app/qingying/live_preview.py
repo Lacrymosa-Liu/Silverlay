@@ -83,6 +83,7 @@ def _patch_delta(delta,size,area):
 
 
 _LIGHT=frozenset(("exposure","temperature","tint"))
+_FILM_DRAG=_LIGHT|{"skin_smooth","skin_detail","skin_brighten","skin_shine","skin_blemish"}
 _UNSAFE=WARP|FINISH|frozenset((*hair_specs.SURFACE,"raw_kelvin","film_stock","film_enabled","film_format_mm","film_grain",
                               "film_grain_seed","grade_scope","portrait_style","filter_style","lut_path",
                               "lens_tca"))
@@ -125,6 +126,7 @@ class DragFeedback:
                         and not canvas.loading_name)
         self.proxy=None
         self.reference=None
+        self.film_endpoints={}
         self.sensor=None
         self.base_params=resolve_style_params(self.origin[1]) if self.ready else None
         self.cache=engine.RenderCache(max_bytes=5*1024**2)
@@ -158,10 +160,11 @@ class DragFeedback:
             return "hair_shape"
         if changed & _UNSAFE:
             return
-        if (a["film_enabled"] or a["lut_amount"] and a["lut_path"] or
-                b["lut_amount"] and b["lut_path"] or a["filter_style"]!="none"):
+        if (a["lut_amount"] and a["lut_path"] or b["lut_amount"] and b["lut_path"]
+                or a["filter_style"]!="none"):
             return
-        if (not local and changed<=_LIGHT and a["grade_scope"]=="all" and not a["skin_protect"]
+        if (not a["film_enabled"] and not local and changed<=_LIGHT
+                and a["grade_scope"]=="all" and not a["skin_protect"]
                 and not state.get("masks")):
             if (self.source.width(),self.source.height())==(doc.width,doc.height) and _simple_light(a,state):
                 return "source"
@@ -170,6 +173,13 @@ class DragFeedback:
                 state.get("spots") or state.get("local_strokes") or a["film_border"]!="none" or
                 a["film_date"] or a["film_leak"]):
             return
+        if a["film_enabled"]:
+            if not local and changed<={"film_amount"}:
+                return "film"
+            # A film response is not linear exposure. Use the same small
+            # difference pass as skin edits, never the display-gain shortcut.
+            if local or not changed<=_FILM_DRAG:
+                return
         return "delta"
 
     def _small(self,params,state,cancel):
@@ -178,6 +188,25 @@ class DragFeedback:
         image,_=engine.render_with_alpha(self.proxy,params,portrait_state=state,
                                          cancel_check=cancel,cache=self.cache)
         return image
+
+    def _film_delta(self,amount,base,state,cancel):
+        """Cache at most two responses for this one gesture on this frame.
+
+        Interpolate towards a rendered endpoint starting at the exact image
+        on screen. Subsequent grading may be nonlinear, so this estimate is
+        only for dragging. Release always goes through the full pipeline.
+        """
+        start=self.base_params["film_amount"]
+        if amount==start:
+            return np.zeros(self.reference.shape,np.int16)
+        end=100 if amount>start else 0
+        if end not in self.film_endpoints:
+            image=self._small({**base,"film_amount":float(end)},state,cancel)
+            if image.shape!=self.reference.shape:
+                return
+            self.film_endpoints[end]=(image-self.reference)*255.
+        weight=np.float32((amount-start)/(end-start))
+        return np.rint(self.film_endpoints[end]*weight).astype(np.int16)
 
     def _light_from_source(self,doc,params,check):
         """Use at most one visible tile of 16-bit indices, even at 100%."""
@@ -221,13 +250,20 @@ class DragFeedback:
                 return
         else:
             if self.reference is None:
+                if kind=="film":
+                    self.proxy=engine.prepare_preview(self.owner,352)
                 self.reference=self._small(base,previous,cancel)
             check()
-            incoming=self._small(params,state,cancel)
+            if kind=="film":
+                delta=self._film_delta(params["film_amount"],base,previous,cancel)
+                if delta is None:
+                    return
+            else:
+                incoming=self._small(params,state,cancel)
+                if incoming.shape!=self.reference.shape:
+                    return
+                delta=np.rint((incoming-self.reference)*255.).astype(np.int16)
             check()
-            if incoming.shape!=self.reference.shape:
-                return
-            delta=np.rint((incoming-self.reference)*255.).astype(np.int16)
             scaled=_patch_delta(delta,(self.source.width(),self.source.height()),self.area)
             check()
             colors=cv2.add(source,scaled,dtype=cv2.CV_8U)

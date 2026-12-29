@@ -325,3 +325,76 @@ def test_tiled_screen_conversion_preserves_rounding_and_pixels(alpha):
         if alpha:expected=np.dstack((expected,np.rint(a*255).astype(np.uint8)))
         np.testing.assert_array_equal(observed,expected)
     np.testing.assert_array_equal(rgb,base)
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_film_drag_keeps_detail_reuses_endpoints_and_commits_exactly_once(
+        app, studio, chart, native, monkeypatch):
+    from qingying import film_presets
+
+    w, errors = studio
+    show(app, w, chart, native)
+    w.params.update(film_presets.patch("air_400h"))
+    w.commit()
+    w.request_render()
+    settle(app, w)
+    w._sync_controls()
+    c = w.canvas
+    baseline = c.source_after
+    history = w.history_index
+    renders = []
+    normal = DragFeedback._small
+
+    def count(self, params, state, cancel):
+        renders.append(params["film_amount"])
+        return normal(self, params, state, cancel)
+
+    monkeypatch.setattr(DragFeedback, "_small", count)
+    slider = move(app, w, "film_amount", 40)
+    try:
+        first = c.interaction
+        assert w._drag_session.plan(w.params, w.portrait) == "film"
+        assert c.source_after is baseline and "快速预览" in w.preview_marker.text()
+        move(app, w, "film_amount", 12)
+        assert c.interaction.image != first.image and renders == [85, 0]
+        move(app, w, "film_amount", 85)
+        x0, y0, x1, y1 = c.interaction.area
+        np.testing.assert_array_equal(pixels(c.interaction.image), pixels(baseline)[y0:y1, x0:x1])
+        move(app, w, "film_amount", 98)
+        move(app, w, "film_amount", 52)
+        assert renders == [85, 0, 100]
+        assert w.history_index == history and not c.edit_ready
+    finally:
+        slider.setSliderDown(False)
+    settle(app, w)
+    assert w.history_index == history + 1 and w.params["film_amount"] == 52
+    exact(w)
+    w.undo()
+    settle(app, w)
+    assert c.source_after == baseline and not errors
+
+
+def test_film_exposure_and_skin_use_the_active_response_and_veto_spatial_edits(
+        app, studio, chart):
+    from qingying import film_presets
+
+    w, errors = studio
+    show(app, w, chart)
+    w.params.update(film_presets.patch("chrome_100"))
+    w.commit()
+    w.request_render()
+    settle(app, w)
+    gesture = DragFeedback(w.canvas, w.preview)
+    p, state = w.snapshot()
+    assert gesture.plan({**p, "exposure": -.3}, state) == "delta"
+    assert gesture.plan({**p, "skin_smooth": 60}, state) == "delta"
+    for key, value in (("film_grain", 90), ("film_date", True), ("film_enabled", False),
+                       ("face_slim", 5), ("lens_distortion", 10), ("film_stock", "kodak_gold_200")):
+        assert gesture.plan({**p, "film_amount": 50, key: value}, state) is None
+    assert gesture.plan({**p, "film_amount": 50}, {**state, "strokes": [{}]}) is None
+    slider = move(app, w, "exposure", -.3)
+    assert w.canvas.interaction and not w.canvas.edit_ready
+    slider.setSliderDown(False)
+    settle(app, w)
+    exact(w)
+    assert w.params["film_stock"] == p["film_stock"] and not errors
