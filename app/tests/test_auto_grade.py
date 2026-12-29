@@ -346,3 +346,27 @@ def test_lightness_texture_and_tiny_samples_do_not_imply_colour_noise():
     assert auto_grade._chroma_noise(guide, valid, metadata) > .9
     valid[1:] = False
     assert auto_grade._chroma_noise(guide, valid, metadata) == 0.
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_shade_protects_the_background_and_follows_the_current_exposure(monkeypatch, key):
+    rgb = np.empty((166, 250, 3), "f4")
+    rgb[:] = [.83, .87, .91]
+    rgb[30:136, 45:125] = [.31, .22, .17]
+    guard = np.zeros(rgb.shape[:2], "f4")
+    guard[45:120, 57:109] = 1.
+    doc = document(rgb)
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: guard)
+    direction = auto_grade.DIRECTIONS[key]
+    scene = auto_grade._measure(rgb, None, guard, direction, {})
+    assert scene.fill > .9
+    expected = engine.render(doc, parameters(key, 100))
+    with monkeypatch.context() as temporary:
+        temporary.setattr(auto_grade, "_shade", lambda *args: 0.)
+        off = engine.render(doc, parameters(key, 100))
+    delta = expected - off
+    assert .025 < delta[80, 80].mean() < .135
+    assert np.max(np.abs(delta[5])) < .01
+    # Increasing manual exposure can itself reveal the shaded subject.
+    bright = engine.render(doc, {"exposure": 3.})
+    assert auto_grade._measure(bright, None, guard, direction, {}).fill == 0.

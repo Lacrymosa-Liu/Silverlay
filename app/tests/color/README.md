@@ -483,3 +483,43 @@ preserved sky and bright buildings but left room for fill. Raising the
 night plaza equally brightened noise and the already lit subjects. The
 four other bursts in `mobile_check` share a source prefix not used in
 the first twelve. Reserve their RAW processing for a separate check.
+
+## Backlight and available light
+
+Compare the above matrices against 4f82229. The shared shade estimate
+reads the same local confidence map as digital colour. It measures the
+difference between upper subject and environment brightness percentiles.
+The meter changes only global, editable light and colour controls. A
+digital grade bends its lightness curve across the full frame. No
+geometry or subject settings are saved. With no reliable mask there is
+no additional fill. The method can still miss a small person or include
+arms and non-skin pixels. An intentionally dark environmental portrait
+may call for a lower strength.
+
+Tested different combinations of exposure and shadows. Large exposure
+increases followed by strong highlight compression flattened the clouds
+in hp008. Limiting exposure according to ambient brightness improved
+separation. An isolated coloured reflection in hp102 was also crowded out
+by white peaks. When fill is active a second peak candidate now favours
+strong signals with lower luminance. Checked sky, fabric, branches and
+faces at matching locations, including the night group and side light.
+
+| ID | Face median ΔL* from original, Balance | Same measure, Studio 80% |
+| --- | ---: | ---: |
+| hp008 | +0.5 → +5.5 | +2.6 → +9.0 |
+| hp009 | +1.5 → +8.0 | +1.8 → +9.5 |
+| hp049 | +0.6 → +6.6 | +1.8 → +8.9 |
+
+The profile view in hp102 lacks a sufficiently confident face-only
+sample for this table. It still has a usable combined skin probability.
+The other eight mobile/daylight inputs retained their prior Balance
+and digital outputs. The 37 earlier development scenes retained the
+same Balance patches and only b1 differed in digital colour by less
+than 0.001 mean RGB codes. No new Balance peaks or blacks were measured
+in the 49 preview PNGs at strength 85. 146 tests passed in the automatic
+metering, grade and RAW balance suites.
+
+    python app/tests/color/interop.py ../input ../shade --id hp102 --depth 16 --edge 1600 --only auto_studio auto_air auto_cinema balance
+
+The desktop and stdio MCP returned identical 1600×1202 RGB exports in
+all four cases, including matching Balance parameters.

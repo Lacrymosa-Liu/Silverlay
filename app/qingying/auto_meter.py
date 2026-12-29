@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 
+import cv2
 import numpy as np
 
 from . import engine
@@ -17,6 +18,66 @@ _Y = np.array([.2126, .7152, .0722], np.float32)
 def _ramp(value, low, high):
     x = min(1., max(0., (float(value) - low) / (high - low)))
     return x * x * (3. - 2. * x)
+
+
+def _proxy(rgb, alpha, edge):
+    h, w = rgb.shape[:2]
+    scale = min(1., edge / max(w, h))
+    size = max(1, round(w * scale)), max(1, round(h * scale))
+    if alpha is None:
+        return cv2.resize(rgb, size, interpolation=cv2.INTER_AREA), None
+    # Premultiply before reducing. Bound temporary memory even on oversized
+    # transparent inputs. Hidden RGB must not vote on light or skin protection.
+    step = max(1, max(h, w) // (edge * 2))
+    opacity = alpha[::step, ::step]
+    visible = rgb[::step, ::step] * opacity[..., None]
+    small = cv2.resize(visible, size, interpolation=cv2.INTER_AREA)
+    weight = cv2.resize(opacity, size, interpolation=cv2.INTER_AREA)
+    small /= np.maximum(weight[..., None], 1e-7)
+    return small, weight
+
+
+def _protection(source):
+    """Use only the bundled confidence map. Do not request face geometry."""
+    if source is None or min(source.width, source.height) < 2:
+        return None
+    try:
+        from .segmentation import semantic_mask
+        if source.alpha is None:
+            small = engine.prepare_preview(source, 896)
+        else:
+            rgb, alpha = _proxy(source.rgb, source.alpha, 896)
+            small = engine.Document("", rgb, alpha=alpha)
+        return semantic_mask(small, "skin")
+    except engine.RenderCancelled:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError, cv2.error):
+        # An unavailable optional model still permits colour-only operation.
+        return None
+
+
+def _shade(rgb, valid, protection):
+    """Estimate fill from the gap between subject and ambient highlights.
+
+    An upper quantile allows lit skin to veto a lift even with deep shadows
+    elsewhere on the subject. Ignore silhouettes, tiny detections and dark
+    environments. No pixel or complexion is matched to a target value.
+    """
+    if protection is None:
+        return 0.
+    mask = cv2.resize(protection, valid.shape[::-1], interpolation=cv2.INTER_AREA)
+    foreground = valid & (mask > .78)
+    ambient = valid & (mask < .12)
+    n, m = foreground.sum(), ambient.sum()
+    if min(n, m) < 32:
+        return 0.
+    count = valid.sum()
+    support = _ramp(n / count, .0005, .008) * _ramp(m / count, .04, .24)
+    subject = float(np.percentile(rgb[foreground] @ _Y, 85))
+    background = float(np.percentile(rgb[ambient] @ _Y, 95))
+    difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
+    detail = _ramp(subject, .06, .19) * (1. - _ramp(subject, .34, .57))
+    return _ramp(support * difference * detail, .12, .95)
 
 
 def _cast(linear, valid):
@@ -80,8 +141,8 @@ def white_balance(doc):
     return _cast(*_sample(doc))
 
 
-def _pinpoints(doc):
-    """One actual peak per band, before a small light is averaged away.
+def _pinpoints(doc, *, chromatic=False):
+    """Actual peaks per band, before a small light is averaged away.
 
     Use this evidence only for the shoulder. A hot pixel must never set
     the exposure, contrast or neutral of the whole photograph.
@@ -95,6 +156,14 @@ def _pinpoints(doc):
             band = np.where(valid[..., None], band, 0.)
         y, x = divmod(int(band.argmax()) // 3, doc.width)
         peaks.append(band[y, x].copy())
+        if chromatic:
+            # Additive shadow fill is stronger on a colourful light than
+            # on an equally bright white. Also keep a sample selected by
+            # equal parts peak and its separation from luminance.
+            r, g, b = cv2.split(band)
+            score = np.maximum(np.maximum(r, g), b) - .5 * (band @ _Y)
+            y, x = divmod(int(score.argmax()), doc.width)
+            peaks.append(band[y, x].copy())
     return np.array(peaks)
 
 
@@ -146,7 +215,8 @@ def balance(doc, strength):
     if confidence:
         patch.update(temperature=temperature * s, tint=tint * s)
     samples = linear[valid]
-    rgb = engine.linear_to_srgb(samples)
+    display = engine.linear_to_srgb(linear)
+    rgb = display[valid]
     lum = rgb @ _Y
     p01, p10, median, p85, p95, p99 = np.percentile(lum, [1, 10, 50, 85, 95, 99])
     if p99 - p01 < .025:
@@ -166,6 +236,12 @@ def balance(doc, strength):
     exposure = (.73 * dark * (1. - .73 * bright) * (1. - .40 * hot)
                 * (1. - .45 * backlit) * (1. - .26 * high_iso)
                 - .27 * light * (.32 + .68 * bright))
+    # Add fill mostly with editable shadows. A large global gain plus
+    # stronger shoulder flattens a bright sky, even without clipping.
+    fill = 0.
+    if p95 > .38 and p95 - p10 > .20 and p10 < .50:
+        fill = _shade(display, valid, _protection(doc)) * (1. - .5 * high_iso)
+        exposure += .18 * fill * (1. - _ramp(p95, .62, .95))
     # The colour engine pivots contrast at 0.5. An increase of ten points
     # subtracts five code-percent at black. Budget the lower endpoint as
     # well as the upper, including saturated channels under coloured lights.
@@ -178,6 +254,7 @@ def balance(doc, strength):
     contrast = (2. + 8. * flat) * floor_room * (.22 + .78 * top_room)
     vivid = _ramp(np.percentile(peak - rgb.min(axis=1), 80), .09, .44)
     shadows = (6. + 15. * dark) * (1. - _ramp(p10, .16, .38)) * (1. - .46 * high_iso)
+    shadows += 50. * fill
     rolloff = _ramp(projected, .84, .99) * (20. + 32. * max(0., exposure) + 8. * vivid)
     # A tiny shadow (e.g. a pupil) may disappear from a reduced preview.
     # Anchor black analytically. Invert the contrast pivot in
@@ -186,11 +263,12 @@ def balance(doc, strength):
     offset = .5 * contrast / (100. + contrast)
     blacks = math.floor(offset / .0015 * 10.) / 10.
     patch.update(exposure=exposure * s, contrast=contrast,
-                 shadows=shadows * s, highlights=-9. * _ramp(p95, .69, .96) * s,
+                 shadows=shadows * s, highlights=-(9. * _ramp(p95, .69, .96) + 10. * fill) * s,
                  blacks=blacks, whites=3. * top_room * s,
-                 highlight_rolloff=rolloff * s, vibrance=(7. - 6. * vivid) * s)
+                 highlight_rolloff=rolloff * s, vibrance=(7. - 6. * vivid + 4. * fill) * s)
     if s:
-        peaks = _pinpoints(doc) if linear is not doc.rgb else samples[:0]
+        peaks = (_pinpoints(doc, chromatic=bool(fill))
+                 if fill or linear is not doc.rgb else samples[:0])
         if projected > .84 or peaks.max(initial=0.) * 2. ** (exposure * s) > .64:
             _reserve_highlights(samples, patch, s, peaks)
     return patch, confidence

@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from . import engine
-from .auto_meter import _cast, _ramp
+from .auto_meter import _cast, _protection, _proxy, _ramp, _shade
 
 # D65 linear sRGB -> LMS -> Oklab. Definition and matrix coefficients:
 # https://bottosson.github.io/posts/oklab/ (Björn Ottosson).
@@ -97,42 +97,6 @@ def _display(light, a, b):
     return engine.linear_to_srgb(np.clip(linear, 0., 1., out=linear))
 
 
-def _proxy(rgb, alpha, edge):
-    h, w = rgb.shape[:2]
-    scale = min(1., edge / max(w, h))
-    size = max(1, round(w * scale)), max(1, round(h * scale))
-    if alpha is None:
-        return cv2.resize(rgb, size, interpolation=cv2.INTER_AREA), None
-    # Premultiply before reducing. Bound temporary memory even on oversized
-    # transparent inputs. Hidden RGB must not vote on light or skin protection.
-    step = max(1, max(h, w) // (edge * 2))
-    opacity = alpha[::step, ::step]
-    visible = rgb[::step, ::step] * opacity[..., None]
-    small = cv2.resize(visible, size, interpolation=cv2.INTER_AREA)
-    weight = cv2.resize(opacity, size, interpolation=cv2.INTER_AREA)
-    small /= np.maximum(weight[..., None], 1e-7)
-    return small, weight
-
-
-def _protection(source):
-    """Use only the bundled confidence map. Do not request face geometry."""
-    if source is None or min(source.width, source.height) < 2:
-        return None
-    try:
-        from .segmentation import semantic_mask
-        if source.alpha is None:
-            small = engine.prepare_preview(source, 896)
-        else:
-            rgb, alpha = _proxy(source.rgb, source.alpha, 896)
-            small = engine.Document("", rgb, alpha=alpha)
-        return semantic_mask(small, "skin")
-    except engine.RenderCancelled:
-        raise
-    except (ImportError, OSError, RuntimeError, ValueError, cv2.error):
-        # An unavailable optional model still permits colour-only operation.
-        return None
-
-
 @dataclass(frozen=True)
 class Scene:
     mid: float
@@ -145,6 +109,7 @@ class Scene:
     neutral_b: float
     structure: np.ndarray | None
     noise: float
+    fill: float
 
 
 def _structure(light, coverage, strength):
@@ -201,6 +166,7 @@ def _measure(rgb, alpha, protection, direction, metadata):
     linear = engine.srgb_to_linear(small)
     lab = _lab(linear)
     noise = _chroma_noise(lab, valid, metadata)
+    fill = _shade(small, valid, protection) * (1. - .57 * noise)
     light, a, b = lab[valid].T
     low, median, upper, top = np.percentile(light, [5, 50, 83, 98])
     dark = 1. - _ramp(.74 * median + .26 * upper, .27, .53)
@@ -228,7 +194,7 @@ def _measure(rgb, alpha, protection, direction, metadata):
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
                  float(da) * direction.neutral, float(db) * direction.neutral,
-                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise)
+                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill)
 
 
 def _tile(rgb, guard, d, scene, structure):
@@ -250,6 +216,10 @@ def _tile(rgb, guard, d, scene, structure):
     if structure is not None:
         bend += structure * (1. - .55 * guard)
     target = light + weight * bend * (1. - .33 * guard)
+    if scene.fill:
+        # Apply one smooth global bend. The measurement never becomes
+        # a bright outline around the confidence map.
+        target += weight * scene.fill * (.68 + .8 * d.mid) * (1. - light) ** 2
     palette = 1. - .83 * guard
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
     sat = d.chroma + d.saturation[0] * green + d.saturation[1] * blue + d.saturation[2] * red

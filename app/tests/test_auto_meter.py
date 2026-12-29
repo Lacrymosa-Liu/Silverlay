@@ -204,3 +204,78 @@ def test_hidden_reflections_do_not_influence_the_shoulder():
     rgb[210, 610] = [1., 1., 1.]
     after = balance(frame(rgb, alpha=alpha))["patch"]
     assert before == after
+
+
+def test_shaded_subject_adds_global_editable_fill_with_bright_detail_intact(monkeypatch):
+    image = ramp(.68, .99)
+    image[25:145, 42:119] = [.29, .21, .17]
+    mask = np.zeros(image.shape[:2], "f4")
+    mask[40:130, 53:100] = 1.
+    doc = frame(image)
+    monkeypatch.setattr(auto_meter, "_protection", lambda doc: None)
+    plain = balance(doc)["patch"]
+    monkeypatch.setattr(auto_meter, "_protection", lambda doc: mask)
+    lifted = balance(doc)["patch"]
+    a, b = engine.render(doc, plain), engine.render(doc, lifted)
+    assert lifted["shadows"] - plain["shadows"] > 30
+    assert set(lifted) <= set(sync.group_keys(["light", "color"]))
+    assert .035 < (b[60, 70] - a[60, 70]).mean() < .095
+    # Match the same tone inside and outside the confidence map.
+    np.testing.assert_array_equal(b[60, 70], b[60, 108])
+    assert np.all(np.diff(b[0, :, 0]) > 0)
+    assert np.ptp(b[0, :, 0]) > .77 * np.ptp(a[0, :, 0])
+    assert np.max(b) < 1.
+
+
+@pytest.mark.parametrize("mode", ["silhouette", "lit", "night", "speck", "hidden", "no_room"])
+def test_unreliable_backlight_does_not_add_fill(mode):
+    image = ramp(.67, .97)
+    mask = np.zeros(image.shape[:2], "f4")
+    mask[40:120, 60:128] = 1.
+    valid = np.ones(mask.shape, bool)
+    image[mask > 0] = .25
+    if mode == "silhouette":
+        image[mask > 0] = .03
+    elif mode == "lit":
+        image[40:60, 60:128] = .77
+    elif mode == "night":
+        image[mask == 0] = .08
+        image[:3, :20] = 1.
+    elif mode == "speck":
+        mask[:] = 0.
+        mask[62:65, 83:87] = 1.
+    elif mode == "hidden":
+        valid[mask == 0] = False
+    else:
+        mask[:] = 1.
+    assert auto_meter._shade(image, valid, mask) == 0.
+
+
+def test_balance_measures_light_without_requiring_semantics_or_face_geometry(monkeypatch):
+    from qingying import segmentation
+    image = ramp(.12, .96)
+    doc = frame(image)
+    def offline(*args):
+        raise FileNotFoundError("local model unavailable")
+    monkeypatch.setattr(segmentation, "semantic_mask", offline)
+    light = balance(doc)["patch"]
+    assert "shadows" in light and "subject_exposure" not in light
+    assert not set(light).difference(sync.group_keys(["light", "color"]))
+
+
+@pytest.mark.parametrize("light", [[.98, .38, .15], [.12, .974, .14], [.17, .37, .985], [.98, .6, .9]])
+def test_fill_protects_coloured_specular_next_to_a_brighter_white(monkeypatch, light):
+    image = ramp(.56, .82, (384, 1433))
+    image[:, -32:] = 1.
+    image[22, 24] = light
+    mask = np.zeros(image.shape[:2], "f4")
+    mask[42:316, 154:594] = 1.
+    image[mask > 0] = [.29, .19, .14]
+    monkeypatch.setattr(auto_meter, "_protection", lambda doc: mask)
+    doc = frame(image)
+    patch = balance(doc)["patch"]
+    result = engine.render(doc, patch)
+    assert patch["shadows"] > 38
+    assert .90 < result[22, 24].max() < .998
+    assert result[22, 24].argmax() == np.argmax(light)
+    assert np.max(result[0, -1]) < .999
