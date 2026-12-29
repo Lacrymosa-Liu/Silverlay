@@ -93,6 +93,36 @@ def test_silk_repairs_a_group_at_viewing_scale_without_losing_its_profile(scale,
         assert abs(np.mean(error * original)) < tolerance * np.mean(original ** 2)
 
 
+@pytest.mark.parametrize("scale, angle", [(1.5, -.35), (2., 1.2), (2.75, -.86), (3.7, -.18)])
+def test_silk_preserves_fine_grain_where_only_broad_fibres_are_in_focus(scale, angle):
+    y, x = np.indices((246, 276), np.float32)
+    x -= 138.
+    y -= 123.
+    u = x * np.cos(angle) + y * np.sin(angle)
+    v = y * np.cos(angle) - x * np.sin(angle)
+    u += 8. * np.sin(v / 42.)
+    light = 45. + 4. * np.sin(.036 * v)
+    broad = 5.6 * np.sin(u / (3.4 * scale)) + 4.2 * np.sin(.82 * u / scale)
+    strand = 1.9 * np.cos(1.44 * u / scale + .47 * np.sin(v / 29.))
+    grain = np.random.default_rng(111).normal(0., 1.95, u.shape)
+    grain = cv2.GaussianBlur(grain, (0, 0), .46)
+    base = np.float32(light + broad + strand + grain)
+    cross = v - .52 * u - 1.75 * np.sin(u / 19.)
+    observed = base + np.float32(20. * np.exp(-.5 * np.square(cross / .98)))
+    result = _flow(observed, scale=scale, values={"hair_silk": 100.})
+    area = np.s_[30:-30, 30:-30]
+    safe = abs(cross[area]) > 10.
+    core = abs(cross[area]) < 1.3
+    error = (result - base)[area]
+    # The crossing should disappear without creating a smooth patch in
+    # the defocused hair. Check the original grain at the same positions.
+    assert abs(error[core]).mean() < .13 * abs((observed - base)[area][core]).mean()
+    assert np.std(error[safe]) < .45
+    for signal, tolerance in ((grain, .16), (strand, .04)):
+        original = signal[area][safe]
+        assert abs(np.mean(error[safe] * original)) < tolerance * np.mean(original ** 2)
+
+
 @pytest.mark.parametrize("scale", [.68, 1., 2.35, 3.7])
 def test_unresolved_shadow_grain_does_not_supply_fibre_directions(scale):
     y, x = np.indices((165, 238), dtype=np.float32)

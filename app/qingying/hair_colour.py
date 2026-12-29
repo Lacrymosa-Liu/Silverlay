@@ -838,6 +838,17 @@ def _fibre_delta(y, mask, scale, field):
     # and a crossing. Require evidence of fibres around that ridge. Pool
     # the confidence separately from the tangent so bends still qualify.
     resolved = avg(mask * coherence) / np.maximum(.05, avg(mask))
+    # A soft lock can have a clear broad axis with no resolved fibres at
+    # the sensor scale. In that case a prediction error may just be
+    # photographed grain. Test direction in the band being repaired.
+    narrow = y - cv2.GaussianBlur(y, (0, 0), .76)
+    gx = cv2.Sobel(narrow, -1, 1, 0, scale=.125)
+    gy = cv2.Sobel(narrow, -1, 0, 1, scale=.125)
+    across = cv2.boxFilter(np.square(ty * gx - tx * gy), -1, (13, 13))
+    along = cv2.boxFilter(np.square(tx * gx + ty * gy), -1, (13, 13))
+    direction = (across - along) / (across + along + .014)
+    # Even an isolated error needs some support from the finer axes.
+    gain *= view.smooth((direction - .25 + .11 * picked) / .37)
     return gain * correction, disorder, view.smooth((resolved - .21) / .26)
 
 

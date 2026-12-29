@@ -983,3 +983,40 @@ rejected by the editor.
 * Replayed the Qt and MCP checks at silk 100 on dev18/002, silk 50 on
   dev18/006, part 65 on protected/011 and medium on dev29/005. All four
   passed, including native desktop vs MCP export pixel comparisons.
+
+### Check the resolution of the fine texture separately
+
+A copper lock in detail9/004 has a clear broad direction and visible
+photographic grain. At 100 the two light crossings largely disappear,
+but a smooth patch replaces some grain. A strong tensor on broad hair
+is not sufficient evidence of a resolved fibre. Project gradients of a
+narrow band onto the local normal and tangent before applying the fine
+repair. The separate crossing, broader profile and gloss paths keep
+their existing inputs.
+
+The four new cases in
+`test_silk_preserves_fine_grain_where_only_broad_fibres_are_in_focus`
+all failed before this change. The grain column is the projection on
+the known original grain away from the crossing. A value of 1 preserves
+its amplitude and phase. The last column is the mean absolute error
+at the crossing core relative to the input error.
+
+| Scale | Previous grain | New grain | New core ratio |
+| --- | ---: | ---: | ---: |
+| 1.5 | .409 | .956 | .045 |
+| 2 | .414 | .981 | .042 |
+| 2.75 | .414 | .972 | .042 |
+| 3.7 | .563 | .967 | .040 |
+
+The bending-fibre tests for sharply resolved hair still require removal
+of uncorrelated contamination. All 350 hair tests passed. On the original
+32 photographic patches and 128 single-line trials per scale, core L*
+error, shoulder P97 and high-pass correlation became 6.597, 3.505, .564
+at scale 1 and 5.575, 5.097, .573 at scale 2.8. At 2.8, the small gain
+on the shoulders comes with a small cost at the core.
+
+Seven new native rectangles and twelve new marked lines cover detail9
+and textureC. To repeat this subset at native size use detail9/002–005
+and textureC/005–006. Run the lines and locks checks with the original
+and isolated 50/100 renders. The earlier 32-patch figures in this log
+refer to the original rectangles, before this addition.
