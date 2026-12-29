@@ -191,14 +191,16 @@ _cache=OrderedDict()
 _cache_lock=threading.Lock()
 
 
-def _measure(doc,proxy,state):
+def _measure(doc,proxy,state,select_visible=True):
     # Profile selection on the same source must not re-detect its face or
     # re-measure skin six times. Only immutable source observations are shared.
     cache_key=None
     face=state.get("face")
+    use_support=bool(face and select_visible and not state.get("strokes") and len(doc.source_hash)==64)
+    others=[row["face"] for row in state.get("people",())] if use_support else []
     if len(doc.source_hash)==64:
         cache_key=(doc.source_hash,doc.width,doc.height,doc.metadata.get("preview_only",False),
-                   json.dumps([face,state.get("strokes",[])],separators=(",",":"),sort_keys=True))
+                   use_support,json.dumps([face,state.get("strokes",[]),others],separators=(",",":"),sort_keys=True))
         with _cache_lock:
             if cache_key in _cache:
                 _cache.move_to_end(cache_key)
@@ -213,8 +215,22 @@ def _measure(doc,proxy,state):
     if face and len(face["landmarks"])>=468:
         skin = make_skin_mask(y.shape,face,state.get("strokes",[]))
         skin[~valid] = 0.
-        if (skin>.62).sum()>=100:
-            stats = _skin_stats(rgb,y,skin,face)
+        # Keep the old exclusion for global white balance. A bright face
+        # covering must not become a newly admitted white reference.
+        observed=skin
+        if use_support:
+            try:
+                from .face_partition import source_support
+                support=source_support(doc,face,others)
+                # If the segmenter found no local face at all, keep the mesh
+                # meter and explicit per-person direction. The render guard
+                # and feature veto still honour strong contrary evidence.
+                if np.any((support.oval>0)&(support.semantic>.35)):
+                    observed=support.select(skin)
+            except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
+                pass
+        if (observed>.62).sum()>=100:
+            stats = _skin_stats(rgb,y,observed,face)
             if stats is not None:
                 from .beauty_marks import detect
                 marks=detect(doc,face)
@@ -260,12 +276,12 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     if scope not in ("full","shape","makeup","outline"):
         raise ValueError("未识别的精修范围")
     proxy = engine.prepare_preview(doc,1100)
-    (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
-     noise,color_noise,focus,vivid)=_measure(doc,proxy,state)
-    warnings=[]
     portrait_request=(scope!="full" or (include_face and intent!="balance"))
+    (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
+     noise,color_noise,focus,vivid)=_measure(doc,proxy,state,portrait_request)
+    warnings=[]
     coverage={}
-    if stats and face and portrait_request and len(getattr(doc,"source_hash","") or "")==64:
+    if face and portrait_request and len(getattr(doc,"source_hash","") or "")==64:
         try:
             from .face_visibility import observe
             from .segmentation import _semantic
@@ -274,7 +290,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 stats=None
                 include_hair=False
                 warnings.append("人脸关键点与可见面部区域不一致，已跳过自动人像局部修饰")
-            else:
+            elif stats:
                 coverage=observe(_semantic(doc)[0],face)
         except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
             pass

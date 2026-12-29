@@ -1,6 +1,7 @@
 """Face-local stages only. Global colour, geometry and export run once."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 from .body_retouch import apply_body, body_mask, wants_body
@@ -82,7 +83,17 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
         from . import beauty_marks
         marks=beauty_marks.references(doc,face,rgb,raw_mask)
         checkpoint()
-    tone, texture = protected_masks(doc, params, face, raw_mask, protect_hair=not bool(strokes), others=others)
+    support = None
+    if (face and not strokes and params["skin_algorithm_version"] == 3 and
+            params["skin_guard"] >= 95. and len(getattr(doc, "source_hash", "") or "") == 64):
+        from . import face_partition
+        try:
+            support = face_partition.source_support(doc, face, others)
+        except (ImportError, OSError, RuntimeError, ValueError, cv2.error):
+            pass
+    before = rgb if support is not None else None
+    tone, texture = protected_masks(doc, params, face, raw_mask, protect_hair=not bool(strokes),
+                                    others=others, support=support)
     checkpoint()
     if precise:
         from .portrait_scale import bounded_edit, skin_layers
@@ -119,6 +130,9 @@ def _person(doc, rgb, params, face, strokes, others, raw_mask, checkpoint):
     if makeup:
         rgb = apply_makeup(doc,rgb,face,params,checkpoint)
         checkpoint()
+    if support is not None:
+        rgb = face_partition.restrict_features(before, rgb, support, checkpoint)
+        del before, support
     if wants_body(params):
         body = body_mask(doc, face, np.maximum(raw_mask,tone), strokes, others)
         checkpoint()

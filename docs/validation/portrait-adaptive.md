@@ -429,3 +429,45 @@ lid height or alar width regressed in absolute magnitude by more than
 using the earlier analysis measurements. It omits the new hand-nose
 check and is separate from end-to-end validation. The 22 occlusion
 tests passed, including one with an exposed pupil and both canthi.
+
+### Visible area and face ownership
+
+On 24 deliberately difficult development images, the source-referenced
+surface comparison at up to 1500 px gave the following counts of affected
+guide pixels. This compares the initial reference against a candidate
+including all changes through the new partition. Both runs disabled global
+colour, hair, body and geometry. No thresholds were applied to zone area.
+
+|Mode|Area|Reference|Candidate|
+|---|---|---:|---:|
+|Cover|Visible face|297063|317253|
+|Cover|Hair inside oval|3611|0|
+|Cover|Body inside oval|415|0|
+|Cover|Outer join on hair / body|17 / 17|0 / 0|
+|Surface|Visible face|459737|460318|
+|Surface|Hair / body / clothes inside oval|1458 / 589 / 68|0 / 0 / 0|
+|Surface|Body at the join|147|0|
+|Both|Other detected faces|0|0|
+
+On a pink-fringe case, the reference enhanced the projected eyelid through
+the fringe. Its peak channel difference in the hair core was 15 levels and
+1571 pixels exceeded two levels. Both values fell to zero. A blonde fringe
+independently showed 1506 such pixels before and zero after. Across the 24,
+the maximum difference in the hair and body cores was one level after
+resizing. Median Cover skin MAE went from 1.750 to 1.759. This is a spill
+check on measured regions, not a claim that the segmentation is perfect.
+
+The partition uses the unedited source for the skin meter and for the
+completed local face pass, including makeup. The neutral-reference exclusion
+is unchanged. Broad lighting extensions must be connected to skin inside
+the measured oval. Regions shared by two face meshes, hands and confidently
+detected material are excluded. The extra render constraint uses v3 with
+skin guard at least 95 and no manual skin strokes. Manual selections and
+older versions retain their existing paths.
+
+Twelve partition tests passed. The first integration run found two failures
+on procedural charts with no semantic face signal. Preserve the user's
+per-person direction by falling back to the mesh meter on an unlocated map.
+Still check the mesh for contradictory evidence and keep the rendering
+and feature guards. Both failures passed on repeat. The 24-image comparison
+above predates that last fallback.

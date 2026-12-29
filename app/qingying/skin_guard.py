@@ -179,7 +179,7 @@ def semantic_location_reliable(doc, face):
     return not (face.get("face_count",1)==1 and ratio>4.0 and coverage<.28 and mesh>.60)
 
 
-def _semantic_face_partition(doc, face, raw, others=()):
+def _semantic_face_partition(doc, face, raw, others=(), *, support=None):
     """Separate source-verified facial colour coverage from local texture.
 
     The mesh can end far below the visible hairline, particularly in a
@@ -187,24 +187,23 @@ def _semantic_face_partition(doc, face, raw, others=()):
     face skin, with a continuous join along the original oval. Keep eyes,
     lashes, lips and makeup decorations independent from skin texture.
     """
-    from .segmentation import EDGE, _semantic
-    from .portrait import _OVAL, _LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS
-    src=analysis_image(doc,EDGE)
-    stack,_=_semantic(doc)
-    h,w=src.shape[:2]
-    if stack.shape[:2]!=(h,w):
-        stack=cv2.resize(stack,(w,h),interpolation=cv2.INTER_LINEAR)
-    points=np.asarray(face["landmarks"],np.float32)*[w-1,h-1]
-    span=float(np.linalg.norm(points[234]-points[454]))
+    from .segmentation import EDGE
+    from .face_partition import connected_skin, source_support
+    from .portrait import _LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS
+    if support is None:
+        support=source_support(doc,face,others)
+    span,points,oval=support.span,support.points,support.oval
+    extensions=support.select(raw)
     if span<65.:
-        return raw, None
-    oval=np.zeros((h,w),np.uint8)
-    cv2.fillPoly(oval,[np.rint(points[_OVAL]).astype(np.int32)],1)
+        return extensions,None
+    src=analysis_image(doc,EDGE)
+    h,w=oval.shape
+    if src.shape[:2]!=(h,w):
+        src=cv2.resize(src,(w,h),interpolation=cv2.INTER_LINEAR)
     area=max(1,int(oval.sum()))
-    sem=stack[...,3].astype(np.float32)/255.
-    blocked=np.maximum.reduce([stack[...,1],stack[...,4],stack[...,5]]).astype(np.float32)/255.
+    sem,blocked=support.semantic,support.blocked
     skin=ramp(sem,.55,.86)*(1.-ramp(blocked,.12,.42))
-    outside=cv2.distanceTransform(1-oval,cv2.DIST_L2,5)
+    outside,ownership=support.outside,support.ownership
     inside=cv2.distanceTransform(oval,cv2.DIST_L2,5)
     # No extension down the neck or across the edge of a different head.
     top=points[10]; chin=points[152]; down=chin-top
@@ -213,41 +212,19 @@ def _semantic_face_partition(doc, face, raw, others=()):
     yy,xx=np.ogrid[:h,:w]
     below=(xx-chin[0])*down[0]+(yy-chin[1])*down[1]
     adjacent=(outside<.25*span)&(below<.055*span)
-    # Multi-person semantic labels do not encode identity. Only expand
-    # when all detected neighbours have a known outline. Assign nearby
-    # skin by distance to the actual outlines (rather than face centres),
-    # with an unedited buffer at ambiguous touching boundaries.
-    ownership=np.ones((h,w),np.float32)
-    known=[]
-    for other in others:
-        if not other or len(other.get("landmarks",[]))<468:
-            continue
-        from .people import match_face
-        if match_face(face,other) or any(match_face(other,o) for o in known):
-            continue
-        known.append(other)
-        op=np.asarray(other["landmarks"],np.float32)*[w-1,h-1]
-        other_oval=np.zeros((h,w),np.uint8)
-        cv2.fillPoly(other_oval,[np.rint(op[_OVAL]).astype(np.int32)],1)
-        other_dist=cv2.distanceTransform(1-other_oval,cv2.DIST_L2,5)
-        ownership=np.minimum(ownership,ramp(other_dist-outside,.025*span,.10*span))
-    all_known=len(known)+1>=face.get("face_count",1)
+    all_known=support.neighbours+1>=face.get("face_count",1)
     ratio,coverage,mesh=_region_evidence(sem,oval)
-    if not known and ratio>1.85 and coverage<.58 and mesh>.60:
+    if not support.neighbours and ratio>1.85 and coverage<.58 and mesh>.60:
         # The detector may have found only one of two touching faces.
         # The semantic component cannot separate them; retain the mesh
         # instead of bleeding broad colour into an unassigned neighbour.
         all_known=False
-    reliable=(outside>2)&(skin>.70)&adjacent&(ownership>.85)
+    connected=connected_skin(skin,oval,span)
+    reliable=(outside>2)&(connected>.70)&adjacent&(ownership>.85)
     gap=float(reliable.sum()/area)
     # A small outline mismatch is normal model noise; only rebuild the
     # broad tone transition when the visible skin is appreciably larger.
     broaden=gap>.045 and all_known
-    # The mesh can also overlap opaque hair/clothing. Preserve exactly
-    # the high-confidence non-skin core rather than merely dimming it.
-    non_skin=1.-ramp(blocked,.30,.72)
-    non_skin=cv2.resize(non_skin,(raw.shape[1],raw.shape[0]),interpolation=cv2.INTER_LINEAR)
-    extensions=raw*non_skin
     feature=np.zeros_like(oval)
     eye_zone=np.zeros_like(oval)
     for a,b in ((_LEFT_EYE,_LEFT_BROW),(_RIGHT_EYE,_RIGHT_BROW)):
@@ -263,8 +240,8 @@ def _semantic_face_partition(doc, face, raw, others=()):
         feature=cv2.dilate(feature,kernel)
         joined=(1.-ramp(inside,.025*span,.115*span))*(1.-ramp(outside,.14*span,.25*span))
         joined*=1.-ramp(below,-.018*span,.055*span)
-        added=skin*joined*ownership*(1.-broad_blur(feature.astype(np.float32),max(.7,span*.006)))
-        added=broad_blur(added,max(.7,span*.006))*skin*ownership
+        added=connected*joined*ownership*(1.-broad_blur(feature.astype(np.float32),max(.7,span*.006)))
+        added=broad_blur(added,max(.7,span*.006))*connected*ownership
         added*=1.-feature
         extensions=np.maximum(extensions,cv2.resize(added,(raw.shape[1],raw.shape[0]),interpolation=cv2.INTER_LINEAR))
     # Source-driven eye decorations: small bright spots that stand out
@@ -293,7 +270,7 @@ def _semantic_face_partition(doc, face, raw, others=()):
     return extensions,protect
 
 
-def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=True, others=()):
+def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=True, others=(), support=None):
     """Return (tone, texture) weights without ever changing the supplied mask."""
     guard = float(params.get("skin_guard", 0)) * .01
     freckles = float(params.get("freckle_guard", 0)) * .01
@@ -318,7 +295,7 @@ def protected_masks(doc, params: dict, face, raw: np.ndarray, *, protect_hair=Tr
     if (protect_hair and face and guard>=.95 and params.get("skin_algorithm_version",2)>=3
             and len(getattr(doc,"source_hash",""))==64):
         try:
-            raw,decoration=_semantic_face_partition(doc,face,raw,others)
+            raw,decoration=_semantic_face_partition(doc,face,raw,others,support=support)
         except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
             pass
     structure, pattern, broad = _guard_maps(doc, face)
