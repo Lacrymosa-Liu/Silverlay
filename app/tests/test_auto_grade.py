@@ -581,3 +581,29 @@ def test_raw_lift_does_not_borrow_hidden_colours(monkeypatch):
     before = develop()
     rgb[alpha == 0.] = [.18, .17, .18]
     np.testing.assert_array_equal(develop(), before)
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_coloured_lights_keep_their_order_under_a_strong_raw_lift(monkeypatch, key):
+    # Small coloured lights above an otherwise low-key scene. A knee
+    # controlled only by the source maximum can darken the brighter blue.
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    w, h = 641, 610
+    rgb = np.broadcast_to(np.linspace(.001, .36, w, dtype="f4")[None, :, None], (h, w, 3)).copy()
+    ramp = np.linspace(.27, 1., w, dtype="f4")[:, None]
+    colours = [[.12, .18, 1.], [1., .1, .25], [.65, .75, 1.], [.46, 1., .84], [1., .59, .23]]
+    for i, colour in enumerate(colours):
+        rgb[12 + i * 7:19 + i * 7] = ramp * colour
+    doc = document(rgb)
+    doc.metadata.update(raw=True, iso_speed=100)
+    before = engine.render(doc, {}).max(axis=2)
+    after = engine.render(doc, parameters(key, 100))
+    centres = after[15:50:7]
+    assert np.min(np.diff(centres.max(axis=2), axis=1)) > 0.
+    light = auto_grade._lab(engine.srgb_to_linear(centres))[..., 0]
+    assert np.min(np.diff(light, axis=1)) > 0.
+    for maximum in (255, 65535):
+        original = np.rint(before * maximum)
+        graded = np.rint(after.max(axis=2) * maximum)
+        assert not np.any((original < maximum) & (graded == maximum))
+        assert not np.any((original > 0) & (graded == 0))

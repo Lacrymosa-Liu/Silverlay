@@ -194,3 +194,56 @@ sample of the native canvas also matched the desktop PNG in all three.
 In the same exports, Air gained 2,185 fully bright peak pixels and
 Studio gained 18,077 versus the original. Exact parity between entry
 points can coexist with an undesirable rendering.
+
+## Strong coloured lights
+
+An input-only gate was starting too late on saturated lights and then
+removing too much gain as the source grew brighter. This could reverse
+a gradient. The six new ramp tests use five colours above a low-key
+scene. Check increasing display maximum *and* Oklab lightness through
+the centre of each stripe. Also check whole-image rounding at both
+depths. The new shoulder permits 60% of the space to 0.99 as ordinary
+gain, then compresses the remainder smoothly. A source already above
+that point can darken or stay unchanged.
+
+In the two desktop checks above, all six exports matched MCP. On dp124
+the original and two images at 100% were 4048 × 3036. Both edits had
+zero new peaks and blacks. In the 370 × 224 rectangle at (2749, 428),
+6,466 Studio pixels had reached 255 at 349d4e7. Their new maxima spanned
+240 through 245. The 50% mp026 fitted preview still differed from its
+16-bit export. Mean edit drift was 0.51 RGB levels in Studio and 0.47
+with Balance and Detail added.
+
+    python app/tests/color/native_crop.py ../input ../lights --amount 100 \
+        --site dp124 .464 .177 --site dp087 .46 .41 --site dp158 .634 .41 \
+        --site dp061 .61 .14 --site hp109 .515 .32 --site 6645 .56 .47 \
+        --site dp107 .53 .43 --site hp008 .5 .44 --site hp049 .59 .65 \
+        --site w2 .573 .398 --site c4 .51 .45 --site f2 .64 .46
+
+The native test spanned 156,053,760 input pixels in 12 photos. Across
+72 full-strength grades, new 8-bit peaks went from 20,315 to zero.
+No additional 16-bit peaks or new black pixels at either depth in either
+version. The window on dp124 is on the subject. Inspect the separate
+desktop rectangle for the sign.
+
+For the broader 8-bit comparison, repeat the following per split on
+349d4e7 and the new revision. Use `dev raw scene sensor mobile daylight
+cube formats shade open_shade series midday` and separate output trees.
+
+    python app/tests/color/matrix.py ../input ../new/midday --split midday --sets adaptive --amount 100 --input-ev 0 --edge 720
+    python app/tests/color/audit.py ../old/midday ../new/midday --endpoints auto_air auto_documentary auto_retro auto_cinema auto_studio auto_silver
+
+At the same proxy sizes, the development scan covered 108 images and
+648 edits. Added peaks dropped from 2,855 to zero. No new black pixels.
+Checked every fourth row and column for overall movement, averaging
+0.047 RGB levels across edits. The largest mean change was 1.88 levels
+on dp087 in Studio. Local shifts reached 25 on mp014. Inspected sky
+gradients, foliage, signs, white fabric, skin and specular lights on
+dp087, mp026, b1, w1, j1, mp014, mp028 and dp124. The open-shade cast
+on mp014 remains visible.
+
+255 dedicated tests passed. A further five desktop/stdio pairs on
+dp087 matched at 16 bits (`--sweep auto_studio --sweep-ev .2 .3 .4
+--canvas preview --edge 1200 --depth 16`). At the normal 80% strength,
+the fixed 30,640-pixel face sample changed from 24.93 L* at zero EV to
+26.11, 26.66 and 27.23 L* as exposure increased.

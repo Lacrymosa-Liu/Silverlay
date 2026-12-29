@@ -327,15 +327,18 @@ def _tile(rgb, guard, d, scene, structure, core=slice(None), alpha=None):
     db = d.shadow[1] + mix * (d.highlight[1] - d.shadow[1]) + scene.neutral_b
     graded = _display(target, gain * (a - angle * b) + strength * da,
                       gain * (b + angle * a) + strength * db)
-    # Preserve spacing at the bright end even when just one channel is
-    # already near white. Scale all channels together and allow darkening.
+    # Shoulder for the strongest display channel. Even a midtone can
+    # reach white after a large RAW lift. Scale RGB together and allow
+    # darkening. For a fixed input peak the knee has unit slope, followed
+    # by a rational rolloff. Both its value and the result increase with
+    # input brightness. An absolute threshold here can reverse a blue ramp.
     old_peak = np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
     peak = np.maximum(np.maximum(graded[..., 0], graded[..., 1]), graded[..., 2])
-    risk = np.clip((old_peak - .82) / .17, 0., 1.)
-    risk *= risk * (3. - 2. * risk)
-    # Reach unity protection before the final one percent. A residual gain
-    # here can still push a fractional code across the final rounding step.
-    ceiling = peak - risk * np.maximum(peak - old_peak, 0.)
+    room = np.maximum(.99 - old_peak, 0.)
+    knee = old_peak + .60 * room
+    tail = .40 * room
+    excess = np.maximum(peak - knee, 0.)
+    ceiling = np.minimum(peak, knee) + tail * excess / np.maximum(tail + excess, 1e-7)
     graded *= (ceiling / np.maximum(peak, 1e-7))[..., None]
     np.minimum(graded, ceiling[..., None], out=graded)  # one-ulp multiply error
     # Avoid quantising very dark, coloured texture into black.
