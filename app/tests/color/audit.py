@@ -1,0 +1,87 @@
+"""Audit a matched pair of local matrix runs. Emit JSON, never photo paths."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+
+
+def read(root, key):
+    return json.loads((root / key / "report.json").read_text("utf8"))
+
+
+def lab(root, report, style):
+    with Image.open(root / report["id"] / (style + ".png")) as image:
+        rgb = np.asarray(image.convert("RGB"))
+    assert hashlib.sha256(rgb).hexdigest() == report["results"][style]["pixels_sha256"]
+    return cv2.cvtColor(rgb.astype("f4") / 255, cv2.COLOR_RGB2Lab)
+
+
+def flat_measurements(args, before, after):
+    # Reuse exactly the same original pixels in every variant. This measures
+    # local variation including real texture. It isn't a sensor noise model.
+    original = lab(args.before, before, "base")
+    light = cv2.GaussianBlur(original[..., 0], (0, 0), 1.05)
+    flat = (light > 8) & (light < 92) & (np.abs(cv2.Laplacian(light, cv2.CV_32F)) < 1.5)
+
+    def residual(frame):
+        delta = (frame - cv2.GaussianBlur(frame, (0, 0), 1.05))[flat]
+        return float(np.median(np.hypot(delta[:, 1], delta[:, 2])))
+
+    if flat.sum() < 100:
+        return None
+    result = {"pixels": int(flat.sum()), "base": residual(original)}
+    for key in ("auto_documentary", "auto_studio"):
+        result[key] = [residual(lab(root, report, key))
+                       for root, report in [(args.before, before), (args.after, after)]]
+    return result
+
+
+def audit(args):
+    ids = sorted(path.parent.name for path in args.before.glob("*/report.json"))
+    assert ids and ids == sorted(p.parent.name for p in args.after.glob("*/report.json"))
+    counts = {group: 0 for group in args.same}
+    result = {"exact": counts, "sources": len(ids)}
+    for key in ids:
+        before, after = read(args.before, key), read(args.after, key)
+        assert before["id"] == after["id"] == key
+        for field in ("sha256", "split", "native", "size", "profile", "depth"):
+            assert before[field] == after[field], (key, field)
+        old, new = before["results"], after["results"]
+        assert old["base"]["pixels_sha256"] == new["base"]["pixels_sha256"], key
+        for group in counts:
+            if group == "legacy":
+                names = [k for k, v in old.items() if v["patch"].get("filter_style") == k
+                         and not k.startswith("auto_")]
+            elif group == "finish":
+                names = [k for k in old if k.endswith(("_clean", "_grain", "_halo", "_paper"))]
+            else:
+                names = [k for k, v in old.items() if v["patch"].get("film_enabled")
+                         and not k.endswith(("_ae", "_clean", "_grain", "_halo", "_paper"))]
+            assert len(names) == {"legacy": 16, "film": 6, "finish": 24}[group], (key, group)
+            for name in names:
+                for field in ("patch", "pixels_sha256"):
+                    assert old[name][field] == new[name][field], (key, name, field)
+                counts[group] += 1
+        if args.flat:
+            for name in ("auto_documentary", "auto_studio"):
+                assert old[name]["patch"] == new[name]["patch"]
+            result.setdefault("flat_ab", {})[key] = flat_measurements(args, before, after)
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--same", nargs="+", choices=["legacy", "film", "finish"], default=[])
+    parser.add_argument("--flat", action="store_true")
+    options = parser.parse_args()
+    if not options.same and not options.flat:
+        parser.error("Choose --same or --flat")
+    print(json.dumps(audit(options), indent=2, allow_nan=False))

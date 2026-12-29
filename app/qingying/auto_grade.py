@@ -140,6 +140,7 @@ class Scene:
     neutral_a: float
     neutral_b: float
     structure: np.ndarray | None
+    noise: float
 
 
 def _structure(light, coverage, strength):
@@ -164,7 +165,30 @@ def _structure(light, coverage, strength):
     return 4. * strength * band / (1. + var / .003 + (band / .055) ** 2)
 
 
-def _measure(rgb, alpha, protection, direction):
+def _chroma_noise(lab, valid, metadata):
+    """Estimate how much extra saturation the developed RAW can tolerate."""
+    if not metadata.get("raw") or min(lab.shape[:2]) < 8:
+        return 0.
+    # ISO alone is inconclusive. A small sensor can already be noisy at
+    # moderate gain. Re-measure after any user-selected noise reduction.
+    sensitivity = _ramp(metadata.get("iso_speed") or 0., 200., 800.)
+    if not sensitivity:
+        return 0.
+    smooth = cv2.GaussianBlur(lab, (5, 5), 1.1)
+    light = smooth[..., 0]
+    gradient = (np.abs(cv2.Sobel(light, cv2.CV_32F, 1, 0)) +
+                np.abs(cv2.Sobel(light, cv2.CV_32F, 0, 1)))
+    flat = valid & (light > .16) & (light < .90) & (gradient < .13)
+    if flat.sum() < max(128, .03 * valid.size):
+        return 0.
+    residual = (lab - smooth)[flat]
+    chroma = np.median(np.hypot(residual[:, 1], residual[:, 2]))
+    # Foliage and textured fabric often have a strong lightness residual.
+    relative = chroma / (.001 + np.median(np.abs(residual[:, 0])))
+    return sensitivity * _ramp(chroma, .003, .007) * _ramp(relative, .55, .85)
+
+
+def _measure(rgb, alpha, protection, direction, metadata):
     small, coverage = _proxy(rgb, alpha, 320)
     size = small.shape[1::-1]
     valid = coverage >= .05 if coverage is not None else np.ones(small.shape[:2], bool)
@@ -172,6 +196,7 @@ def _measure(rgb, alpha, protection, direction):
         return None
     linear = engine.srgb_to_linear(small)
     lab = _lab(linear)
+    noise = _chroma_noise(lab, valid, metadata)
     light, a, b = lab[valid].T
     low, median, upper, top = np.percentile(light, [5, 50, 83, 98])
     dark = 1. - _ramp(.74 * median + .26 * upper, .27, .53)
@@ -195,10 +220,11 @@ def _measure(rgb, alpha, protection, direction):
     mid = direction.mid * (1. - .45 * bright - .24 * dark)
     mid += .105 * dark * (1. - .60 * backlit) - .06 * bright
     contrast = direction.contrast * (1. - .43 * wide - .18 * dark)
+    contrast *= 1. - .31 * noise
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
                  float(da) * direction.neutral, float(db) * direction.neutral,
-                 _structure(lab[..., 0], coverage, direction.structure))
+                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise)
 
 
 def _tile(rgb, guard, d, scene, structure):
@@ -224,13 +250,13 @@ def _tile(rgb, guard, d, scene, structure):
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
     sat = d.chroma + d.saturation[0] * green + d.saturation[1] * blue + d.saturation[2] * red
     # Give saturated light less gain, while retaining a deliberate reduction.
-    sat -= np.maximum(sat, 0.) * np.minimum(1., .46 * scene.vivid + 2.8 * chroma)
+    sat -= np.maximum(sat, 0.) * np.minimum(1., .46 * scene.vivid + 2.8 * chroma + scene.noise)
     # Strong coloured light falls on the whole subject. Keep hue protection
     # but let the negative saturation direction follow the scene more closely.
     follow = np.clip((chroma - .065) * 7., 0., 1.)
     reduce = palette + (.19 + .43 * follow) * guard
     gain = (1. + np.where(sat < 0., reduce, palette) * sat) / np.sqrt(1. + angle * angle)
-    gain *= 1. + .38 * (target - light) / np.maximum(light, .001)
+    gain *= 1. + .38 * (1. - .65 * scene.noise) * (target - light) / np.maximum(light, .001)
     mix = np.clip((light - .26) / .57, 0., 1.)
     mix *= mix * (3. - 2. * mix)
     strength = 4. * weight * palette * scene.colour * (1. - .32 * scene.vivid)
@@ -277,7 +303,8 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     guard = _protection(source)
     if checkpoint:
         checkpoint()
-    scene = _measure(rgb, source.alpha if source else None, guard, direction)
+    scene = _measure(rgb, source.alpha if source else None, guard, direction,
+                     source.metadata if source else {})
     if scene is None:
         return rgb
     h, w = rgb.shape[:2]

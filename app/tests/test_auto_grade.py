@@ -300,3 +300,44 @@ def test_prequantised_highlights_cannot_cross_the_last_rounding_threshold(maximu
         graded = styles.apply_filter(rgb, key, 100)
         assert np.all(graded.max(axis=2) <= ramp)
         assert np.rint(graded * maximum).max() < maximum
+
+
+def test_raw_noise_reduces_extra_chroma_only_with_measured_residuals(monkeypatch):
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda doc, kind: np.zeros(doc.rgb.shape[:2], "f4"))
+    noise = np.random.default_rng(432).standard_normal((160, 256)).astype("f4")
+    colour = noise[..., None] * np.array([1., -.18, -1.], "f4")
+
+    def output(rgb, iso, raw=True):
+        doc = document(rgb)
+        doc.metadata.update(iso_speed=iso, raw=raw)
+        return engine.render(doc, parameters("auto_studio", 100))
+
+    noisy = .45 + .042 * colour
+    clean = .45 + .002 * colour
+    low = output(noisy, 100)
+    high = output(noisy, 6400)
+    np.testing.assert_array_equal(output(clean, 100), output(clean, 6400))
+    np.testing.assert_array_equal(output(noisy, 6400, False), low)
+    np.testing.assert_array_equal(output(noisy, 800), high)
+
+    def chroma(image):
+        return np.std(image[..., 0] - image[..., 2])
+
+    assert .94 < chroma(high) / chroma(noisy) < 1.04
+    assert chroma(high) < .92 * chroma(low)
+    # The colour layer still changes tone without erasing source variation.
+    assert np.abs(high - noisy).mean() > .008
+
+
+def test_lightness_texture_and_tiny_samples_do_not_imply_colour_noise():
+    guide = np.random.default_rng(4).standard_normal((120, 155, 3)).astype("f4")
+    guide *= np.array([.055, .004, .004], "f4")
+    guide[..., 0] += .6
+    valid = np.ones(guide.shape[:2], bool)
+    metadata = {"raw": True, "iso_speed": 32000}
+    assert auto_grade._chroma_noise(guide, valid, metadata) == 0.
+    guide[..., 0] = .6
+    guide[..., 1:] *= 8.
+    assert auto_grade._chroma_noise(guide, valid, metadata) > .9
+    valid[1:] = False
+    assert auto_grade._chroma_noise(guide, valid, metadata) == 0.

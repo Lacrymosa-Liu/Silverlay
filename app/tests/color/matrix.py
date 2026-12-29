@@ -30,8 +30,9 @@ def arguments(*, charts=False):
     if charts:
         parser.add_argument("--split", choices=("chart", "proof"), default="chart")
     else:
-        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "chart", "proof"), default="dev")
-        parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive", "film_meter", "finish"),
+        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor", "chart", "proof"), default="dev")
+        parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
+                                                          "adaptive", "film_meter", "finish"),
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
@@ -62,7 +63,11 @@ def recipes(args, doc):
             yield row["id"] + "_grain", {**clean, "film_grain": 45.}
             yield row["id"] + "_halo", {**clean, "film_halation": 70.}
             yield row["id"] + "_paper", {**clean, "film_auto_paper": False, "film_paper": "kodak_2393"}
-    keys = list(REFERENCE) if "reference" in args.sets else []
+    if "legacy" in args.sets:
+        keys = [key for key in styles.FILTER_STYLES if key != "none" and not key.startswith("auto_")]
+        assert len(keys) == 16
+    else:
+        keys = list(REFERENCE) if "reference" in args.sets else []
     if "adaptive" in args.sets:
         adaptive = [key for key in styles.FILTER_STYLES if key.startswith("auto_")]
         if len(adaptive) < 6:

@@ -309,3 +309,36 @@ white or black. Documentary now differs by 2.46 levels on average. The
 15 pair means span 5.52–14.24. The black backdrop on h2 still makes some
 individual frame means small even when the subject crops differ. 48
 adaptive grading tests passed, including 8- and 16-bit rounding boundaries.
+
+## Colour noise under differing sensor gains
+
+```bash
+# Run both commands again with --split raw and new output names.
+python app/tests/color/matrix.py ../input ../old-sensor --split sensor --sets adaptive --app ../e41958a/app
+python app/tests/color/matrix.py ../input ../new-sensor --split sensor --sets adaptive
+python app/tests/color/audit.py ../old-sensor ../new-sensor --flat
+```
+
+The sensor group adds six CC0 captures to the four RAWs. In the digital
+directions, limit *extra* saturation and contrast only with sensor gain
+and measurable chroma residuals in the developed picture. A high ISO tag
+alone cannot activate it. No denoise slider changes. The initial version
+responded a little to the X-Pro2 mural, so also require the colour
+variation to be appreciable relative to the luminance texture.
+
+For a separate check on the exported 1100 px frames, select moderately lit,
+locally flat pixels in the unedited L* image. On precisely that set, measure
+the median a/b distance from a Gaussian-smoothed copy (sigma 1.05 px).
+Residuals include texture and grain. Lower values alone do not imply a
+better photograph. Compare to the original, not to zero.
+
+| Camera / ID | Base | Documentary before → after | Studio before → after |
+| --- | ---: | ---: | ---: |
+| EOS R50, ISO 32000 / 6645 | 7.09 | 7.42 → 7.04 | 7.69 → 7.08 |
+| PowerShot SX100 IS, ISO 800 / 3823 | 6.41 | 6.94 → 6.41 | 7.34 → 6.44 |
+
+Checked skies, branches, saturated paint, metal, pavement and electronics
+at matched crops. Visible source noise remains, particularly in the R50
+sky. The other eight photos gave 48 identical digital outputs to e41958a,
+including the ISO 100 garden and X-Pro2 mural. 170 tests passed across
+adaptive grades, metering, filter and thumbnail behaviour and RAW balance.
