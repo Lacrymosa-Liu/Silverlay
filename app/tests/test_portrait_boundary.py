@@ -9,7 +9,7 @@ import pytest
 
 from qingying import geometry, portrait_boundary as boundary, projection, segmentation
 from tests.portrait_benchmark import measure_field
-from tests.portrait_boundary_probe import line_metrics, _limits
+from tests.portrait_boundary_probe import line_metrics, silhouette_metrics, _limits
 from tests.test_studio_portrait import _face
 from tests.test_personal_fit import mesh
 
@@ -254,3 +254,29 @@ def test_cell_bound_covers_every_corner_even_across_strips(contour):
                 loss = np.abs(jac).sum(axis=-1)
             assert loss.max() <= peak + 1e-6
             assert np.linalg.det(np.eye(2) + scale * jac).min() > 0.
+
+
+def test_sleeve_probe_distinguishes_normal_displacement_from_travel_along_a_seam():
+    y, x = np.mgrid[:201, :201].astype(np.float32)
+    translated = np.dstack(((x-3.)/200., (y+4.)/200., x*0.))
+    shoulders = np.array([[50., 90.], [150., 90.]])
+    curves = [[[.15, .3], [.45, .3], [.70, .3]],
+              [[.8, .5], [.8, .65], [.8, .75]]]
+    report = silhouette_metrics(translated, shoulders, curves)
+    assert set(report) == {"inside", "edge", "near", "adjacent", "outside"}
+    for band in report.values():
+        assert band["samples"] == 6
+        assert band["median_px"] == pytest.approx(5., abs=.001)
+        assert band["normal_median_px"] == pytest.approx(3.5, abs=.001)
+        assert band["normal_peak_px"] == pytest.approx(4., abs=.001)
+        assert band["residual_px"] < .001
+    with pytest.raises(ValueError):
+        silhouette_metrics(translated, shoulders, [[[.2, .3]] * 4])
+
+
+def test_parallel_checks_do_not_clamp_offscreen_sites_to_a_fixed_border():
+    y, x = np.mgrid[:201, :201].astype(np.float32)
+    field = np.dstack((x/200., y/200., x*0.))
+    shoulders = np.array([[50., 90.], [150., 90.]])
+    report = silhouette_metrics(field, shoulders, [[[.1, .02], [.4, .02], [.7, .02]]])
+    assert "outside" not in report and report["edge"]["samples"] == 3

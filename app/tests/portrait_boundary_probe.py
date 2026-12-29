@@ -46,6 +46,48 @@ def line_metrics(field, line):
                 bend_peak_px=_round(np.abs(deviation).max()), residual_px=_round(residual))
 
 
+def silhouette_metrics(field, shoulders, traces):
+    """Follow ordered clothing outlines and parallel bands in source space.
+
+    Mark near-uniform samples along visible edges with clothing on the right
+    in image coordinates. The outer parallel bands are proximity checks, not
+    ground truth for the background at hair, concavities or overlapping people.
+    """
+    span = np.linalg.norm(shoulders[1] - shoulders[0])
+    size = np.array([field.shape[1]-1, field.shape[0]-1])
+    sites, normals = [], []
+    for curve in traces:
+        points = np.asarray(curve, np.float64)
+        if (points.ndim != 2 or points.shape[1] != 2 or len(points) < 3
+                or not np.isfinite(points).all() or points.min() < 0 or points.max() > 1):
+            raise ValueError("Use at least three normalized points per silhouette")
+        points = points * size
+        idx = np.arange(len(points))
+        tangent = points[(idx+2).clip(max=len(points)-1)] - points[(idx-2).clip(min=0)]
+        length = np.linalg.norm(tangent, axis=1)
+        if (length < 1e-5).any():
+            raise ValueError("Degenerate silhouette")
+        sites.append(points)
+        normals.append(tangent[:, ::-1] * [1., -1.] / length[:, None])
+    points, normal = np.vstack(sites), np.vstack(normals)
+    record = {}
+    for offset, name in ((-.025, "inside"), (0., "edge"), (.01, "near"),
+                         (.025, "adjacent"), (.06, "outside")):
+        source = points + offset * span * normal
+        use = np.all((source >= 0.) & (source <= size), axis=1)
+        if not use.any():
+            continue
+        target, residual = bench._forward(field, source[use])
+        travel = target - source[use]
+        perpendicular = np.abs(np.sum(travel*normal[use], axis=1))
+        distance = np.linalg.norm(travel, axis=1)
+        record[name] = dict(samples=len(distance), median_px=_round(np.median(distance)),
+                            peak_px=_round(distance.max()), sum_px=_round(distance.sum()),
+                            normal_median_px=_round(np.median(perpendicular)),
+                            normal_peak_px=_round(perpendicular.max()), residual_px=_round(residual))
+    return record
+
+
 def _limits(face, params, report, pose=None):
     """Observe the production cap. Sample inverse travel at fixed photograph sites."""
     original = geometry._safety_scale
@@ -87,7 +129,7 @@ def _background(field, stack):
                 peak_px=_round(travel.max(initial=0)), sum_px=_round(travel.sum()))
 
 
-def _probe(target, faces, params, state, stack, lines):
+def _probe(target, faces, params, state, stack, lines, traces=()):
     report = {}
     pose = geometry.geometry_extras(target, params, state).get("pose")
     with _limits(faces[0], params, report, pose):
@@ -99,6 +141,8 @@ def _probe(target, faces, params, state, stack, lines):
         moved, residual = bench._forward(field, pts)
         report["shoulders_px"] = [_round(z) for z in np.linalg.norm(moved-pts, axis=1)]
         report["shoulder_residual_px"] = _round(residual)
+        if traces:
+            report["silhouette"] = silhouette_metrics(field, pts, traces)
     report["lines"] = [line_metrics(field, line) for line in lines]
     report["background"] = _background(field, stack)
     return report
@@ -134,6 +178,7 @@ def compare(case, marking, output, edge, modes):
     target = engine.prepare_preview(doc, edge) if edge else doc
     folder = output / name
     folder.mkdir(parents=True, exist_ok=False)
+    traces = marking.get("silhouettes", ())
     original = _strips(bench._render(target, {}, None, not edge, folder), lines, faces)
     body = {k: _BODY[k] for k in marking.get("body", ()) if k in _BODY}
     report = dict(id=name, sha256=digest, size=[target.width, target.height],
@@ -150,7 +195,7 @@ def compare(case, marking, output, edge, modes):
             for arm in ("unconstrained", "protected"):
                 bypass = patch.object(portrait_boundary, "for_document", return_value=None)
                 with bypass if arm == "unconstrained" else nullcontext():
-                    row[arm] = _probe(target, faces, params, state, stack, lines)
+                    row[arm] = _probe(target, faces, params, state, stack, lines, traces)
                     rgb = bench._render(target, params, state, not edge, folder)
                     samples.append(_strips(rgb, lines, faces))
                     del rgb

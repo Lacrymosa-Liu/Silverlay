@@ -615,3 +615,30 @@ two levels (4209 guide samples) to zero. Body cores went from 2 of 3
 (369 samples) to zero. Fine/middle median ratios were 0.941/0.936 and
 0.945/0.940 respectively. These counts use semantic cores, so isolated
 strands and misclassified regions still require visual inspection.
+
+### Checking an actual silhouette
+
+A joint can move while a collar stays fixed. For body and combined probes
+the local scene JSON may additionally carry `silhouettes`, an array of
+polylines per photo. Mark each with at least three evenly spaced normalized
+image points on the original, clothing on the right as one walks the
+curve. Sample a sleeve from the lower left towards the neck, then the
+opposite sleeve from the neck towards the lower right. Skip ambiguous
+occlusions. Record segments and silhouettes independently from the edit.
+
+The runner reports forward travel and the absolute component normal to
+each outline. It also reports parallel samples 2.5% of shoulder span inward
+and 1%, 2.5% and 6% outward. A band may cross hair or another part of the
+subject, so inspect outliers before treating them as background damage.
+The whole-frame background metric still measures inverse travel on a fixed
+grid from the source segmentation. Continue to check the independently
+marked straight lines using absolute travel and bend residuals.
+
+On the 11 body cases at up to 896 px, high combined controls at e125412
+gave median travel of 6.02 px at shoulder joints and 1.79 px in the inner
+band. Median travel at the actual clothing edge was below 0.01 px. One
+white shirt moved 11 px at the joints while a thin strip of wall outside
+the stationary shoulder moved up to 2.18 px. This gap is a failure even
+when hard lines are well protected. Twenty tests in
+`test_portrait_boundary.py` passed, including a translated corner and
+off-screen parallel samples.
