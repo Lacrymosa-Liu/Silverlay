@@ -11,6 +11,18 @@ from .portrait_specs import EXTRA_GEOMETRY, POSE_KEYS, SIDE_PAIRS, pair_amounts
 _DETAIL = tuple(k for k in EXTRA_GEOMETRY if k not in POSE_KEYS)
 
 
+def mouth_support(pts, down, fw, fh):
+    """Fit a smile without stretching the nose above the raised corners."""
+    corners = (pts[61] + pts[291]) * .5
+    lips = (pts[0] + pts[17]) * .5
+    center = corners + down * (.64 * float((lips - corners) @ down))
+    width = np.clip(np.linalg.norm(pts[61] - pts[291]), fw * .2, fw * .54)
+    height = np.linalg.norm(pts[0] - pts[17])
+    clearance = min(float((center - pts[i]) @ down) for i in (2, 98, 327))
+    depth = np.clip(min(1.24 * height, clearance), fh * .069, fh * .18)
+    return center, (.89 * width, depth)
+
+
 def detail_fields(face, values, width: int, height: int):
     """Construct fields at the actual raster size; no shape edits by default."""
     from .geometry import _face_fields, _Field, FACE_KEYS, _OVAL
@@ -58,7 +70,7 @@ def detail_fields(face, values, width: int, height: int):
             if not any(amounts.values()):
                 continue
             parts = _face_fields(face, {**blank, **amounts}, width, height)
-            if group[0].startswith("eye_"):
+            if group[0].startswith("eye_") or group[0] == "jaw_width":
                 fields.append(parts[i])
             else:
                 fields.extend(replace(part, side=sign) for part in parts)
@@ -130,10 +142,9 @@ def detail_fields(face, values, width: int, height: int):
         add(bridge, (fw * .146, fh * .134), "scale", (1 + .145 * value("nose_bridge"), 1), .50)
     shift(nose_center, nose_radius, horiz * (.025 * fw * value("nose_horizontal")))
 
-    mouth = (pts[61] + pts[291]) * .5
+    mouth, radii = mouth_support(pts, down, fw, fh)
     mw = max(float(np.linalg.norm(pts[61] - pts[291])), fw * .20)
     mh = max(float(np.linalg.norm(pts[0] - pts[17])), fh * .052)
-    radii = (.98 * mw, max(.13 * fh, 1.4 * mh))
     if value("mouth_size"):
         scale = 1. + .15 * value("mouth_size")
         add(mouth, radii, "scale", (scale, scale), .64)

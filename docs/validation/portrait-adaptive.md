@@ -119,3 +119,37 @@ The focused geometry, liquify, fitting and studio tests passed 331 cases.
 The same probes found a second coupling. At +85 jaw width, mouth width
 also changed +8.484% to +8.518%. The next change is limited to the
 jaw-width operator and the existing per-side dispatch in `face_shape`.
+
+### Jaw and lip isolation
+
+In the same four baseline photos the +85 mouth-width edit changed nose
+width by up to +11.584%. The support shared by mouth width, lip thickness,
+size and placement now follows the photographed smile and the clearance
+below the nostrils. Each jaw-angle control uses one local field. Its travel
+decreases when the far angle projects over the lips or nose. Existing
+nonzero mouth and jaw edits use these new footprints, with the same units.
+
+On eight photos at 900 px with +85 jaw width, seven jaw spans grew by
+8.491% to 8.513% and one turned face by 4.268%. The change in mouth and
+nose width remained under 0.025% in all eight. At +85 mouth width the gain
+was 8.729% to 12.753%, with under 0.025% nose change. On the turned head
+the mouth edit still moved the projected jaw by 2.325% where the landmarks
+overlap. The focused tests passed 345 cases.
+
+On two unmodified baseline files we drove the Qt window offscreen through
+open, portrait-only recommendation, shape 25 / 74 / 98, a manual nose edit,
+undo/redo and full-size sRGB PNG export. Each canvas matched a separate
+render. Repeating the normal setting via the actual MCP stdio process gave
+identical decoded RGB pixels and PNG digests on both. At 25 / 74 / 98 the
+first file showed only −0.145% / −0.385% / −0.525% nose width change.
+This isolates a recommendation issue in addition to slider support.
+
+### Shared projection integration
+
+The current shared renderer and canvas projector both call
+`geometry.geometry_extras` and `apply_geometry`. Automatic face and body
+fields need a continuous source-derived boundary constraint in these two
+paths. Keep the new argument optional, leave manual-only strokes alone,
+compose hand-painted protection after all fields, retain the fold bound,
+and keep the historical sampler for legacy recipes. Compare the same
+sampler with and without the constraint. No UI, hair or recipe changes.

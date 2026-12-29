@@ -62,3 +62,39 @@ def test_nose_width_is_consistent_between_single_and_composed_operator():
     mixed, _ = _project(face, {"nose_width": -67, "brow_angle": 14})
     assert mixed["nose"] == pytest.approx(plain["nose"], abs=.1)
     assert geometry.has_geometry({"nose_width": 1}, {})
+
+
+@pytest.mark.parametrize("angle", [.0, -.3, .28])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_jaw_angles_move_without_scaling_smile_nose_or_eyes(angle, sign):
+    face = _face(angle)
+    near, _ = _project(face, {"jaw_width": sign * 35})
+    far, _ = _project(face, {"jaw_width": sign * 81})
+    assert 3. < sign * near["jaw"] < 4.
+    assert 7.5 < sign * far["jaw"] < 8.5
+    for key in ("eyes", "lid", "spacing", "mouth", "lip", "nose", "height"):
+        assert abs(far[key]) < .1
+
+
+@pytest.mark.parametrize("hide,trim", [(172, "jaw_width_right"), (397, "jaw_width_left")])
+def test_turned_face_does_not_push_projected_angle_through_smile(hide, trim):
+    face = _face()
+    points = face["landmarks"]
+    points[hide] = points[61 if hide == 172 else 291].copy()
+    delta, field = _project(face, {"jaw_width": 80})
+    _, only_visible = _project(face, {trim: 80})
+    assert 3.5 < delta["jaw"] < 4.5
+    assert abs(delta["mouth"]) < .1 and abs(delta["nose"]) < .1
+    # The two samplers have different subpixel interpolation.
+    assert np.abs(field - only_visible).max() * field.shape[0] < .12
+
+
+@pytest.mark.parametrize("key,span", [
+    ("mouth_width", "mouth"), ("mouth_size", "mouth"), ("lip_size", "lip")])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_smile_and_lip_controls_clear_the_nasal_base(key, span, sign):
+    face = _face(.24)
+    delta, _ = _project(face, {key: sign * 73})
+    assert sign * delta[span] > 5.
+    for other in ("eyes", "lid", "spacing", "nose", "nose_length", "jaw"):
+        assert abs(delta[other]) < .1

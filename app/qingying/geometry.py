@@ -100,9 +100,19 @@ def _face_fields(face: dict | None, values: dict[str, float], width: int, height
         scale = float(np.clip(scale, .82, 1.12))
         add(center, (face_width * .72, face_height * .66), "scale", (scale, 1), .68)
     if values["jaw_width"]:
-        jaw_center = center + vertical * face_height * .25
-        add(jaw_center, (face_width * .64, face_height * .32), "scale",
-            (1 + values["jaw_width"] * .001, 1), .62)
+        # Push each angle locally. Scaling an ellipse over the lower face
+        # changes mouth and nose widths just as much as the jaw itself.
+        span = abs(float((points[397] - points[172]) @ horizontal))
+        amount = min(span, face_width) * values["jaw_width"] * .0005
+        for sign, angle, corner in ((-1, 172, 61), (1, 397, 291)):
+            # On a turned face the hidden angle can project *inside*
+            # the smile or nostril. Fade only this side as room runs out.
+            gap = min(sign * float((points[angle] - points[i]) @ horizontal)
+                      for i in (corner, 98 if sign < 0 else 327))
+            room = np.clip((gap / face_width - .04) / .10, 0., 1.)
+            radius = np.clip(gap, face_width * .11, face_width * .245)
+            shift = horizontal * (sign * amount * room * room * (3 - 2 * room))
+            add(points[angle], (radius, face_height * .264), "translate", tuple(shift), .30)
     if values["chin_length"]:
         chin_center = points[152] - vertical * face_height * .055
         shift = vertical * face_height * .04 * values["chin_length"] / 100
@@ -143,11 +153,10 @@ def _face_fields(face: dict | None, values: dict[str, float], width: int, height
         radius = np.clip(lip_gap, face_height * .07, face_height * .16)
         add(points[4], (nose_radius, radius), "translate", tuple(shift), .45)
     if values["mouth_width"] or values["lip_size"]:
-        mouth_center = (points[61] + points[291]) * .5
-        mouth_width = max(float(np.linalg.norm(points[61] - points[291])), face_width * .2)
-        lip_height = float(np.linalg.norm(points[0] - points[17]))
-        add(mouth_center, (mouth_width * .95, max(lip_height * 1.6, face_height * .09)),
-            "scale", (1 + values["mouth_width"] * .0015, 1 + values["lip_size"] * .002), .6)
+        from .face_shape import mouth_support
+        mouth, radii = mouth_support(points, vertical, face_width, face_height)
+        add(mouth, radii, "scale", (1 + values["mouth_width"] * .0015,
+                                    1 + values["lip_size"] * .002), .65)
     return fields
 
 
