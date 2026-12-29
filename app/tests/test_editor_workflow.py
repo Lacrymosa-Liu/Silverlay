@@ -954,3 +954,132 @@ def test_secondary_windows_fit_a_doubled_1080p_display(studio, tmp_path, monkeyp
             if hasattr(dialog, "shutdown"):
                 dialog.shutdown()
     assert w.signature() == signature and w.history_index == 0
+
+
+def drag_event(target, kind, x, *, fine=False):
+    """Qt mouse events with modifier transitions motionless at the same pixel."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    left = Qt.MouseButton.LeftButton
+    none = Qt.MouseButton.NoButton
+    event_type = {"down": QEvent.Type.MouseButtonPress, "move": QEvent.Type.MouseMove,
+                  "up": QEvent.Type.MouseButtonRelease}[kind]
+    pos = QPointF(x, target.height()/2)
+    event = QMouseEvent(event_type, pos, QPointF(target.mapToGlobal(pos.toPoint())),
+                        none if kind == "move" else left, none if kind == "up" else left,
+                        Qt.KeyboardModifier.ShiftModifier if fine else Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(target, event)
+
+
+def test_shift_changes_drag_speed_without_jumps_and_one_commit_per_gesture(app):
+    from qingying.ui import Adjustment
+
+    control = Adjustment("曝光 · EV", -3, 3, .05)
+    control.resize(300, 75)
+    control.show()
+    app.processEvents()
+    track = control.slider
+    changes, commits = [], []
+    control.changing.connect(changes.append)
+    control.committed.connect(lambda: commits.append(control.number.value()))
+    try:
+        mid = track.width()/2
+        drag_event(track, "down", mid)
+        drag_event(track, "move", mid+60)
+        initial = control.number.value()
+        drag_event(track, "move", mid+60, fine=True)
+        assert control.number.value() == initial
+        drag_event(track, "move", mid+85, fine=True)
+        precise = control.number.value()
+        assert precise-initial == pytest.approx(.10)
+        drag_event(track, "move", mid+85)
+        assert control.number.value() == precise
+        drag_event(track, "up", mid+85)
+        QTest.qWait(5)
+        assert commits == [precise] and not track.isSliderDown()
+        # Deliver a whole series before the next event-loop turn.
+        changes.clear()
+        commits.clear()
+        drag_event(track, "down", 20)
+        for x in range(21, 270, 2):
+            drag_event(track, "move", x)
+        drag_event(track, "up", 272)
+        QTest.qWait(5)
+        assert len(changes) > 40 and commits == [control.number.value()]
+        QTest.keyClick(track, Qt.Key.Key_Left)
+        QTest.qWait(5)
+        assert len(commits) == 2 and commits[-1] == pytest.approx(commits[0] - .05)
+    finally:
+        control.close()
+
+
+def test_label_drag_shares_live_preview_history_and_reset(studio, tmp_path):
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.nav_buttons[3])
+    control = w.controls["exposure"]
+    target = control.label
+    commits = []
+    control.committed.connect(lambda: commits.append(control.number.value()))
+    click(target)
+    assert not commits and not w.history_index
+    drag_event(target, "down", 12)
+    drag_event(target, "move", 13)
+    assert not control.slider.isSliderDown()
+    drag_event(target, "move", 17)
+    assert control.slider.isSliderDown() and w._drag_session.slider == control.slider
+    assert w.params["exposure"] == .25 and w.history_index == 0
+    drag_event(target, "move", 27, fine=True)
+    drag_event(target, "up", 27)
+    settle(w)
+    assert commits == [.35] and w.history_index == 1 and w.params["exposure"] == .35
+    assert w._drag_session is None and w.display_revision == w.revision
+    QTest.mouseDClick(target, Qt.MouseButton.LeftButton)
+    settle(w)
+    assert w.params["exposure"] == 0 and w.history_index == 2
+    click(w.undo_button)
+    settle(w)
+    assert w.params["exposure"] == .35 and w.history_index == 1
+    drag_event(target, "down", 20)
+    drag_event(target, "move", -500)
+    assert w.params["exposure"] == -3
+    QApplication.sendEvent(target, QEvent(QEvent.Type.WindowDeactivate))
+    settle(w)
+    assert not control.slider.isSliderDown() and w._drag_session is None
+    assert w.history_index == 2 and commits == [.35, 0, -3]
+    drag_event(target, "up", 80)
+    assert w.params["exposure"] == -3
+    control.setEnabled(False)
+    click(w.undo_button)
+    settle(w)
+    assert w.params["exposure"] == .35
+
+
+def test_keyboard_navigates_then_applies_the_focused_film(studio, tmp_path):
+    w = studio
+    w.film_available = True
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.dir_actions["film"])
+    cards = w.card_lists["film"]
+    cards.setFocus()
+    cards.setCurrentRow(0)
+    QTest.qWait(40)
+    QTest.keyClick(cards, Qt.Key.Key_Right)
+    assert cards.currentRow() == 1 and not w.params["film_enabled"]
+    assert w.history_index == 0
+    QTest.keyClick(cards, Qt.Key.Key_Return)
+    settle(w)
+    assert film_presets.selected(w.params) == cards.item(1).data(Qt.ItemDataRole.UserRole)
+    assert w.history_index == 1
+    QTest.keyClick(cards, Qt.Key.Key_Down)
+    assert cards.currentRow() == 4 and w.history_index == 1
+    QTest.keyClick(cards, Qt.Key.Key_Space)
+    settle(w)
+    assert film_presets.selected(w.params) == cards.item(4).data(Qt.ItemDataRole.UserRole)
+    assert w.history_index == 2
+    click(w.undo_button)
+    settle(w)
+    assert film_presets.selected(w.params) == cards.item(1).data(Qt.ItemDataRole.UserRole)

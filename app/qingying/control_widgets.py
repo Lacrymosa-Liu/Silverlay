@@ -1,7 +1,7 @@
 """Small desktop controls with fine numeric entry and explicit keyboard focus."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt,QRectF,QPointF,QSize
+from PySide6.QtCore import QEvent,Qt,QRectF,QPointF,QSize
 from PySide6.QtGui import QColor,QLinearGradient,QPainter,QPainterPath,QPen,QFont
 from PySide6.QtWidgets import QAbstractButton,QSlider,QLabel,QSizePolicy
 
@@ -21,10 +21,95 @@ TRACKS={
 }
 
 
-class ParameterTrack(QSlider):
+class _PointerDrag:
+    """Accumulate unrounded deltas so changing Shift never moves a stationary knob."""
+    def __init__(self,slider,event,*,label=False):
+        self.slider=slider
+        self.x=event.position().x()
+        self.level=slider.value()
+        self.active=False
+        self.steps=1. if label else (slider.maximum()-slider.minimum())/max(1,slider.width()-12)
+        if not label:
+            self._start()
+            if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self._set(slider.minimum()+(self.x-6)*self.steps)
+
+    def _start(self):
+        self.active=True
+        self.slider.setSliderDown(True)
+
+    def _set(self,level):
+        self.level=min(self.slider.maximum(),max(self.slider.minimum(),level))
+        self.slider.setSliderPosition(round(self.level))
+
+    def move(self,event):
+        x=event.position().x()
+        delta=x-self.x
+        if not self.active:
+            if abs(delta)<2:
+                return
+            self._start()
+        self.x=x
+        speed=.2 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.
+        self._set(self.level+delta*self.steps*speed)
+
+    def finish(self):
+        if self.active:
+            self.active=False
+            self.slider.setSliderDown(False)
+
+
+class _DragControl:
+    _drag=None
+
+    def _end_drag(self):
+        drag,self._drag=self._drag,None
+        if drag is not None:
+            drag.finish()
+
+    def mouseMoveEvent(self,event):
+        if self._drag is not None:
+            self._drag.move(event)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton and self._drag is not None:
+            self._drag.move(event)
+            self._end_drag()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def event(self,event):
+        if self._drag is not None and event.type() in (
+            QEvent.Type.UngrabMouse,QEvent.Type.WindowDeactivate,QEvent.Type.Hide,QEvent.Type.EnabledChange
+        ):
+            self._end_drag()
+        return super().event(event)
+
+
+class ParameterLabel(_DragControl,QLabel):
+    """Scrub from the current value, independent of track width or range."""
+    def __init__(self,title,slider):
+        super().__init__(title)
+        self.slider=slider
+        self.setBuddy(slider)
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip(title+"   ·   左右拖动调节   ·   Shift 微调   ·   双击复位")
+
+    def mousePressEvent(self,event):
+        if event.button()!=Qt.MouseButton.LeftButton or not self.slider.isEnabled():
+            return super().mousePressEvent(event)
+        self.slider.setFocus(Qt.FocusReason.MouseFocusReason)
+        self._drag=_PointerDrag(self.slider,event,label=True)
+        event.accept()
+
+
+class ParameterTrack(_DragControl,QSlider):
     """Click-to-position slider. Shift while dragging for 1/5 speed."""
     key=""
-    _press=None
 
     def __init__(self,*args):
         super().__init__(*args)
@@ -36,38 +121,11 @@ class ParameterTrack(QSlider):
     def _normal(self,value):
         return max(0.,min(1.,(value-self.minimum())/max(self.maximum()-self.minimum(),1)))
 
-    def _at(self,event):
-        x=event.position().x()
-        size=max(1,self.width()-12)
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and self._press is not None:
-            t=self._press[1]+.2*(x-self._press[0])/size
-        else:
-            t=(x-6)/size
-        self.setSliderPosition(round(self.minimum()+t*(self.maximum()-self.minimum())))
-
     def mousePressEvent(self,event):
         if event.button()!=Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
-        self._press=(event.position().x(),self._normal(self.value()))
-        self.setSliderDown(True)
-        self._at(event)
+        self._drag=_PointerDrag(self,event)
         event.accept()
-
-    def mouseMoveEvent(self,event):
-        if self._press is not None and self.isSliderDown():
-            self._at(event)
-            event.accept()
-        else:
-            super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self,event):
-        if event.button()==Qt.MouseButton.LeftButton and self._press is not None:
-            self._at(event)
-            self._press=None
-            self.setSliderDown(False)
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
 
     def enterEvent(self,event):
         super().enterEvent(event)

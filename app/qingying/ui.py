@@ -31,7 +31,7 @@ from .production import Production
 from .commands import Commands
 from .inspector import Inspector
 from .monitor import Monitor
-from .control_widgets import ParameterTrack
+from .control_widgets import ParameterLabel,ParameterTrack
 from . import display_color,style_cards
 from .studio_theme import STYLE as STUDIO_STYLE
 from .portrait_specs import EXTRA_RANGES, EXTRA_SKIN, EXTRA_FACE, EXTRA_GEOMETRY, EXTRA_BODY, SIDE_PAIRS, POSE_KEYS
@@ -151,10 +151,11 @@ class Adjustment(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 2, 0, 2); outer.setSpacing(0)
         self.reset_value=0. if low<=0<=high else low
         row = QHBoxLayout(); self.header=row; row.setSpacing(2)
-        self.label = QLabel(title); self.label.setStyleSheet("color:#D5D6DB;font-size:12px;font-weight:400;")
+        self.slider = ScrollSlider(Qt.Orientation.Horizontal)
+        self.label = ParameterLabel(title,self.slider)
+        self.label.setStyleSheet("QLabel{color:#D5D6DB;font-size:12px;font-weight:400;} QLabel:hover:enabled{color:#B8C7FF;}")
         self.label.setMinimumWidth(0)
-        self.label.setToolTip(title+"   ·   双击恢复默认值")
-        self.label.mouseDoubleClickEvent=lambda _:self.reset_default()
+        self.label.mouseDoubleClickEvent=lambda _:self.reset_default() if self.slider.isEnabled() else None
         row.addWidget(self.label)
         if inline:
             outer.setContentsMargins(0,0,0,0)
@@ -169,7 +170,6 @@ class Adjustment(QWidget):
         self.number.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.number.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.number); outer.addLayout(row)
-        self.slider = ScrollSlider(Qt.Orientation.Horizontal)
         self.slider.setFixedHeight(23 if inline else 17)
         self.slider.setAccessibleName(title)
         self.slider.mouseDoubleClickEvent=lambda _:self.reset_default()
@@ -180,9 +180,10 @@ class Adjustment(QWidget):
             outer.addWidget(self.slider)
         self.slider.valueChanged.connect(self._slide)
         self.slider.sliderReleased.connect(self.committed)
-        self.slider.actionTriggered.connect(lambda _: QTimer.singleShot(0, self._keyboard_commit))
+        self.slider.actionTriggered.connect(self._queue_keyboard_commit)
+        self._number_pending=False
         self.number.valueChanged.connect(self._spin)
-        self.number.editingFinished.connect(self.committed)
+        self.number.editingFinished.connect(self._finish_number)
 
     def set_compact(self,enabled):
         """Reflow the existing track. Keep narrow trims and long labels intact."""
@@ -216,6 +217,12 @@ class Adjustment(QWidget):
         self.changing.emit(self.reset_value)
         self.committed.emit()
 
+    def _queue_keyboard_commit(self,action):
+        # setSliderPosition emits actionTriggered on every pointer move.
+        # The drag already has its own final sliderReleased signal.
+        if not self.slider.isSliderDown():
+            QTimer.singleShot(0, self._keyboard_commit)
+
     def _keyboard_commit(self):
         if not self.slider.isSliderDown(): self.committed.emit()
 
@@ -224,8 +231,14 @@ class Adjustment(QWidget):
         self.changing.emit(value/self.factor)
 
     def _spin(self, value):
+        self._number_pending=True
         self.slider.blockSignals(True); self.slider.setValue(round(value*self.factor)); self.slider.blockSignals(False)
         self.changing.emit(value)
+
+    def _finish_number(self):
+        if self._number_pending:
+            self._number_pending=False
+            self.committed.emit()
 
     def set_value(self, value):
         changed=abs(float(value)-self.reset_value)>1.e-5
