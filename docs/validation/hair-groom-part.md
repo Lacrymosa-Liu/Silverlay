@@ -732,3 +732,26 @@ At 65 / 100 the previous transfer gave 40 / 27, the revised one 50 / 43.
 Inspect the narrow remaining line against the black hair at 1:1.
 Both donor-side tests failed on the preceding commit. All 327 hair
 tests passed with the revised coverage.
+
+### Interpolation and export tiling
+
+Replayed 12 cached hair rectangles through `hair_colour.finish` with
+silk 100 and all other adjustments at zero. Input sizes follow **dev18**
+002, 005, 001 and **challenge8** 004 at
+preview size, then **challenge8** 006 and **wind10** 001, **curlnative**
+001, **part24** 009, **challenge8** 001, **dev29** 005, 007 and
+**curlnative** 006 at source size. Sum the area of every padded `_tile`
+input, including overlaps. Balancing both axes reduced this from 92.8
+to 84.7 MP. Largest single input decreased from 1.38 to 1.33 MP.
+For **wind10** 001, median of three CPU runs with two OpenCV threads
+went from 3.69 s to 2.94 s, excluding decoding and segmentation.
+
+With identical relative sampling, compared previous and new tiling for
+silk 90, strand 85, lustre 76. The largest absolute channel differences
+on hair, in 8-bit units, were below 0.001 for **wind10** 001,
+**curlnative** 001 and **part24** 009, and 0.017 for **curlnative** 006.
+Switching from absolute to relative offsets also resolves occasional
+half-step rounding differences in OpenCV. Against 995a24d on **wind10**
+001, nine silk-only pixels changed by more than one code, maximum 1.95.
+Rechecked seven portrait previews and ran the 330 hair tests, including
+mixed seam, subpixel origin and signed crest connectivity checks.

@@ -260,6 +260,12 @@ def _luma_guide(y,unit):
     return -np.sin(phi),np.cos(phi),coherence
 
 
+def _shift(image, dx, dy, method=cv2.INTER_LINEAR):
+    """Quantize offsets before the tile origin can affect interpolation."""
+    return cv2.remap(image, dx, dy, method | cv2.WARP_RELATIVE_MAP,
+                     borderMode=cv2.BORDER_REPLICATE)
+
+
 def _cross_flow(y,mask,scale,tx,ty,local):
     """Recover a strand crossing a coherent bundle, not the bundle itself.
 
@@ -294,13 +300,9 @@ def _cross_flow(y,mask,scale,tx,ty,local):
     direction*=view.smooth((avg(weight)-.77)/.20)
     if np.max(direction)<.001:
         return np.zeros_like(y),np.zeros_like(y)
-    h,w=y.shape
-    xx=np.arange(w,dtype=np.float32)
-    yy=np.arange(h,dtype=np.float32)[:,None]
     data=np.dstack((y*mask,mask))
     def sample(sign,r):
-        return cv2.remap(data,xx+u*(sign*r*scale),yy+v*(sign*r*scale),
-                         cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+        return _shift(data, u * (sign * r * scale), v * (sign * r * scale))
     def donor(sign):
         probes=[sample(sign,r) for r in (2.7,4.8,7.2)]
         mass=np.minimum.reduce([p[...,1] for p in probes])
@@ -446,12 +448,9 @@ def _line_support(residual, tx, ty):
 def _crossing_delta(y, mask, scale, field):
     """Reconnect a displaced fibre using the two ends in this photograph."""
     tx, ty, coherence = field
-    h, w = y.shape
-    xx = np.arange(w, dtype=np.float32)
-    yy = np.arange(h, dtype=np.float32)[:, None]
 
     def sample(d):
-        return cv2.remap(y, xx + d * tx, yy + d * ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return _shift(y, d * tx, d * ty)
 
     # A single strand remains a few sensor pixels wide in a large export.
     step = max(2.05, min(3., 1.05 * scale))
@@ -483,8 +482,7 @@ def _ridge_links(shape, indices, tangent, value, score, offset):
     labels.flat[indices[1:]] = np.arange(1, n + 1, dtype=np.int32)
     x, y = tangent
     col, row = indices % w, indices // w
-    u = col.astype(np.float32) - offset * y
-    v = row.astype(np.float32) + offset * x
+    u, v = -offset * y, offset * x
     across = (abs(x) < abs(y)).astype(np.int32)
     den = np.maximum(np.maximum(abs(x), abs(y)), .6)
 
@@ -499,7 +497,8 @@ def _ridge_links(shape, indices, tangent, value, score, offset):
                 ii = np.clip(i + delta * across, 0, w - 1)
                 jj = np.clip(j + delta * (1 - across), 0, h - 1)
                 nxt = labels[jj, ii]
-                dx, dy = u[nxt] - u, v[nxt] - v
+                dx = (col[nxt] - col).astype(np.float32) + (u[nxt] - u)
+                dy = (row[nxt] - row).astype(np.float32) + (v[nxt] - v)
                 dot = x * x[nxt] + y * y[nxt]
                 sense = np.sign(dot)
                 lateral = dx * (y + sense * y[nxt]) - dy * (x + sense * x[nxt])
@@ -537,8 +536,10 @@ def _behind_crest(y, mask, indices, tangent):
         return np.pad(a, (0, -len(a) % 256)).reshape(-1, 256)
 
     def side(distance):
-        x = packed(col.astype(np.float32) - distance * ty)
-        z = packed(row.astype(np.float32) + distance * tx)
+        # The packed samples use absolute coordinates. Snap offsets
+        # to OpenCV's interpolation grid before adding the origin.
+        x = packed(col.astype(np.float32) - np.rint(32. * distance * ty) / 32.)
+        z = packed(row.astype(np.float32) + np.rint(32. * distance * tx) / 32.)
         result = cv2.remap(tensor, x, z, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         a, b, c = result.reshape(-1, 3)[:len(indices)].T
         return a / (c + .043), b / (c + .043)
@@ -554,11 +555,11 @@ def _behind_crest(y, mask, indices, tangent):
     return r / np.maximum(.005, mag), s / np.maximum(.005, mag), reliable
 
 
-def _trace_locks(y, mask, field, axes, ridge, sharp, texture, at):
+def _trace_locks(y, mask, field, axes, ridge, sharp, texture):
     """Trace narrow outliers through turns where they bias the local field."""
     ax, ay, local = axes
     tx, ty, _ = field
-    plus, minus = at(ridge, -ay, ax), at(ridge, ay, -ax)
+    plus, minus = _shift(ridge, -ay, ax), _shift(ridge, ay, -ax)
     on = (mask > .55) & (local > .37) & (abs(ridge) > .82) & (sharp > 1.45 + .94 * texture)
     on &= (ridge * ridge >= ridge * plus) & (ridge * ridge >= ridge * minus)
     on &= (sharp > 2.6 * texture + 1.) | (abs(tx * ay - ty * ax) > .10)
@@ -622,24 +623,18 @@ def _slant_support(y, mask, scale, field):
     """Isolate coherent oblique crests between similarly oriented locks."""
     tx, ty, coh = field
     ax, ay, local = _luma_guide(y, .48)
-    h, w = y.shape
-    xx = np.arange(w, dtype=np.float32)
-    yy = np.arange(h, dtype=np.float32)[:, None]
-
-    def at(image, dx, dy):
-        return cv2.remap(image, xx + dx, yy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
     # Look for an extremum across the local fibre, with the same sign
     # sustained in both directions. This rejects the two false echoes.
-    left = at(y, -2.5 * ay, 2.5 * ax)
-    right = at(y, 2.5 * ay, -2.5 * ax)
+    left = _shift(y, -2.5 * ay, 2.5 * ax)
+    right = _shift(y, 2.5 * ay, -2.5 * ax)
     residual = y - .5 * (left + right)
     texture = cv2.boxFilter(abs(y - cv2.GaussianBlur(y, (0, 0), 1.32)), -1, (17, 17))
     sharp = abs(residual) - .5 * abs(left - right)
     ridge = residual / (texture + .30 * abs(residual) + .38)
     ridge *= .2 + .8 * view.smooth((sharp + .15 * abs(residual)) / (.56 * abs(residual) + .42))
-    a = at(ridge, -3.6 * ax, -3.6 * ay)
-    b = at(ridge, 3.6 * ax, 3.6 * ay)
+    a = _shift(ridge, -3.6 * ax, -3.6 * ay)
+    b = _shift(ridge, 3.6 * ax, 3.6 * ay)
     vote = .4 * (a + b) + .2 * ridge
     strength = view.smooth((abs(vote) - .75 - .25 * abs(a - b)) / .54)
     strength *= view.smooth((sharp - .34 * texture) / (.74 * texture + .39))
@@ -649,8 +644,8 @@ def _slant_support(y, mask, scale, field):
     # enclosing tangent on both sides. A bend or fork has no such pair.
     distance = max(5., 4.4 * scale)
     axes = np.dstack((tx * tx, tx * ty, coh))
-    u, r, c = cv2.split(at(axes, -distance * ay, distance * ax))
-    z, t, d = cv2.split(at(axes, distance * ay, -distance * ax))
+    u, r, c = cv2.split(_shift(axes, -distance * ay, distance * ax))
+    z, t, d = cv2.split(_shift(axes, distance * ay, -distance * ax))
     p = ay * ay * u - 2. * ax * ay * r + ax * ax * (1. - u)
     q = ay * ay * z - 2. * ax * ay * t + ax * ax * (1. - z)
     separation = np.sqrt(np.maximum(0., np.minimum(p, q)))
@@ -664,7 +659,7 @@ def _slant_support(y, mask, scale, field):
     vx /= norm
     vy /= norm
     sine = abs(ax * vy - ay * vx)
-    paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture, at)
+    paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture)
     strength = np.maximum(0., strength - paths[..., 0])
     info = paths + np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
     return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62)), local * abs(ax * ty - ay * tx)
@@ -703,12 +698,9 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     span = 3.4 / sine
     left = step + steer * (np.clip(span - offset, 1.55, 17.) - step)
     right = step + steer * (np.clip(span + offset, 1.55, 17.) - step)
-    h, w = y.shape
-    xx = np.arange(w, dtype=np.float32)
-    yy = np.arange(h, dtype=np.float32)[:, None]
 
     def sample(s):
-        return cv2.remap(lab, xx + s * tx, yy + s * ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return _shift(lab, s * tx, s * ty)
 
     a, b = sample(-left), sample(right)
     delta = (a - lab) + (b - a) * (left / (left + right))[..., None]
@@ -724,16 +716,13 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
 def _fibre_delta(y, mask, scale, field):
     """Repair short discontinuities only where local fibres predict them."""
     tx, ty, coherence = _luma_guide(y, min(1.15, scale))
-    h, w = y.shape
-    xx = np.arange(w, dtype=np.float32)
-    yy = np.arange(h, dtype=np.float32)[:, None]
     # Intersect whole sensor rows or columns, so only the other axis needs
     # interpolation. The local regression compensates lost fibre contrast.
     den = np.maximum(abs(tx), abs(ty))
     ax, ay = tx / den, ty / den
 
     def sample(r):
-        return cv2.remap(y, xx + r * ax, yy + r * ay, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        return _shift(y, r * ax, r * ay, cv2.INTER_CUBIC)
 
     def local(a):
         return cv2.boxFilter(a, -1, (9, 9))
@@ -790,9 +779,6 @@ def _fibre_delta(y, mask, scale, field):
 def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
     """Close a gap if two ends agree on a departure from the local light."""
     tx, ty, coherence = field
-    h, w = y.shape
-    xx = np.arange(w, dtype=np.float32)
-    yy = np.arange(h, dtype=np.float32)[:, None]
 
     def blur(lightness, sigma):
         # Three box filters approximate a wide surround. A box of radius
@@ -809,15 +795,12 @@ def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
     body, coverage = blur(y if repaired is None else repaired, max(2.15, 2.55 * scale))
     axes = np.dstack((tx * tx, tx * ty, coherence))
 
-    def sample(image, dx, dy):
-        return cv2.remap(image, xx + dx, yy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
     # Measure the crest relative to nearby hair on both sides.
     # A wide specular band may interrupt many locks at once.
     radius = max(6., 6. * scale)
     band = np.dstack((body, coverage))
-    a, p = cv2.split(sample(band, -ty * radius, tx * radius))
-    b, q = cv2.split(sample(band, ty * radius, -tx * radius))
+    a, p = cv2.split(_shift(band, -ty * radius, tx * radius))
+    b, q = cv2.split(_shift(band, ty * radius, -tx * radius))
     mass = np.minimum(coverage, np.minimum(p, q))
     centre = body - .5 * (a + b)
     donors = np.dstack((centre, mass))
@@ -825,11 +808,11 @@ def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
     def follow(step):
         # Integrate to the midpoint using t t^T. Interpolating signed
         # tangent vectors directly would cancel at a sign reversal.
-        a, b, c = cv2.split(sample(axes, tx * step, ty * step))
+        a, b, c = cv2.split(_shift(axes, tx * step, ty * step))
         u, v = a * tx + b * ty, b * tx + (1. - a) * ty
         bend = cv2.magnitude(u, v)
         distance = (2. * step) / np.maximum(.45, bend)
-        value, support = cv2.split(sample(donors, distance * u, distance * v))
+        value, support = cv2.split(_shift(donors, distance * u, distance * v))
         weight = view.smooth((bend - .58) / .34) * view.smooth((c - .02) / .35)
         return value, weight * view.smooth((support - .56) / .37)
 
@@ -956,6 +939,12 @@ def _maps(d,shape):
     return m,t
 
 
+def _tile_extent(size, limit):
+    """Spread the work evenly instead of trailing a narrow last strip."""
+    count = (size + limit - 1) // limit
+    return (size + count - 1) // count
+
+
 def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     checkpoint()
     if not spec.active(values,spec.FINISH):
@@ -996,9 +985,13 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         # of all hair the shorter support of the local filters suffices.
         rim = max(pad, 55, round(44 * scale) + 10)
         pad = max(110, round(40 * scale) + 76)
-    for row in range(0, h, 416):
+    # Balance both dimensions for the longer tracing halo. Bound the
+    # largest padded tile by the old 416 by 1152 tile at maximum scale.
+    silk = bool(values.get("hair_silk"))
+    rows = _tile_extent(h, 816) if silk else 416
+    for row in range(0, h, rows):
         checkpoint()
-        stop = min(h, row + 416)
+        stop = min(h, row + rows)
         use = np.flatnonzero(np.any(m[row:stop], axis=0))
         if not len(use):
             continue
@@ -1010,9 +1003,14 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         else:
             spans = [(max(0, use[0] - pad), min(w, use[-1] + 1 + pad))]
         for left, right in spans:
-            for col in range(left, right, 1152):
+            cols = 1152
+            if silk:
+                padded = min(h, stop - row + 2 * pad)
+                limit = min(cols, 1_382_400 // padded - 2 * pad)
+                cols = _tile_extent(right - left, limit)
+            for col in range(left, right, cols):
                 checkpoint()
-                last = min(col + 1152, right)
+                last = min(col + cols, right)
                 x0, y0, x1, y1 = col, row, last, stop
                 if groom:
                     x, y, dx, dy = cv2.boundingRect(m[row:stop, col:last])

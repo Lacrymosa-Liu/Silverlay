@@ -1,6 +1,7 @@
 """Interior hair grooming at preview and export scales, independent of a model."""
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -246,22 +247,62 @@ def test_adding_a_tiny_strand_setting_has_no_jump_at_zero():
 @pytest.mark.parametrize("scale, settings", [(.68, {"hair_silk": 100.}), (3.7, GROOM)])
 def test_native_finish_tiles_match_whole_frame_and_protect_alpha(monkeypatch, scale, settings):
     # Cross both production seams, including the extended robust tensor support.
-    h, w = 470, 1216
+    h, w = 840, 1216
     y, x = np.indices((h, w), dtype=np.float32)
     light = .28 + .04 * np.cos(.4 * (x + 15. * np.cos(.04 * y)))
-    light += .15 * np.exp(-.5 * ((y - 409. - .08 * (x - 1152.)) / 1.6) ** 2)
+    light += .15 * np.exp(-.5 * ((y - 419. - .08 * (x - 608.)) / 1.6) ** 2)
     source = np.dstack((light, light * .84, light * .72))
     frame = hair_view.Frame(w, h, (0, 0, w, h), w, h, None, None, 485. * scale)
     support = SimpleNamespace(frame=frame, rect=(0, 0, w, h), ends=None,
                               matte=np.full((h, w), 255, np.uint8), progress=np.zeros((h, w), np.uint8))
     monkeypatch.setattr(hair, "_support", lambda *args: support)
     alpha = np.ones((h, w), np.float32)
-    alpha[315:438, 1120:1130] = .5
+    alpha[315:405, 574:584] = .5
     actual = hair.finish(SimpleNamespace(alpha=alpha), source, {}, settings)
     mask = np.float32(alpha == 1.)
     expected = hair._tile(source, mask, None, support, settings, scale)
     np.testing.assert_array_equal(actual[mask == 0], source[mask == 0])
     np.testing.assert_allclose(actual, expected, atol=1. / 1024.)
+
+
+@pytest.mark.parametrize("method", [cv2.INTER_LINEAR, cv2.INTER_CUBIC])
+def test_subpixel_donors_are_independent_of_tile_origin(method):
+    y, x = np.indices((48, 1253), np.float32)
+    src = np.sin(x * 1.38) + np.cos(y * 1.16)
+    # Just above a half step on the interpolation grid. Adding a large
+    # column index first would round the fraction onto the other side.
+    dx = np.full_like(x, .01565)
+    dy = np.full_like(y, -.21)
+    start = 1163
+    crop = np.s_[:, start:]
+    reference = hair._shift(src, dx, dy, method)
+    shifted = hair._shift(src[crop], dx[crop], dy[crop], method)
+    np.testing.assert_allclose(reference[:, start + 4:], shifted[:, 4:], atol=1.e-6)
+
+
+def test_crest_graph_keeps_polarity_and_direction_on_both_sides():
+    shape = 25, 48
+    cols = np.array([3, 5, 7, 9, 11, 13, 15, 17, 19, 32, 34, 36], np.int32)
+    indices = np.r_[np.int32(0), 12 * shape[1] + cols]
+    values = np.float32([0, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1])
+    n = len(cols)
+    signs = np.ones_like(values)
+    for flip in (False, True):
+        if flip:
+            signs[1::2] *= -1.
+        link, gain = hair._ridge_links(shape, indices, (signs, np.zeros_like(signs)),
+                                      values, abs(values), signs * .2)
+        # Walk to the right despite sign changes. Both a polarity
+        # reversal and a gap must terminate the path.
+        for seq in ((1, 2, 3, 4, 5), (6, 7, 8, 9), (10, 11, 12)):
+            for path in (seq, seq[::-1]):
+                forward = path[1] > path[0]
+                index = path[0] + n * int((signs[path[0]] > 0.) == forward)
+                for expected in path[1:]:
+                    assert gain[index] > .9
+                    index = link[index]
+                    assert (index - 1) % n + 1 == expected
+                assert link[index] == 0 and gain[index] == 0.
 
 
 def test_streamline_tracing_is_independent_of_eigenvector_sign():
