@@ -103,3 +103,24 @@ def test_iris_metric_separates_aspect_change_from_rotation_and_uniform_growth():
     assert bench._iris_strain(points, spun) == 0.
     assert bench._iris_strain(points, spun * [1.07, 1.]) == pytest.approx(7.)
     assert bench._iris_strain(points*.05, spun) is None
+
+
+def test_surface_observations_isolate_primary_sitter_and_covered_features():
+    from tests import portrait_surface_probe as probe
+    from tests.test_visible_portrait import _face, _mask
+
+    params = dict(jaw_width=-22., eye_size=42., body_brighten=29., skin_texture=37.,
+                  skin_algorithm_version=3, lip_color="rose", exposure=1., skin_detail=93.)
+    state = {"people": [{"params": {"skin_smooth": 85.}}]}
+    kept, others = probe.active_surface(params, state)
+    assert kept == dict(skin_texture=37., lip_color="rose", skin_detail=93., skin_algorithm_version=3)
+    assert others["people"][0]["params"] == {} and state["people"][0]["params"]
+    stack, face = _mask("lower"), _face()
+    source = np.full(stack.shape[:2]+(3,), 125, np.uint8)
+    edited = source.copy()
+    edited[stack[..., 5] > 182, 1] += 9
+    report = probe.observe(source, edited, stack, face, [])
+    covered = report["areas"]["accessories"]
+    assert covered["changed"] == covered["pixels"] > 0 and covered["peak"] == 9
+    assert report["areas"]["face"]["changed"] == 0
+    assert report["bands"]["fine_ratio"] is None

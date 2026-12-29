@@ -392,3 +392,25 @@ width inside the oval. This measures only detected obstructions. It cannot
 certify thin, missed strands or the visible finish. The shape tile, reset,
 hand and covering regressions in `tests/test_visible_portrait.py` passed
 (21 cases). Keep private photos and measured grids out of Git.
+
+## Surface isolation
+
+```sh
+python -m tests.portrait_benchmark /private/manifest.json /private/skin --split dev --directions surface cover_normal --isolate-surface
+```
+
+This keeps only the selected face's skin, local light, feature and cosmetic
+parameters. Other detected people remain present with zero edits. Check the
+`surface` record in each result. Core and join are separated at 3.5% of the
+source face width inside the oval. The join ends 9% of face width outside
+the oval. A changed pixel differs by over two 8-bit levels in any channel.
+Class confidence thresholds are 182/255 in the core and 202/255 in the join.
+The body class may include hands, neck or exposed skin. These are probes
+based on a source segmentation, with no independent ground truth.
+
+The two L* band ratios compare mean absolute contrast on the same flatter
+78% of the observed skin pixels on the source guide (up to 896 px). A ratio
+of one means unchanged energy in that band. They cannot diagnose real pores
+versus noise or judge the result at print size. Inspect the eye, cheek, nose
+and lip crops from a separate `--edge 0` export. Seven benchmark regressions
+passed, including isolation and a deliberately changed covering.

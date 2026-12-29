@@ -209,7 +209,15 @@ def _render(doc, params, state, native, directory):
             return np.asarray(image.convert("RGB"))
 
 
-def compare(case, output, directions, edge=1500, keep=False, measure=False, isolate_shape=False):
+def compare(case, output, directions, edge=1500, keep=False, measure=False,
+            isolate_shape=False, isolate_surface=False):
+    if isolate_surface:
+        if isolate_shape:
+            raise ValueError("Choose a single isolation mode")
+        if __package__:
+            from . import portrait_surface_probe
+        else:
+            import portrait_surface_probe
     name, path, digest = case
     settings = {direction: options(direction) for direction in directions}
     doc = engine.load_document(path)
@@ -222,7 +230,7 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False, isol
     folder = output / name
     folder.mkdir(parents=True, exist_ok=False)
     report = dict(id=name, sha256=digest, faces=len(faces), size=[target.width, target.height],
-                  guide_size=list(size), native_export=not edge, isolate_shape=isolate_shape, directions={})
+                  guide_size=list(size), native_export=not edge, isolate_shape=isolate_shape, isolate_surface=isolate_surface, directions={})
     original = _render(target, {}, None, not edge, folder)
     guide = _guide(original, size)
     samples = [_samples(original, faces)]
@@ -233,6 +241,8 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False, isol
         params, state, analysis = batch.auto_pair(proxy, {}, None, faces, **opts)
         if isolate_shape:
             params, state = _shape_only(params, state)
+        if isolate_surface:
+            params, state = portrait_surface_probe.active_surface(params, state)
         rgb = _render(target, params, state, not edge, folder)
         samples.append(_samples(rgb, faces))
         if keep:
@@ -245,6 +255,10 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False, isol
         if state["face"]:
             entry["predicted_pct"] = fit_face.predicted(
                 state["face"], proxy.width, proxy.height, {}, params)
+        if isolate_surface and state["face"]:
+            stack, _ = segmentation._semantic(proxy)
+            entry["surface"] = portrait_surface_probe.observe(
+                guide, after, stack, state["face"], [row["face"] for row in state.get("people", [])])
         if measure:
             entry["measured"] = measured(target, params, state, faces)
         report["directions"][direction] = entry
@@ -269,7 +283,9 @@ def main():
     parser.add_argument("--ids", nargs="+")
     parser.add_argument("--keep", action="store_true", help="also keep all unscaled renderings")
     parser.add_argument("--measure", action="store_true", help="measure the actual rendered coordinate map")
-    parser.add_argument("--isolate-shape", action="store_true", help="render only the proposed face geometry")
+    isolate = parser.add_mutually_exclusive_group()
+    isolate.add_argument("--isolate-shape", action="store_true", help="render only the proposed face geometry")
+    isolate.add_argument("--isolate-surface", action="store_true", help="primary face only, no warp or body edit")
     args = parser.parse_args()
     if args.edge and args.edge < 32:
         parser.error("edge must be zero or at least 32")
@@ -286,7 +302,7 @@ def main():
     try:
         for case in selected:
             result = compare(case, args.output, args.directions, args.edge, args.keep,
-                             args.measure, args.isolate_shape)
+                             args.measure, args.isolate_shape, args.isolate_surface)
             print(result["id"], result["faces"], result["size"], flush=True)
     finally:
         portrait.close_models()
