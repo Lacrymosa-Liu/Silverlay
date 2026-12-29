@@ -72,3 +72,46 @@ def test_auto_surface_cannot_replace_the_photographed_fit(monkeypatch, intent, r
     else:
         assert not report["fit"].get("applied")
         assert not any(proposal.get(k) for k in geometry.ALL_FACE_KEYS)
+
+
+@pytest.mark.parametrize("profile", ["m_pop", "m_business", "m_defined", "m_classic", "m_fresh"])
+def test_horizontal_emphasis_survives_the_solver_without_a_rounder_eye(profile):
+    face = _face(.06)
+    previous = None
+    for level in (50, 74, 100):
+        patch, info = _solution(face, profile, level)
+        assert info["applied"]
+        changes, field = _project(face, patch)
+        assert changes["eyes"] > changes["lid"] > 0.
+        assert measure_field(face, field)["iris_strain_pct"] < 2.
+        if previous:
+            assert changes["eyes"] > previous["eyes"] + .50
+            assert changes["lid"] > previous["lid"] + .30
+        previous = changes
+    assert changes["eyes"] > 3.5
+    assert changes["lid"] < 5.25
+
+
+def test_following_a_look_and_neutral_choices_have_separate_eye_targets():
+    for shape, direction in (("round", "f_soft"), ("wing", "f_glam"),
+                             ("vline", "f_polished"), ("long", "f_business"),
+                             ("oval", "f_classic")):
+        assert fit_face._eye_targets("auto", shape, .74) == fit_face._eye_targets(direction, shape, .74)
+        for key in ("adaptive", "neutral", "original", ""):
+            assert fit_face._eye_targets(key, shape, .74) == (1., 1.)
+    assert fit_face._eye_targets("m_pop", "vline", .74) != fit_face._eye_targets("f_polished", "vline", .74)
+
+
+@pytest.mark.parametrize("profile", ["f_glam", "f_soft", "f_polished", "f_business", "f_classic", "m_pop"])
+def test_common_range_has_a_smooth_transition_to_an_accessible_high_end(profile):
+    # The target interpolates continuously as the slider is dragged.
+    def target(gain):
+        return [gain*v for v in fit_face._eye_targets(profile, "oval", gain)]
+
+    old = target(0.)
+    for step in range(1, 101):
+        current = target(step/100)
+        for a, b in zip(old, current):
+            assert .004 < b-a < .022
+        old = current
+    assert all(a/b > 1.35 for a, b in zip(target(1.), target(.74)))

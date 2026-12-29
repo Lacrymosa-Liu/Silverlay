@@ -760,3 +760,42 @@ cases enabled a single side. The largest exposed corner travel was
 4.3031 px, with at most 0.0001 px at the hidden eye probes. The other
 two held both eyes. Reviewed the individual eye strips including the
 reflection in a green iris, dark fringe and theatrical makeup.
+
+### Style-specific eye proportions
+
+Revisited the common and high settings after reviewing original-size
+portraits. Asking for a smaller lid opening did little while the error
+tolerance was expressed in fractions of the whole face. Width dominated
+the objective and uniform eye scaling still opened both lids. Give the
+short span a relative error budget with a floor for small openings.
+Interpolate width and lid goals independently near the high end for each
+named treatment. Follow an already chosen form in the per-photo route.
+Neutral, adaptive, original and unassigned directions retain their prior
+targets. A photographer can still use the individual manual controls.
+The treatment names describe editable preferences.
+
+In a diagnostic sweep of 14 development cases, evaluate different
+directions on the same meshes. Recompute the nonlinear result on the
+source landmarks using the stored analysis footprint. These estimates
+precede scene protection. For the 12 active paired comparisons for
+`m_pop`, median change in width / lid opening at 74 moved from
+4.95 / 5.21% to 3.72 / 3.42%. At 100 the change went from 6.82 / 7.21%
+to 5.43 / 5.03%. For `m_business` at 100 the corresponding change
+was 4.88 / 5.23% to 4.04 / 3.58%. For the ten overlapping
+`f_polished` comparisons at 74 it was 5.29 / 5.82% to 4.47 / 4.81%,
+with 6.69 / 7.23% still available at 100. This is a paired development
+comparison, not a population preference. The 14 cases × seven directions
+× three amounts had no measured decrease in width from 74 to 100 beyond
+0.05 percentage points. Inspected both the face and eye including the
+short-haired portrait, moustache, freckles, coloured fringe and strong
+liner. High eye makeup still needs checking separately from the shape.
+
+All eleven treatment paths were also exercised on a common controlled
+mesh at ten amounts between 25 and 100. Width and opening grew at each
+sampled amount. The focused geometry, one-eye, personal fit and visibility
+selection passed 165 tests. For the fixed-treatment comparison, use the
+benchmark with `--subject m_pop --directions linked_25 linked_50 linked_74 linked_100`
+or `--directions cover_low cover_normal cover_high` for a shape-slider
+change at constant portrait strength. Use `--measure` for the composed
+coordinate map. Keep the blend of makeup and skin active for the end
+result and compare with `--isolate-shape` on the identical originals.

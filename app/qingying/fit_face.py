@@ -171,6 +171,42 @@ def _breadth(direction):
     return (.034, .055)
 
 
+# Relative to the existing spatial and treatment policy. A horizontal
+# emphasis should not automatically open the lids by the same percentage.
+# Keep stronger options reachable above the regular desktop range.
+_EYE_PROFILE = {
+    # common width and aperture, then the corresponding strong settings
+    "m_pop":      (.82, .60, .88, .68),
+    "m_fresh":    (.94, .76, 1., .86),
+    "m_business": (.95, .70, 1., .82),
+    "m_defined":  (.98, .64, 1., .73),
+    "m_classic":  (.94, .74, .98, .82),
+    "f_soft":     (.83, .78, .96, .96),
+    "f_polished": (.86, .82, .98, .95),
+    "f_glam":     (.96, .82, 1., .93),
+    "f_business": (.95, .80, .99, .90),
+    "f_classic":  (.93, .80, .97, .89),
+}
+
+
+def _eye_profile(direction, form):
+    # Per-photo suggestions already resolved a form. Follow it without
+    # inferring any attributes from the face or changing neutral recipes.
+    if direction in ("auto", "f_auto"):
+        direction = {"oval": "f_classic", "round": "f_soft", "wing": "f_glam",
+                     "vline": "f_polished", "long": "f_business"}.get(form)
+    return _EYE_PROFILE.get(direction)
+
+
+def _eye_targets(direction, form, gain):
+    profile = _eye_profile(direction, form)
+    if profile is None:
+        return 1., 1.
+    width, lid, high_width, high_lid = profile
+    strong = _smooth(.70, 1., gain)
+    return width + (high_width-width)*strong, lid + (high_lid-lid)*strong
+
+
 def _goal(ori,aspect,style,stats,gain,policy=None,*,direction=""):
     side,lower,point,lift,eye,opening,bridge,nose,short,full=_POLICIES[style]
     jaw_factor,eye_factor,nose_factor,expression_factor,lift_factor=policy or (1.,)*5
@@ -245,10 +281,11 @@ def _goal(ori,aspect,style,stats,gain,policy=None,*,direction=""):
     # A change measured relative to the whole head can be barely visible
     # on a wide eye or disproportionate on a small nose. Target fractions
     # of each original span, then solve for the interacting sliders.
-    delta[12] = ori[12]*(.079+.014*eye_room)*(.86+.18*eye)*eye_factor
+    width_bias, lid_bias = _eye_targets(direction, style, gain)
+    delta[12] = ori[12]*(.079+.014*eye_room)*(.86+.18*eye)*eye_factor*width_bias
     aperture = _smooth(.11,.245,open_ratio)
     lid = (.065+.042*opening)*(.79+.21*lid_room)*aperture
-    delta[13] = ori[13]*lid*eye_factor*(1.-.38*smile)
+    delta[13] = ori[13]*lid*eye_factor*(1.-.38*smile)*lid_bias
     # Opening both eyes moves their inner corners. Keep the eye centres
     # near their original locations instead of pushing them apart.
     position = np.clip((.250-ori[14])*.11,-.003,.003)
@@ -296,10 +333,10 @@ def _responses(face,width,height,position,basis,fw,fh,origin):
     return J
 
 
-def _solve(J,rhs,pref,lower,upper,sigma):
+def _solve(J,rhs,pref,lower,upper,sigma,tolerance=_TOL):
     """Regularized, box-constrained least squares on the actual warp responses."""
-    A=J/_TOL[:,None]
-    y=rhs/_TOL
+    A=J/tolerance[:,None]
+    y=rhs/tolerance
     penalty=1./np.maximum(.5,sigma)
     weights=A.T@A+np.diag(penalty*penalty)
     target=A.T@y+pref*(penalty*penalty)
@@ -463,13 +500,20 @@ def fit(face,width,height,form,stats,amount,policy=None):
         idx=_ACTIVE.index(name)
         lo[idx]*=1.-.51*contact
         hi[idx]*=1.-.51*contact
-    val=_solve(response,target-fixed,preference,lo,hi,sigma)
+    # Lid height is just a fraction of eye width. Use a relative error
+    # budget for this short span, otherwise uniform scale follows width
+    # alone, even for a style with a deliberately smaller lid target.
+    tol=_TOL
+    if _eye_profile(direction, form) is not None:
+        tol=tol.copy()
+        tol[13]=np.clip(.014*ori[13],.00068,.0016)
+    val=_solve(response,target-fixed,preference,lo,hi,sigma,tol)
     def unpack(v):
         return {**static,**{k:float(x) for k,x in zip(_ACTIVE,v)}}
     # Evaluate the non-linear field composition, then update around this
     # solution once. The prior limits antagonistic corrections.
     now=observe(unpack(val))
-    update=_solve(response,target-now+response@val,preference,lo,hi,sigma)
+    update=_solve(response,target-now+response@val,preference,lo,hi,sigma,tol)
     values=unpack(val*.31+.69*update)
     limited=set()
     if fingers>.10:

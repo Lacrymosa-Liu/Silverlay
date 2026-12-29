@@ -170,7 +170,8 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     gain = amount * .01 * pose
     jaw, eye, nose, expression, lift = policy or (1.,)*5
     target, _ = fit_face._goal(observed, fh/fw, form, stats, gain,
-                               (jaw, .56+.44*eye, .55+.45*nose, .46+.54*expression, lift))
+                               (jaw, .56+.44*eye, .55+.45*nose, .46+.54*expression, lift),
+                               direction=stats.get("fit_direction", ""))
     patch = {}
 
     def scale(i):
