@@ -1167,3 +1167,69 @@ def test_manual_film_and_six_way_preview_round_trip_on_short_screen(studio, tmp_
     click(w.film_details)
     QTest.qWait(35)
     assert w.tabs.currentWidget().horizontalScrollBar().maximum() == 0
+
+
+def test_film_drag_keeps_canonical_cards_and_finishes_on_exact_revision(studio, tmp_path, monkeypatch):
+    import numpy as np
+    from qingying import ui
+
+    w = studio
+    calls = []
+
+    def render(doc, params, **kwargs):
+        if max(doc.width, doc.height) <= 320:
+            calls.append(params["exposure"])
+        return np.full((doc.height, doc.width, 3), .3+params["exposure"]*.1, np.float32), doc.alpha
+
+    monkeypatch.setattr(ui, "render_with_alpha", render)
+    path = tmp_path / "studio.png"
+    Image.new("RGB", (350, 700), (76, 101, 145)).save(path)
+    w.film_available = True
+    w.open_paths([str(path)])
+    settle(w)
+    click(w.dir_actions["film"])
+    w._apply_film_preset("portrait_portra")
+    cards = w.card_lists["film"]
+
+    def finished():
+        settle(w)
+        deadline = time.monotonic() + 10
+        while not (w.canvas.edit_ready and w.display_revision == w.revision
+                   and all(cards.item(i).data(Qt.ItemDataRole.UserRole+1) for i in range(6))):
+            QTest.qWait(10)
+            assert time.monotonic() < deadline
+
+    finished()
+    generation, count, index = w.thumbnail_generation, len(calls), w.history_index
+    assert count >= 6
+    full_syncs = []
+    original = w._sync_controls
+
+    def sync():
+        full_syncs.append(True)
+        original()
+
+    monkeypatch.setattr(w, "_sync_controls", sync)
+    slider = w.smart_film_strength.slider
+    slider.setSliderDown(True)
+    for amount in (65, 32, 21, 44):
+        slider.setValue(amount)
+        assert w.preview_marker.isVisible() and not w.canvas.edit_ready
+        assert w.controls["film_amount"].number.value() == amount
+        assert w.history_index == index
+    slider.setSliderDown(False)
+    finished()
+    assert not full_syncs and not w.preview_marker.isVisible()
+    assert w.history_index == index+1 and not cards.selectedItems()
+    assert w.thumbnail_generation == generation and len(calls) == count
+    click(w.undo_button)
+    finished()
+    assert slider.value() == 85 and cards.item(0).isSelected()
+    assert w.thumbnail_generation == generation
+    # A change to the source grade must still invalidate all six previews.
+    w._param("exposure", .6)
+    w.commit()
+    finished()
+    assert w.thumbnail_generation > generation
+    assert all(request[3]["exposure"] == .6 for request in w.thumbnail_requests)
+    assert calls[count:].count(.6) >= 6
