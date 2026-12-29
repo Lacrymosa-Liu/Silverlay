@@ -346,3 +346,42 @@ Six original and Balance exports matched between Qt and stdio, the
 patches matched the independent meter, and all three actual exports
 had zero added endpoint pixels. Fitted-preview mean edit differences
 were 0.21, 0.16 and 0.15 levels respectively on a 255 scale.
+
+## Native shoulder replay and camera RAW extensions
+
+At 9d4b832, reproduced the 1,800-pixel Balance readings for the 110
+development RAWs through variety (1,459,545,080 native pixels).
+For 40 repeats reused the native comparison only when the entire
+recipe, input SHA-256 and unedited peak hash matched another candidate.
+Zero added black or peak pixels at 8 and 16 bits across all 110.
+
+| Reserve trial | Rolloff values changed | Frames changed at 8 bits | Pixel positions changed vs 8d3678a |
+| --- | ---: | ---: | ---: |
+| Fixed one third stop | 8 | 5 | 138 |
+| Fixed two thirds | 54 | 52 | 5,282,918 |
+| Bounded | 10 | 8 | 352 |
+
+All three stopped the native peaks on this set. The largest single
+channel change with the bounded version was 25/255 on 1680 (11 pixels
+changed), even though the largest frame mean absolute change was under
+0.000012/255. A small average can hide an appreciable local change.
+
+The community split adds five more RAWs. Use the original attachment
+from each linked photographer post in sources.csv, under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Retain author, source link, licence and a description of any edits on
+redistributed adaptations. Three different posts and authors are reserved
+as community_check. No photographs are stored with the tests.
+
+    python app/tests/color/matrix.py ../input ../community --split community --input-ev 0 --edge 850 --sets balance film adaptive film_meter
+    python app/tests/color/native_balance.py ../input ../community-native --split community
+
+Inspected 100 previews at 9d4b832, with no newly clipped peaks or
+blacks. The six stocks were also compared with their optional meter
+at identical input exposure. Watch dim ISO 18000 fur on pr57266, blue
+hour artwork on pr60117, the embroidered costume against a coloured
+background on pr61227, and white fur on pr63940. The two people in
+pr62836 remain silhouettes against the sun in all six digital grades
+and both film runs. There is insufficient subject evidence for extra
+automatic fill. At native resolution the five Balance edits added no
+peak or black pixels at either depth across 120,616,224 pixels.
