@@ -104,6 +104,7 @@ class _Scene:
     subject: np.ndarray | None = None
     skin: np.ndarray | None = None
     lines: np.ndarray | None = None
+    covering: np.ndarray | None = None
 
 
 def _scene(stack, guide):
@@ -111,8 +112,10 @@ def _scene(stack, guide):
     # The face mesh provides high confidence in the interior. Give the
     # semantic boundary progressively more authority towards the outside.
     non_skin = np.maximum(bg, np.maximum(stack[..., 1], stack[..., 4]))
+    covering = np.maximum(np.maximum(stack[..., 1], stack[..., 2]),
+                          np.maximum(stack[..., 4], stack[..., 5]))
     return _Scene(bg.shape, _distance(bg < 144), _distance(non_skin < 153),
-                  _line_clearance(guide, bg))
+                  _line_clearance(guide, bg), covering)
 
 
 def _source(doc):
@@ -129,7 +132,7 @@ def _source(doc):
         factor = min(1., segmentation.EDGE / max(doc.width, doc.height))
         return _Scene((max(2, round(factor * doc.height)), max(2, round(factor * doc.width))))
     result = _scene(stack, guide)
-    for data in (result.subject, result.skin, result.lines):
+    for data in (result.subject, result.skin, result.lines, result.covering):
         if data is not None:
             data.flags.writeable = False
     with _lock:
@@ -190,6 +193,17 @@ class Boundary:
                 # cheek cannot become a wall anchor across the entire mesh.
                 stops = np.maximum(scene.lines, outline + .017 * span)
                 np.minimum(clearance, stops, out=clearance)
+            if scene.covering is not None:
+                # Hair over an eye, a hand or a face covering can be well
+                # inside the mesh. Only anchor material supported inside
+                # this person's oval. Keep normal sideburns mobile.
+                inside = (outline > .04 * span) & (scene.covering > 174)
+                if np.count_nonzero(inside) > max(4., span*span*.001):
+                    radius = max(2, round(.045 * span))
+                    near = cv2.dilate(np.uint8(inside), np.ones((2*radius+1,)*2, np.uint8))
+                    stop = (scene.covering > 160) & (near != 0)
+                    distance = _distance(~stop)
+                    np.minimum(clearance, distance - 1., out=clearance)
             for other in self.faces:
                 if other is face or (face.get("bbox") is not None and
                                      np.array_equal(other.get("bbox"), face["bbox"])):

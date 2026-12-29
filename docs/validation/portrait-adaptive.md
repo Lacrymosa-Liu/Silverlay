@@ -353,3 +353,42 @@ width and −0.92/−3.31/−4.48% alar width at 25/74/98. The manual −70
 nose adjustment after 98 produced −9.44%. The three automatic exports
 matched actual MCP stdio exports exactly. This run preceded the iris
 constraint, so it is not a final-build comparison.
+
+## Occlusions and local eligibility
+
+A plausible mesh can continue behind a fringe, frame, finger or mask.
+Use source confidence patches around each feature and hand proximity to
+veto automatic controls that cross a covering. If the whole face is
+ineligible, independently check both eyes, alae and lips. An uncertain
+map cannot authorize this fallback. No automatic change to head breadth,
+brows or eye spacing is allowed in this mode. The full-face solver also
+replaces the old fixed slim-face bundle in the four creative intents when
+shaping is requested. No recipe keys were added.
+
+The optional analysis fields `fit.partial` and
+`measurements.partial_shape` report this restricted edit. The existing
+`shape_ok` flag lets the desktop display a working tile. At zero strength
+for shape, a shape-only pass resets just the enabled local keys, while a
+full correction leaves existing geometry alone. Geometry stops inside the
+oval use confident competing classes and the same gradient limits as the
+outer boundary.
+
+Linux Qt offscreen, desktop Cover with person controls only, unscaled sRGB
+PNG, signed change in projected dimensions at 25 / 74 / 98. These three
+development runs preceded the tile flag and zero-reset fix.
+
+|Source condition|Both eyes, width|Alar width|Lip height|
+|---|---:|---:|---:|
+|Mask and microphone|+1.78 / +5.16 / +6.72%|0|0|
+|Pink fringe across one eye|0|−1.35 / −3.90 / −5.17%|+1.26 / +3.88 / +5.08%|
+|Glasses|0|−1.22 / −3.56 / −4.68%|+0.44 / +1.18 / +1.54%|
+
+All three 74 exports matched the corresponding MCP stdio result exactly.
+Desktop previews matched direct renders at preview size. In ten development
+probes at a maximum edge of 896 px, peak sampling displacement on the
+confident covering core was under 0.001 px at 98, with safety scale 1.
+The probe uses class confidence above 185/255 and a margin of 4% of face
+width inside the oval. This measures only detected obstructions. It cannot
+certify thin, missed strands or the visible finish. The shape tile, reset,
+hand and covering regressions in `tests/test_visible_portrait.py` passed
+(21 cases). Keep private photos and measured grids out of Git.

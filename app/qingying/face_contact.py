@@ -86,6 +86,7 @@ def measure(face,width,height,hands=(),stack=None):
                 hand_jaw=max(left,right,.90*chin,body_left,body_right),
                 hand_lips=.35*close((61,40,37,0,13,14,17,267,270,291))+
                           .65*close((37,0,13,14,17,267)),
+                hand_nose=close((1,2,4,98,327,195)),
                 hand_eyes=close((33,133,159,145,263,362,374,386)))
 
 
