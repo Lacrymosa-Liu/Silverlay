@@ -128,3 +128,19 @@ def test_balance_preserves_featureless_frames_and_does_not_meter_hidden_rgb():
     first = auto_meter.balance(frame(rgb, alpha=alpha), 85)
     rgb[80:] = [1., .14, 0.]
     assert auto_meter.balance(frame(rgb, alpha=alpha), 85) == first
+
+
+def test_pale_backdrop_cannot_outvote_a_conflicting_grey_object_in_lower_tones():
+    # The warm surface covers the entire grid. Spatial support alone gives
+    # a misleadingly high confidence. The small object sees different light.
+    linear = ramp(.36, .74) * np.array([1.09, 1., .91], np.float32)
+    assert auto_meter.white_balance(engine.Document("", linear))[2] > .9
+    linear[48:100, 58:112] = [.135, .15, .165]
+    assert auto_meter.white_balance(engine.Document("", linear)) == (0., 0., 0.)
+
+
+def test_consistent_chromaticity_in_subdued_light_is_useful():
+    linear = ramp(.10, .26) * np.array([.94, 1., 1.06], np.float32)
+    doc = engine.Document("", linear)
+    temp, tint, confidence = auto_meter.white_balance(doc)
+    assert confidence > .8 and temp > 10 and abs(tint) < 1

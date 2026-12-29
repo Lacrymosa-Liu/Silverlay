@@ -138,3 +138,19 @@ warmer wood. An abstention is measurable as an empty automatic patch.
 The Pentax file lacks usable absolute Kelvin calibration. The picker still
 succeeds through relative edits. Additional scenes include metal on dark
 fabric, backlit trees, dunes, an indoor still life and phone DNG foliage.
+
+### Recheck with agreement across brightness levels
+
+Average proxy spread on the eight targets was 5.25 as shot, 5.21 in
+b899d9a Auto WB, 4.94 in b44012a, 4.61 after checking the brightness
+bands, and 1.12 with the picker. The last automatic pass gives 3.78,
+4.21, 3.86, 2.05, 4.29, 12.48, 3.51 and 2.71 in table order. Full sensor
+decodes averaged 5.39 as shot, 4.97 automatic and 1.51 picked. Both passes
+skip 968, 1346 and 2238. The remaining large blue error on 2238 requires
+choosing a neutral manually. Abstaining when the grey steps disagree with
+the rest of the photo is preferable to imposing the colour of the wood.
+
+Inspected the paired chart renders and repeated all 22 development balance
+renders. Black averaged 1.134% and clipping 0.0022% with a maximum increase
+of 0.040 percentage points. Verified warm window, flash, grey beard, foliage,
+yellow background and low-key skin. 18 metering tests passed.

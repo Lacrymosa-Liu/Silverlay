@@ -47,11 +47,21 @@ def _cast(linear, valid):
     center = np.median(axes, axis=0)
     across = np.percentile(np.linalg.norm(axes - center, axis=1), 75)
     within = np.percentile(np.hypot(offsets[0] - center[0], offsets[1] - center[1]), 75)
-    spread = max(across, .8 * within)
-    # Flat painted surfaces can have excellent coverage but supply only one
-    # colour sample. Require support at different brightness levels as well.
-    q10, q90 = np.percentile(peak[pick], [10, 90])
-    support *= _ramp(q90 - q10, .025, .22)
+    # A light wall can dominate every tile. Compare its votes with other
+    # brightness levels, giving even a smaller grey object a veto. Square
+    # root spacing also separates the useful steps in a low-key photograph.
+    levels = np.sqrt(peak[pick])
+    bands = (levels * 9).astype(np.int32)
+    counts = np.bincount(bands)
+    strong = counts >= max(24, .01 * count)
+    if not strong.any():
+        return 0., 0., 0.
+    casts = np.column_stack([np.bincount(bands, axis)[strong] / counts[strong]
+                             for axis in offsets])
+    disagreement = np.linalg.norm(casts - center, axis=1).max()
+    spread = max(across, .67 * within, disagreement)
+    q10, q90 = np.percentile(levels, [10, 90])
+    support *= _ramp(q90 - q10, .025, .17)
     confidence = support * (1. - _ramp(spread, .034, .135))
     if confidence < .07:
         return 0., 0., 0.
