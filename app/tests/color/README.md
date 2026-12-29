@@ -232,3 +232,38 @@ Examined native eye, cheek, hair-edge and high-key background details.
 On w2, two 910 px exports (Air and Portra) and one 1400 px 16-bit Balance
 export also matched. Qt offscreen does not exercise the Windows installer,
 display driver, GPU acceleration or optional native film backend.
+
+## Film exposure and finish
+
+```bash
+python app/tests/color/matrix.py ../input ../before-film --app ../base/app --sets film film_meter
+python app/tests/color/matrix.py ../input ../after-film --sets film film_meter
+python app/tests/color/matrix.py ../input ../print --sets finish --ids w1 j2 h2 d2 c4
+```
+
+On Linux CPU the default six stock recipes all leave film metering off.
+All 132 decoded default RGB frames matched b899d9a. Enabling
+`film_auto_exposure` now budgets headroom continuously for diffuse light,
+small highlights, saturated channels and isolated subjects against dark
+surroundings. Manual EV remains additive. Existing opt-in projects will
+re-meter. To reproduce an old opt-in exposure, turn the meter off and add
+the originally measured EV to the manual trim within slider limits.
+
+18 of the 22 photos had enough face samples. For those 108 comparisons,
+take the absolute median L* change from the unedited photo in each face
+region. The mean and 95th percentile were 9.68 and 18.50 with the old
+meter, 2.74 and 6.05 with the revised meter, and 2.03 and 4.18 with
+metering off. Observed less washout in the flash portrait w2 (median
+change across six recipes +15.98 to +6.48) and on the red-lit j2
+(+14.31 to -0.02). The first iteration still lifted w2 by +9.27.
+Checked both full frames and matched crops with the tighter low-key limit.
+These measurements describe preservation of existing light, without
+establishing an ideal exposure.
+
+For each stock, compare grain 45, halation 70 and manual print 2393 against
+a clean stock with both effects at zero. Across five photos, mean absolute
+RGB changes by stock ranged from 0.65 to 0.78 levels for grain, 0.005 to
+0.030 for the sparse halo, and 1.44 to 6.28 for print on negative film.
+The reversal recipe ignored the paper switch. Inspected grain at 1:1.
+The film tests cover repeatability, midtone texture, red-biased edge glow,
+paper independence and unchanged EV trim. 72 tests plus 9 subtests passed.

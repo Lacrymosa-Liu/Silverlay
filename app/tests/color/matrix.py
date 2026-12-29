@@ -31,7 +31,7 @@ def arguments(*, charts=False):
         parser.add_argument("--split", choices=("chart", "proof"), default="chart")
     else:
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "chart", "proof"), default="dev")
-        parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive"),
+        parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive", "film_meter", "finish"),
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
@@ -52,6 +52,16 @@ def recipes(args, doc):
     if "film" in args.sets:
         for row in film_presets.catalog():
             yield row["id"], row["parameters"]
+    if "film_meter" in args.sets:
+        for row in film_presets.catalog():
+            yield row["id"] + "_ae", {**row["parameters"], "film_auto_exposure": True}
+    if "finish" in args.sets:
+        for row in film_presets.catalog():
+            clean = {**row["parameters"], "film_grain": 0., "film_halation": 0.}
+            yield row["id"] + "_clean", clean
+            yield row["id"] + "_grain", {**clean, "film_grain": 45.}
+            yield row["id"] + "_halo", {**clean, "film_halation": 70.}
+            yield row["id"] + "_paper", {**clean, "film_auto_paper": False, "film_paper": "kodak_2393"}
     keys = list(REFERENCE) if "reference" in args.sets else []
     if "adaptive" in args.sets:
         adaptive = [key for key in styles.FILTER_STYLES if key.startswith("auto_")]
@@ -124,6 +134,9 @@ def compare(args, source):
     report = dict(id=source["id"], sha256=source["sha256"], split=source["split"],
                   size=list(im.size), native=args.native, profile="sRGB", depth=8, results=results,
                   pair_mean_rgb_255=pairs)
+    if "film_meter" in args.sets:
+        from qingying import film_cpu
+        report["film_auto_ev"] = film_cpu.exposure_ev(doc.rgb)
     (folder / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), "utf8")
     print(source["id"], len(results), "frames", flush=True)
 
