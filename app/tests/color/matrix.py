@@ -27,8 +27,10 @@ def arguments(*, charts=False):
     parser.add_argument("--app", type=Path, default=ROOT / "app", help="App checkout to import")
     parser.add_argument("--ids", nargs="+", help="Optional subset within split")
     parser.add_argument("--native", action="store_true", help="Render at full resolution")
-    if not charts:
-        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "chart"), default="dev")
+    if charts:
+        parser.add_argument("--split", choices=("chart", "proof"), default="chart")
+    else:
+        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "chart", "proof"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive"),
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
@@ -74,10 +76,13 @@ def metrics(base, image, regions):
     result = dict(mean_rgb_255=float(np.abs(image - base).mean() * 255),
                   y=np.percentile(y, [1, 10, 50, 90, 99]).tolist(),
                   clipped=float((image.max(axis=-1) == 1).mean()),
-                  crushed=float((image.max(axis=-1) == 0).mean()))
+                  crushed=float((image.max(axis=-1) == 0).mean()),
+                  new_white=float(((image.max(axis=-1) == 1) & (base.max(axis=-1) < 1)).mean()),
+                  new_black=float(((image.max(axis=-1) == 0) & (base.max(axis=-1) > 0)).mean()))
     for key, mask in regions.items():
         if mask.sum() >= 100:
             result[key] = dict(pixels=int(mask.sum()), de76=np.percentile(delta[mask], [50, 95]).tolist(),
+                               ab76=float(np.median(np.linalg.norm((lab - source)[mask, 1:], axis=1))),
                                lab_delta=np.median((lab - source)[mask], axis=0).tolist())
     return result
 
@@ -109,7 +114,7 @@ def compare(args, source):
             stack, _ = segmentation._semantic(full)
             # Measurements only, never used as ground truth for identity or complexion.
             mask = cv2.resize(stack, frame.shape[1::-1], interpolation=cv2.INTER_LINEAR)
-            regions = {"face": mask[..., 3] > 220, "background": mask[..., 0] > 235}
+            regions = {"face": mask[..., 3] > 220, "background": mask[..., 0] > 220}
         results[name] = dict(patch=params, pixels_sha256=hashlib.sha256(rgb).hexdigest(),
                              **metrics(frames["base"], frame, regions))
     if engine.hash_file(path) != source["sha256"]:

@@ -154,3 +154,24 @@ Inspected the paired chart renders and repeated all 22 development balance
 renders. Black averaged 1.134% and clipping 0.0022% with a maximum increase
 of 0.040 percentage points. Verified warm window, flash, grey beard, foliage,
 yellow background and low-key skin. 18 metering tests passed.
+
+### Independent white-balance targets
+
+After freezing the estimator in 7e4cd4f, run the neutral commands above
+with `--split proof` on six other camera models (Panasonic GF1, Sony
+ILCE-5000, Olympus E-P5, Canon 5D II, Sony RX100 VI and Nikon D2H).
+The average proxy spread was 7.40 as shot, 7.44 with the baseline,
+7.26 with the revised Auto WB and 1.49 picked. The revised estimator
+improved two, skipped three and worsened one. In 5227, the target is in
+the shade against a sunny background. Auto WB moved 18.78 to 19.35
+(baseline 22.76), while the picker reached 1.40. For 880 and 1090 the
+old correction helped but the new estimator abstained. A single global
+white balance remains limited under mixed lighting. No estimates or
+model constants were adjusted on these files.
+
+The first comparison runs lacked usable background metrics. Confidence
+often plateaued at 234/255 so the original >235 cutoff returned too few
+samples. Subsequent runs use >220/255 for **both** regions. The additional
+`ab76` metric gives median chromatic change in the Lab a/b plane.
+`new_white` and `new_black` count newly clipped pixels directly, without
+netting out simultaneous improvements elsewhere.

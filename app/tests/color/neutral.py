@@ -12,7 +12,7 @@ from PIL import Image
 
 from matrix import arguments
 
-# Hand-labelled development targets. Four mid greys, bright to dark. Only
+# Hand-labelled targets. Four mid greys, bright to dark. Only
 # the second patch goes to the manual picker. The estimator sees no labels.
 GREYS = {
     "967": [(.4661, .5746), (.5064, .5746), (.5487, .5746), (.589, .5746)],
@@ -23,6 +23,13 @@ GREYS = {
     "2238": [(.4328, .581), (.4685, .581), (.5021, .5841), (.5357, .5873)],
     "865": [(.2415, .7651), (.2415, .6921), (.2415, .619), (.2415, .546)],
     "4096": [(.3833, .705), (.46, .705), (.5367, .705), (.6133, .705)],
+    # Camera models withheld until the metering algorithm was frozen.
+    "880": [(.288, .7371), (.4142, .7371), (.5437, .7371), (.6731, .7371)],
+    "1028": [(.4235, .4846), (.4676, .4846), (.5118, .4846), (.5588, .4846)],
+    "1090": [(.2161, .7672), (.3806, .7672), (.5258, .7672), (.671, .7672)],
+    "1182": [(.3088, .7655), (.4324, .7655), (.5559, .7655), (.6794, .7655)],
+    "3012": [(.7529, .6564), (.7529, .5771), (.7529, .4978), (.7529, .4141)],
+    "5227": [(.3882, .6814), (.4618, .6814), (.5382, .6814), (.6118, .6814)],
 }
 
 
@@ -69,9 +76,9 @@ def main():
     os.environ.update(QINGYING_GPU="0", QINGYING_FILM_BACKEND="cpu")
     sys.path.insert(0, str(args.app.resolve()))
     with Path(__file__).with_name("sources.csv").open(encoding="utf8", newline="") as stream:
-        rows = {r["id"]: r for r in csv.DictReader(stream) if r["split"] == "chart"}
+        rows = {r["id"]: r for r in csv.DictReader(stream) if r["split"] == args.split}
     args.out.mkdir(parents=True)
-    for key in (args.ids or GREYS):
+    for key in (args.ids or rows):
         measure(rows[key], args)
 
 
