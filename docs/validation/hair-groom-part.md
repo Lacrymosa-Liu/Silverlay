@@ -63,26 +63,15 @@ assumption, endorsement, permission for advertising, or licence to the
 photographs under the project's GPL is implied. Images, masks, landmarks
 and photo-specific projects are excluded from Git.
 
-| Image ID | Credit | Source SHA-256 prefix |
-| --- | --- | --- |
-| [92d4efcf4cd1bb99](https://www.flickr.com/photos/bnsd/13967221329) | Bengt Nyman | 35aa63ae02e2 |
-| [2de961da72dfd048](https://www.flickr.com/photos/edo-finelight/2736847120) | Edoardo Costa | e58bba50edb6 |
-| [bcbf9efe5bcfcacc](https://www.flickr.com/photos/xtranews/6965881382) | Thomas Rodenbücher | b9688aeb3c76 |
-| [9b0ca014dba73713](https://www.flickr.com/photos/wagbe2000/4781817682) | Winston | fb50e4bf833b |
-| [11084bb641dd2e3a](https://www.flickr.com/photos/rayand/6921510297) | rayand | c2654579600e |
-| [b1a78619c7742b81](https://www.flickr.com/photos/anders-h-foto/21709870334) | Anders Henrikson | 2f0afcfd1b9d |
-| [1ccbc3fea331b255](https://www.flickr.com/photos/jameswragg/4688556443) | James Wragg | f5e241af0385 |
-| [84d4ec1cbe70ac63](https://www.flickr.com/photos/oracle_images/8052161395) | Oracle PR | 7203cb9c58ed |
-| [a3e89e7f9e24b99d](https://www.flickr.com/photos/briangratwicke/8543979791) | Brian Gratwicke | bedb5f6fe4bb |
-| [d0fb126ba870cfda](https://www.flickr.com/photos/inclusivesecurity/16219523467) | The Institute for Inclusive Security | 236da428ae0b |
-| [a69f8176b85d5a7a](https://www.flickr.com/photos/funkdooby/13938629408) | Funk Dooby | 3d50686e5e21 |
-| [7c4a952f2297f7e6](https://www.flickr.com/photos/breakthrough/15033213366) | Breakthrough (human rights group) | 187a9c60669c |
-| [jsc2025e078605_alt](https://images.nasa.gov/details/jsc2025e078605_alt) | NASA/Josh Valcarcel | c556944d26b1 |
-| [NHQ202009080003](https://images.nasa.gov/details/NHQ202009080003) | NASA/Bill Ingalls | 0154883235e0 |
-| [NHQ202009080001](https://images.nasa.gov/details/NHQ202009080001) | NASA/Bill Ingalls | ad5bb28f2b3c |
-| [jsc2016e096719](https://images.nasa.gov/details/jsc2016e096719) | NASA/Robert Markowitz | 1cacc647bdae |
-| [NHQ202009160003](https://images.nasa.gov/details/NHQ202009160003) | NASA/Bill Ingalls | a65bd851460c |
-| [NHQ202009160006](https://images.nasa.gov/details/NHQ202009160006) | NASA/Bill Ingalls | 80cc1e7101a5 |
+The [source ledger](hair-groom-sources.csv) identifies case order, photo
+credit, original page, permission terms and SHA-256 of the tested files.
+For CVDF use the listed split and image ID. Commons IDs are page IDs.
+Groups overlap where the same source was used in several comparisons.
+`dev18` is the initial matrix, `dev29` and `extra11` are additional colour,
+style and lighting checks, `part24` concentrates on visible parts and
+potential false positives, and `native4` repeats four at original size.
+The source links and licences identify inputs for local evaluation.
+No test photos are bundled or intended as promotional examples.
 
 ## Interior grooming pass
 
@@ -118,3 +107,28 @@ The groom, studio, lustre ribbons, part and alpha gate suites passed (75).
 The new cases cover curved short fibres, projected noise, signed relief,
 matte exclusions, flat-colour neutrality, continuous slider onset, arbitrary
 tangent direction and the full renderer's tile joins.
+
+
+On the four full-size frames the groom control retained 82.3% fine
+contrast (58.6% baseline) and 114.3% bundle contrast (91.7% baseline).
+Lustre alone still matched all four RGB8 hashes. The mean warmed CPU
+time of the isolated dual control rose from 1.51 s to 2.00 s in these
+runs. Measured times are local observations under shared CPU load.
+
+## Rejecting bright locks
+
+Inspect the tilt-corrected part crop in addition to the finished frame.
+A plausible skin colour on the centre line can still follow a bright
+filament. Compare fine gradient directions with the local tangent of
+the candidate, including rows skipped by the path search. On `part24`,
+the initial direction guard alone changed 9 of 24 results, all to a
+skip. Examples include a warm swept highlight (001), the upper hair of
+a short cut (003), a curl glint (010), one bright strand (014), and an
+isolated patch on diffuse thinning (019). The erroneous crown patch
+on 006 disappeared too, though the real off-centre part still needs
+recovery. The remaining nine eligible images were unchanged. These
+are selected development observations. No general accuracy claim.
+
+The three new direction and gap checks plus 21 existing part tests
+passed. The earlier detector accepted the synthetic warm reflection
+and grain examples, as well as the real split fixture.

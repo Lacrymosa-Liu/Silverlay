@@ -109,6 +109,48 @@ def _path(data, skin):
     return (*np.asarray(rows[::-1], np.int32).T, peak)
 
 
+def _separated(gray, x, y, *, crown=False):
+    """Test fine fibre direction in the moving frame of the proposed slit.
+
+    A lit lock can have the same colour and brightness as scalp. Look for
+    fibres turning away on the flanks or crossing the division. Remove the
+    wider ridge first, so its own edges cannot vote for a hair direction.
+    """
+    profile = _blur(np.interp(np.arange(_H), y, x)[:, None], 6.5)[:, 0]
+    slope = np.gradient(profile)[y, None]
+    gy, gx = np.gradient(gray - _blur(gray, 2.4))
+
+    def tensor(start, stop):
+        cols = x[:, None] + np.arange(start, stop)
+        a, b = gx[y[:, None], cols], gy[y[:, None], cols]
+        along, across = b + slope * a, a - slope * b
+        energy = a * a + b * b
+        # Cap individual gradients so a single crossing strand does not
+        # determine the orientation of an entire donor band.
+        strength = np.sqrt(energy)
+        weight = np.minimum(2., strength / (np.median(strength) + .2))
+        norm = weight / ((energy + .1) * (1. + slope * slope))
+        norm /= np.maximum(weight.sum(axis=1, keepdims=True), .1)
+        return np.array([np.sum((along * along - across * across) * norm),
+                         np.sum(2. * along * across * norm)]) / len(y)
+
+    left, right = tensor(-42, -14), tensor(15, 43)
+    transverse = .5 * (left[0] + right[0])
+    if tensor(-9, 10)[0] < -.25 and transverse < .1:
+        return False
+    # A fringe hides the forehead anchor. Require stronger independent
+    # support on either side of a candidate in the crown.
+    support = np.linalg.norm(left - right) + max(0., transverse)
+    if support < (.30 if crown else .12):
+        return False
+    # Include the rows skipped by the dynamic path. A dark intervening
+    # lock should break the transfer even if isolated ridges line up.
+    rows = np.arange(y[0], y[-1] + 1)
+    cols = np.rint(np.interp(rows, y, x)).astype(int)
+    centre = gray[rows[:, None], cols[:, None] + np.arange(-5, 6)].mean(axis=1)
+    return bool(np.percentile(centre, 5) > .50 * np.median(centre))
+
+
 def _validate(x, y, peak, gray, warm, red, sem):
     """Reject unpaired streaks, highlights, silver hair and uncertain strips."""
     last = int(x[-1])
@@ -210,7 +252,7 @@ def _validate(x, y, peak, gray, warm, red, sem):
     normal = peak > 14. and len(y) >= 18 and strong > .55
     short = (peak > 6. and len(y) >= 12 and strong > .85 and scatter <= 2. and
              d_col > 6. and d_red > 4. and asymmetry < 9.)
-    return bool(normal or short)
+    return bool((normal or short) and _separated(gray, x, y))
 
 
 def _field(gray, warm, sem, x, y):
@@ -338,7 +380,8 @@ def _crown_path(gray, warm, red, sem, ridge):
             continue
         if np.mean(gray[yy,xx]-np.maximum(l[yy,xx],r[yy,xx])>9.) < .65:
             continue
-        paths.append((float(score[yy,xx].sum()),xx,yy))
+        if _separated(gray, xx, yy, crown=True):
+            paths.append((float(score[yy,xx].sum()),xx,yy))
     if not paths:
         return None
     _,xx,yy=max(paths,key=lambda p:p[0])
@@ -350,11 +393,12 @@ def _fit(rgb, sem):
     gray = _blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
     warm = _blur(a[..., 0]-a[..., 2], 1.85)
     red = _blur(a[..., 0]-a[..., 1], 1.5)
-    path = _path(_ridge(gray, warm, sem)[::2], sem[..., 1])
+    ridge = _ridge(gray, warm, sem)
+    path = _path(ridge[::2], sem[..., 1])
     if path is not None and _validate(*path, gray, warm, red, sem):
         layer = _field(gray, warm, sem, *path[:2])
     else:
-        crown = _crown_path(gray, warm, red, sem, _ridge(gray, warm, sem))
+        crown = _crown_path(gray, warm, red, sem, ridge)
         if crown is None:
             return _Part("uncertain" if path is not None else "no_part", "发缝与亮发束难以区分，已保留原图")
         layer = _field(gray, warm, sem, *crown)
