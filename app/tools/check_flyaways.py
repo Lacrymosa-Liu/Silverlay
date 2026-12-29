@@ -269,6 +269,7 @@ def _sources(split, marks, *, fine, custom):
         tables.append(('fine_sources.csv', not custom))
     if custom:
         tables.append(('texture_sources.csv', False))
+        tables.append(('light_sources.csv', False))
     photos = {}
     for filename, entire in tables:
         with (DATA / filename).open(encoding='utf8') as f:
