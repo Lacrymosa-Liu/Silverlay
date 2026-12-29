@@ -5,6 +5,7 @@ from PySide6.QtTest import QTest
 from qingying import sync
 from qingying.dialogs import AutoPanel, Groups
 from tests.test_library_review import app, paths, settle, studio, wait_for
+from tests.test_pairs import capture, switch_on
 
 
 def click(app, widget):
@@ -20,6 +21,47 @@ def open_set(app, w, paths):
     w.select_visible(force=True)
     app.processEvents()
     assert w.current_path == paths[0] and set(w.selected_paths()) == set(paths)
+
+
+def test_selection_box_distinguishes_partial_all_and_none_without_editing(app, studio, paths):
+    w, errors = studio
+    open_set(app, w, paths)
+    w.resize(960, 452)
+    w.selected = {w.current_path}
+    w._selection_ui()
+    QTest.qWait(40)
+    initial = w.signature()
+    box = w.select_button
+    assert box.checkState() == Qt.CheckState.PartiallyChecked and "1 / 4" in box.text()
+    click(app, box)
+    assert box.checkState() == Qt.CheckState.Checked and "取消选择" in box.toolTip()
+    assert set(w.selected_paths()) == set(paths) and w.sync_button.isEnabled()
+    click(app, box)
+    assert box.checkState() == Qt.CheckState.Unchecked and not w.selected_paths()
+    assert not w.sync_button.isEnabled() and "0 / 4" in box.text()
+    QTest.keyClick(w, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert box.isChecked() and set(w.selected_paths()) == set(paths)
+    assert w.signature() == initial and not errors
+
+
+def test_narrow_selection_bar_keeps_both_parts_of_a_capture_identifiable(app, capture):
+    w, raw, jpeg = capture
+    w.selected = {raw}
+    w._selection_ui()
+    switch_on(app, w)
+    for width in (900, 960, 1080):
+        w.resize(width, 452)
+        for path, extension in ((jpeg, ".jpg"), (raw, ".dng")):
+            click(app, w.pair_switch)
+            settle(app, w)
+            assert w.current_path == path and w.file_info.text().lower().endswith(extension)
+            assert not w.file_info.geometry().intersects(w.pair_switch.geometry())
+            for widget in (w.pair_switch, w.file_info, w.rating, w.filter_combo, w.select_button):
+                assert widget.visibleRegion().boundingRect().size() == widget.size()
+    w.resize(900, 452)
+    QTest.qWait(30)
+    w.file_info.setText("0712    模特肖像第一场次_20260715_A_0832.CR3")
+    assert w.file_info.text().endswith("0832.CR3")
 
 
 def test_batch_selection_source_and_actual_counts(app, studio, paths):

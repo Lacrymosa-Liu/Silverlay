@@ -251,8 +251,17 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         finally:
             self.selection_lock=False
         n=len(picked)
-        self.count_info.setText(f"已选 {n} / {len(self.shown)}")
-        self.select_button.setText("清空" if n and n==len(self.shown) else "全选")
+        total=len(self.shown)
+        state=Qt.CheckState
+        self.select_button.setCheckState(state.Unchecked if not n else
+                                         state.Checked if n==total else state.PartiallyChecked)
+        self.select_button.setEnabled(bool(total))
+        self._strip_count=f"{n} / {total}"
+        self._selection_caption()
+        caption=f"已选 {n} 张，共 {total} 张"
+        action="取消选择" if n and n==total else "全选筛选结果  Ctrl+A"
+        self.select_button.setAccessibleName(f"{caption}。{action}")
+        self.select_button.setToolTip(f"{caption}。{action}")
         targets=n-int(self.current_path in picked)
         self.sync_button.setEnabled(bool(self.doc and targets))
         self._sync_targets=targets if self.doc else 0
@@ -494,9 +503,27 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
             return "survey"
         return "single" if len(self.paths)<=1 else "multiple"
 
+    def _selection_caption(self):
+        count=getattr(self,"_strip_count","0 / 0")
+        self.select_button.setText(count if self._tight_strip() else f"全选  {count}")
+
+    def _tight_strip(self):
+        return self.workspace_stack.currentIndex()==1 and self.width()<980
+
     def _sync_strip(self):
         gallery=self.workspace_stack.currentIndex()==0
         context=self._strip_context()
+        narrow=self.workspace_stack.currentIndex()==1 and self.width()<1080
+        self.strip_add.setVisible(not narrow)
+        self.filter_combo.setVisible(not (narrow and context=="single" and self.filter_combo.currentData()=="all"))
+        self.strip_actions.setSpacing(2 if narrow else 5)
+        self.strip_actions.setContentsMargins(6 if narrow else 10,4,6 if narrow else 10,4)
+        tight=self._tight_strip()
+        self._selection_caption()
+        self.filter_combo.setFixedWidth(91 if tight else 107)
+        self.pair_switch.setFixedWidth(63 if tight else 70)
+        for button in (self.keep_button,self.reject_button,self.color_button):
+            button.setFixedWidth(26 if tight else 30)
         visible=not gallery and self._strip_preferences.get(context,context!="single" and self.height()>=650)
         self.show_strip.setVisible(not gallery)
         if visible!=self._strip_visible:

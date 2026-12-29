@@ -149,6 +149,11 @@ QPushButton::menu-indicator {width:0px;}
 QCheckBox {spacing:7px; font-size:12px;}
 QCheckBox::indicator {width:13px;height:13px;border-radius:3px;}
 QCheckBox::indicator:checked {background:#9BAEFF; border:2px solid #1c1d20; width:11px;height:11px;}
+QCheckBox#selectVisible {background:transparent;}
+QCheckBox#selectVisible::indicator:indeterminate {
+    background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0.39 #9BAEFF,stop:0.4 #14192A,stop:0.6 #14192A,stop:0.61 #9BAEFF);
+    width:9px;height:9px;border:3px solid #9BAEFF;
+}
 QComboBox,QWidget#sidebar QComboBox,QWidget#sidebar QFrame#card QComboBox {padding:5px 7px; border:1px solid #37393e;background:#17181b;border-radius:4px; font-size:12px;}
 QComboBox::drop-down {border:0; width:19px;}
 QComboBox QAbstractItemView,QMenu {background:#26272b; border:1px solid #3b3d43; selection-background-color:#3e4045;selection-color:white;}

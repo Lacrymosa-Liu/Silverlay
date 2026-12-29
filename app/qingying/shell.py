@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent,Qt,QSize
-from PySide6.QtWidgets import (QButtonGroup,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QScrollArea,QSizePolicy,
+from PySide6.QtWidgets import (QButtonGroup,QCheckBox,QFrame,QHBoxLayout,QLabel,QLineEdit,QMenu,QPushButton,QScrollArea,QSizePolicy,
                                QSlider,QStackedWidget,QTabWidget,QToolButton,QVBoxLayout,QWidget)
 from . import theme
 from .canvas import PhotoCanvas
@@ -51,7 +51,8 @@ class SourceCaption(QLabel):
             order,sep,name=text.partition("    ")
             if sep and order.isdigit():
                 text=name
-        super().setText(metrics.elidedText(text,Qt.TextElideMode.ElideMiddle,width))
+        # The shot number is usually at the end, next to the file type.
+        super().setText(metrics.elidedText(text,Qt.TextElideMode.ElideLeft,width))
 
 
 class InspectorPages(QTabWidget):
@@ -338,8 +339,10 @@ def gallery(o,combo):
 def filmstrip(o,combo):
     w,col=box("stripbar",True,(0,0,0,0),0)
     bar,row=box("pickerbar",margins=(10,4,10,4),gap=5)
+    o.strip_actions=row
     bar.setFixedHeight(38)
-    row.addWidget(tool("plus",o.open_dialog,"添加照片  Ctrl+O"))
+    o.strip_add=tool("plus",o.open_dialog,"添加照片  Ctrl+O")
+    row.addWidget(o.strip_add)
     o.filter_combo=combo()
     o.filter_combo.setFixedWidth(107)
     for t,k in (("全部照片","all"),("留用","keep"),("未标记","none"),("未排除","usable"),("排除","reject"),
@@ -352,10 +355,14 @@ def filmstrip(o,combo):
         o.filter_combo.addItem(t+"色标",f"label{i}")
     o.filter_combo.currentIndexChanged.connect(o.filter_photos)
     row.addWidget(o.filter_combo)
-    o.select_button=button("全选",o.select_visible,tip="选择筛选结果中的全部照片  Ctrl+A")
+    row.addSpacing(3)
+    o.select_button=QCheckBox("全选  0 / 0")
+    o.select_button.setTristate()
+    o.select_button.setObjectName("selectVisible")
+    o.select_button.setCursor(Qt.CursorShape.PointingHandCursor)
+    o.select_button.setSizePolicy(QSizePolicy.Policy.Fixed,QSizePolicy.Policy.Fixed)
+    o.select_button.clicked.connect(lambda _:o.select_visible())
     row.addWidget(o.select_button)
-    o.count_info=label("已选 0 / 0","count")
-    row.addWidget(o.count_info)
     row.addSpacing(4)
     row.addWidget(separator())
     o.keep_button=tool("flag",lambda:o.toggle_flag("keep"),"留用  P",True)
