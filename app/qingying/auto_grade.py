@@ -47,19 +47,20 @@ class Direction:
     saturation: tuple[float, float, float]
     neutral: float
     structure: float = 0.
+    density: float = 0.
 
 
 DIRECTIONS = {
     "auto_air": Direction(.22, -.17, .19, .08, -.11, (-.012, -.016), (.003, .004),
                           (.18, -.13, -.04), (-.11, .10, .015), .32),
     "auto_documentary": Direction(.004, .46, .12, .165, .12, (-.003, -.005), (.002, .006),
-                                  (-.035, .02, .01), (-.095, .06, -.07), .62, .44),
+                                  (-.035, .02, .01), (-.095, .06, -.07), .62, .44, .24),
     "auto_retro": Direction(.056, .10, .52, .42, -.19, (.006, .012), (.014, .031),
                             (-.23, -.13, .09), (-.14, -.16, .19), .16),
     "auto_cinema": Direction(-.135, .38, .16, .33, -.055, (-.023, -.022), (.012, .018),
                              (.27, -.23, .075), (-.32, .11, .105), .22),
     "auto_studio": Direction(.192, .415, .185, .415, .17, (.002, -.009), (.004, .001),
-                             (.07, .105, -.060), (-.19, .02, -.03), .78, .20),
+                             (.07, .105, -.060), (-.19, .02, -.03), .78, .20, .52),
     "auto_silver": Direction(-.008, .39, .465, .17, -.57, (.001, -.020), (-.007, -.007),
                              (.11, -.055, -.035), (-.10, .13, .05), .43),
 }
@@ -112,6 +113,7 @@ class Scene:
     noise: float
     fill: float
     lift: float
+    density: tuple[float, float] | None
     shade: tuple[float, float, float] | None
 
 
@@ -283,14 +285,15 @@ def _raw_lift(base_lab, reference, valid, protection, direction, metadata):
     edited layer could undo the photographer's exposure or shadow edits.
     """
     light = base_lab[..., 0]
-    low, median, upper, high = np.percentile(light[valid], [4, 50, 85, 96])
+    samples = light[valid]
+    low, median, upper, high = np.percentile(samples, [4, 50, 85, 96])
     # Broad tones dominate the key. Single lamps in a dark restaurant
     # do not define diffuse white. Leave a flat field or lens cap alone.
     key = .28 * median + .52 * upper + .20 * high
     room = 2.35 * max(0., .69 - key)
     signal = _ramp(high - low, .105, .32) * _ramp(upper, .13, .29)
     if not signal:
-        return 0.
+        return 0., None
     if protection is not None:
         subject = valid & (cv2.resize(protection, valid.shape[::-1], interpolation=cv2.INTER_AREA) > .78)
         if subject.sum() >= 32:
@@ -304,7 +307,20 @@ def _raw_lift(base_lab, reference, valid, protection, direction, metadata):
     # edit raises the noise floor too. It must not switch off the lift.
     noise = _chroma_noise(base_lab, valid, metadata)
     response = .72 + 1.62 * direction.mid
-    return .54 * min(.91, float(room)) * signal * response * (1. - .63 * noise)
+    lift = .54 * min(.91, float(room)) * signal * response * (1. - .63 * noise)
+    # On a broad capture, lifting an already elevated shadow floor can
+    # flatten the lower midtones. Average a band of dark pixels so a
+    # thin black border crossing the fourth percentile cannot turn the
+    # correction on or off. Both anchors precede manual exposure edits.
+    strength = direction.density * _ramp(lift, .045, .21) * (1. - noise)
+    if not strength:
+        return lift, None
+    count = max(1, round(samples.size * .08))
+    floor = float(np.partition(samples, count - 1)[:count].mean())
+    strength *= _ramp(floor, .075, .18) * (1. - _ramp(floor, .28, .48))
+    strength *= _ramp(high - floor, .22, .44)
+    density = (strength, min(.55, .37 + .64 * floor)) if strength else None
+    return lift, density
 
 
 def _measure(rgb, alpha, protection, direction, metadata, source=None):
@@ -317,6 +333,7 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     lab = _lab(linear)
     noise = _chroma_noise(lab, valid, metadata)
     lift = 0.
+    density = None
     shade = None
     reference = None
     if source is not None and (protection is not None or metadata.get("raw")):
@@ -325,7 +342,7 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
             reference = engine.linear_to_srgb(original)
             if metadata.get("raw"):
                 base_lab = _lab(original)
-                lift = _raw_lift(base_lab, reference, valid, protection, direction, metadata)
+                lift, density = _raw_lift(base_lab, reference, valid, protection, direction, metadata)
                 shade = _shade_cast(original, base_lab, valid, protection)
     fill = _shade(small, valid, protection, reference) * (1. - .57 * noise)
     light, a, b = lab[valid].T
@@ -355,7 +372,8 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
                  float(da) * direction.neutral, float(db) * direction.neutral,
-                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill, lift, shade)
+                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)),
+                 noise, fill, lift, density, shade)
 
 
 def _local_colour(lab, alpha):
@@ -409,6 +427,17 @@ def _tile(rgb, guard, d, scene, structure, core=slice(None), alpha=None):
         # a gentle toe and let the correction die out at specular white.
         lift = scene.lift * target * (1. - target * target) ** 2 * np.minimum(1., light * 7.)
         target += lift
+        if scene.density:
+            # Toe and upper curve meet with zero slope on their blend
+            # weights. Deep values and white remain anchored.
+            strength, knee = scene.density
+            mix = np.clip((target - .10) / (knee - .10), 0., 1.)
+            mix *= mix * (3. - 2. * mix)
+            toe = np.maximum(0., target - .09)
+            toe *= toe / (toe + .07)
+            offset = strength * (.46 * mix * target * (1. - target) ** 2 - (1. - mix) * toe)
+            target += offset
+            lift = np.maximum(0., lift + offset)
     palette = 1. - .83 * guard
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
     sat = d.chroma + d.saturation[0] * green + d.saturation[1] * blue + d.saturation[2] * red
