@@ -607,3 +607,83 @@ def test_coloured_lights_keep_their_order_under_a_strong_raw_lift(monkeypatch, k
         graded = np.rint(after.max(axis=2) * maximum)
         assert not np.any((original < maximum) & (graded == maximum))
         assert not np.any((original > 0) & (graded == 0))
+
+
+def shade_chart(shade=.27, lit=0., subject=.27, extent=1.):
+    """Two differently illuminated checkers and a protected swatch between them."""
+    y, x = np.indices((180, 260))
+    dim = x >= 102
+    checks = (x // 11 + y // 8) % 2 == 0
+    light = np.where(dim, np.where(checks, .077, .015), np.where(checks, .47, .54))
+    mask = (x > 150) & (x < 192) & (y > 58) & (y < 132)
+    light[mask] = .054
+    ratio = np.where(dim, shade, lit) * (x < 102 + 158 * extent)
+    ratio[mask] = subject
+    rgb = light[..., None] * np.exp(ratio[..., None] * np.array([-1., 0., 1.]))
+    return engine.Document("", rgb.astype("f4"), metadata={"raw": True}), mask.astype("f4")
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_shade_colour_corrects_dim_surfaces_without_tinting_the_lit_field(monkeypatch, key):
+    doc, guard = shade_chart()
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: guard)
+    rendered = engine.render(doc, parameters(key))
+    # Isolate only the extra correction, retaining the same grade and fill.
+    monkeypatch.setattr(auto_grade, "_shade_cast", lambda *args: None)
+    control = engine.render(doc, parameters(key))
+    np.testing.assert_array_equal(rendered[:, :96], control[:, :96])
+    diff = cv2.cvtColor(rendered, cv2.COLOR_RGB2Lab) - cv2.cvtColor(control, cv2.COLOR_RGB2Lab)
+    subject = guard > .78
+    assert .20 < diff[subject, 2].mean() < 3.
+    assert np.abs(diff[subject, 0]).mean() < .15
+    assert diff[:, 205:, 2].mean() > .15
+
+
+@pytest.mark.parametrize("options", [dict(lit=.27), dict(shade=0.), dict(shade=-.18),
+                                     dict(extent=.25), dict(subject=0.), dict(subject=-.30)])
+def test_shade_colour_needs_independent_evidence_and_respects_a_warm_subject(options):
+    doc, guard = shade_chart(**options)
+    assert auto_grade._shade_cast(doc.rgb, auto_grade._lab(doc.rgb), guard >= 0, guard) is None
+
+
+def test_shadow_meter_requires_visible_support_and_a_raw_reference():
+    doc, guard = shade_chart()
+    lab = auto_grade._lab(doc.rgb)
+    for support in (None, guard * 0., np.ones_like(guard)):
+        assert auto_grade._shade_cast(doc.rgb, lab, guard >= 0., support) is None
+    visible = guard >= 0.
+    visible[:, :110] = False
+    assert auto_grade._shade_cast(doc.rgb, lab, visible, guard) is None
+    grade = auto_grade.DIRECTIONS["auto_studio"]
+    for meta, source in (({}, doc), (doc.metadata, None)):
+        scene = auto_grade._measure(engine.linear_to_srgb(doc.rgb), None, guard, grade, meta, source)
+        assert scene.shade is None
+
+
+def test_shade_measurement_has_no_cut_at_the_high_confidence_boundary():
+    doc, guard = shade_chart()
+    lab = auto_grade._lab(doc.rgb)
+    guard[:, 170:] *= .785
+    before = auto_grade._shade_cast(doc.rgb, lab, guard >= 0., guard)
+    guard[:, 170:] *= .98
+    after = auto_grade._shade_cast(doc.rgb, lab, guard >= 0., guard)
+    assert before and after
+    np.testing.assert_allclose(before, after, atol=.001)
+
+
+def test_raw_shade_colour_keeps_manual_warmth_and_rejects_transparent_light(monkeypatch):
+    doc, guard = shade_chart()
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: guard)
+    edits = parameters("auto_studio", 100)
+    warm = []
+    for temperature in range(-30, 31, 5):
+        pixels = engine.render(doc, {**edits, "temperature": temperature})
+        warm.append(cv2.cvtColor(pixels, cv2.COLOR_RGB2Lab)[guard > .78, 2].mean())
+    assert np.min(np.diff(warm)) > 0.
+    alpha = np.ones_like(guard)
+    alpha[:, :110] = 0.
+    first = engine.render(replace(doc, alpha=alpha), edits)
+    rgb = doc.rgb.copy()
+    rgb[alpha == 0.] = [0., 1., 0.]
+    second = engine.render(replace(doc, rgb=rgb, alpha=alpha), edits)
+    np.testing.assert_array_equal(first[alpha > 0.], second[alpha > 0.])

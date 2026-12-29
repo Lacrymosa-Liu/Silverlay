@@ -112,6 +112,7 @@ class Scene:
     noise: float
     fill: float
     lift: float
+    shade: tuple[float, float, float] | None
 
 
 def _structure(light, coverage, strength):
@@ -164,13 +165,123 @@ def _chroma_noise(lab, valid, metadata):
     return sensitivity * _ramp(chroma, .003, .007) * _ramp(relative, .55, .85)
 
 
-def _raw_lift(linear, reference, valid, protection, direction, metadata):
+def _cast_votes(pick, selected, value, blue_red):
+    """Summarise the log blue/red ratio on locally bright surfaces.
+
+    Use overlapping cells to limit changes with a small crop. A 3 by 3
+    box on the reduced grid gives each sample a vote in nine cells.
+    """
+    field = np.zeros((*pick.shape, 3), np.float32)
+    weight = value ** 8 * selected
+    field[pick] = np.stack([selected, weight, weight * blue_red], axis=1)
+    cells = cv2.resize(field, (36, 36), interpolation=cv2.INTER_AREA)
+    coverage, energy, weighted = cv2.split(cv2.blur(cells, (3, 3)))
+    keep = coverage > .001
+    vote = weighted[keep] / np.maximum(energy[keep], 1e-12)
+    confidence = np.minimum(1., coverage[keep] / .055)
+    order = np.argsort(vote)
+    total = np.cumsum(confidence[order], dtype=np.float64)
+    if not len(total):
+        return 0., 0., 0.
+    quantile = total / total[-1]
+
+    def trimmed(start, end):
+        widths = np.diff(np.clip(quantile, start, end), prepend=start)
+        return np.sum(widths * vote[order]) / (end - start)
+
+    # Average quantile bands rather than picking the boundary between
+    # surfaces of different colours. The lower band limits the influence
+    # of a large area of sky in the lit part of the frame.
+    return total[-1] / 9., trimmed(.08, .32), trimmed(.33, .67)
+
+
+def _shade_cast(linear, lab, valid, protection):
+    """Look for cool illumination in the shade of a backlit RAW portrait.
+
+    The subject can establish a lighting gap, never the colour of light.
+    Estimate that from local highlights on surrounding surfaces in shade
+    compared with the bright part of the scene.
+    """
+    if protection is None or min(valid.shape) < 20:
+        return None
+    light = lab[..., 0]
+    mask = cv2.resize(protection, valid.shape[::-1], interpolation=cv2.INTER_AREA)
+    ambient, subject = valid & (mask < .12), valid & (mask > .78)
+    if min(ambient.sum(), subject.sum()) < 32:
+        return None
+    white = float(np.percentile(light[ambient], 94))
+    # The high-confidence core can vary when an adjacent frame has a
+    # different crop. Use a wider, continuous weight to assess its size.
+    area = np.clip((mask[valid] - .35) * 2., 0., 1.).mean()
+    support = _ramp(white, .48, .68) * _ramp(area, .001, .005)
+    if not support:
+        return None
+    ratio = np.percentile(light[subject], 65) / white
+    support *= _ramp(ratio, .12, .24) * (1. - _ramp(ratio, .62, .84))
+    if not support:
+        return None
+    # Estimate ambient light away from the subject. Suppress individual
+    # samples of blue sky glimpsed through branches, and isolated noise.
+    kernel = (2 * round(.038 * max(light.shape)) + 1,) * 2
+    weights = ambient.astype(np.float32)
+    mean = cv2.blur(light * weights, kernel) / np.maximum(.001, cv2.blur(weights, kernel))
+    rgb = cv2.GaussianBlur(linear * weights[..., None], (5, 5), .9)
+    rgb /= np.maximum(.001, cv2.GaussianBlur(weights, (5, 5), .9))[..., None]
+    peak = rgb.max(axis=2)
+    pick = ambient & (rgb.min(axis=2) > .13 * peak) & (peak < .96)
+    r, g, b = np.log(np.maximum(rgb[pick], 1e-7)).T
+    if not len(r):
+        return None
+    value = _lab(rgb[pick])[:, 0]
+    neutral = (np.abs(g - .5 * (r + b)) < .21) & (value > .15)
+    background = mean[pick] / white
+    value /= white
+    dim = neutral & (background > .19) & (background < .60) & (value < .78) & (value > 1.085 * background)
+    lit = neutral & (value > .75) & (value < 1.08)
+    # Suppress narrow strips of colour at the edge. The correction should
+    # not hinge on whether a sliver of sky, glass or water was cropped off.
+    y, x = np.nonzero(pick)
+    border = np.minimum(np.minimum(y + .5, light.shape[0] - y - .5) / light.shape[0],
+                        np.minimum(x + .5, light.shape[1] - x - .5) / light.shape[1])
+    coverage = np.minimum(1., border * 8.)
+    support *= _ramp(min(coverage[dim].sum(), coverage[lit].sum()) / valid.sum(), .0025, .016)
+    if not support:
+        return None
+
+    count, lower, centre = _cast_votes(pick, dim, value, b - r)
+    lit_count, reference, _ = _cast_votes(pick, lit, value, b - r)
+    support *= _ramp(min(count, lit_count), 3., 16.)
+    separation = centre - max(0., reference)
+    evidence = _ramp(lower, -.50, .02) * _ramp(separation, .10, .36)
+    if not support or not evidence:
+        return None
+    # A blue object in shade is not necessarily evidence of a blue
+    # illuminant. Veto a warming shift when protected colours are
+    # already warm. Only ambient surfaces can request a correction.
+    foreground = lab[subject]
+    chromaticity = foreground[:, 1:] / np.maximum(foreground[:, :1], .1)
+    warmth = np.percentile(chromaticity @ np.array([.41, .91], np.float32), 55)
+    red = np.median(chromaticity[:, 0])
+    limit = (1. - _ramp(warmth, -.015, .045)) * (1. - _ramp(red, .034, .075))
+    # A completely achromatic patch is ambiguous even in front of a
+    # large blue surface. Do not introduce colour on that evidence alone.
+    limit *= _ramp(np.median(np.hypot(*chromaticity.T)), .005, .023)
+    if not limit:
+        return None
+    delta = min(.16 * limit, .38 * centre * evidence) * support
+    # Measure the red/blue displacement on a unit neutral, then scale
+    # the correction by output lightness in the pixel pass.
+    gains = np.exp(np.array([delta, 0., -delta], np.float32))
+    _, da, db = _lab(gains)
+    return white, float(da), float(db)
+
+
+def _raw_lift(base_lab, reference, valid, protection, direction, metadata):
     """Budget a display curve for a dark, unnormalised camera decode.
 
     Work from the as-shot exposure. Recomputing this allowance on the
     edited layer could undo the photographer's exposure or shadow edits.
     """
-    base_lab = _lab(linear)
     light = base_lab[..., 0]
     low, median, upper, high = np.percentile(light[valid], [4, 50, 85, 96])
     # Broad tones dominate the key. Single lamps in a dark restaurant
@@ -206,13 +317,16 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     lab = _lab(linear)
     noise = _chroma_noise(lab, valid, metadata)
     lift = 0.
+    shade = None
     reference = None
     if source is not None and (protection is not None or metadata.get("raw")):
         original, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
         if original.shape[:2] == valid.shape:
             reference = engine.linear_to_srgb(original)
             if metadata.get("raw"):
-                lift = _raw_lift(original, reference, valid, protection, direction, metadata)
+                base_lab = _lab(original)
+                lift = _raw_lift(base_lab, reference, valid, protection, direction, metadata)
+                shade = _shade_cast(original, base_lab, valid, protection)
     fill = _shade(small, valid, protection, reference) * (1. - .57 * noise)
     light, a, b = lab[valid].T
     low, median, upper, top = np.percentile(light, [5, 50, 83, 98])
@@ -241,7 +355,7 @@ def _measure(rgb, alpha, protection, direction, metadata, source=None):
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
                  float(da) * direction.neutral, float(db) * direction.neutral,
-                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill, lift)
+                 _structure(lab[..., 0], coverage, direction.structure * (1. - .75 * noise)), noise, fill, lift, shade)
 
 
 def _local_colour(lab, alpha):
@@ -325,8 +439,20 @@ def _tile(rgb, guard, d, scene, structure, core=slice(None), alpha=None):
     strength = 4. * weight * palette * scene.colour * (1. - .32 * scene.vivid)
     da = d.shadow[0] + mix * (d.highlight[0] - d.shadow[0]) + scene.neutral_a
     db = d.shadow[1] + mix * (d.highlight[1] - d.shadow[1]) + scene.neutral_b
-    graded = _display(target, gain * (a - angle * b) + strength * da,
-                      gain * (b + angle * a) + strength * db)
+    out_a = gain * (a - angle * b) + strength * da
+    out_b = gain * (b + angle * a) + strength * db
+    if scene.shade:
+        white, shift_a, shift_b = scene.shade
+        # A continuous lightness band avoids outlining the measured
+        # region. Retain the colour of water, sky and saturated clothing.
+        band = np.clip((.77 - light / white) / .36, 0., 1.)
+        band *= band * (3. - 2. * band)
+        rich = np.clip((chroma / np.maximum(light, .1) - .08) * 5.5, 0., 1.)
+        band *= 1. - rich * rich * (3. - 2. * rich)
+        shift = target * band * d.neutral * scene.colour
+        out_a += shift * shift_a
+        out_b += shift * shift_b
+    graded = _display(target, out_a, out_b)
     # Shoulder for the strongest display channel. Even a midtone can
     # reach white after a large RAW lift. Scale RGB together and allow
     # darkening. For a fixed input peak the knee has unit slope, followed

@@ -415,3 +415,54 @@ helped six cold scenes substantially but made the cool variant on mp096
 worse by 0.69 and the right crop worse by 0.66. Inspect that frame even
 if aggregate error decreases. These are consistency checks with a known
 perturbation. They do not establish the correct appearance of the photo.
+
+### Local colour of open shade
+
+On RAW frames with a credible lighting gap, compare locally bright
+low-chroma surfaces in shade against lit surfaces. Overlapping cells
+and averages across broad quantile bands reduce abrupt changes with
+the crop. Warm or achromatic protected samples can veto a change.
+Only the surrounding surfaces can request a shift. A lightness band
+fades it away from sunlit and saturated colours. No new recipe data,
+face geometry, camera identifier or per-pixel exposure mask is used.
+
+Compared with ff5f5b0, 71 of 115 RAWs had enough protected and ambient
+samples at 512 pixels. The other 44 were excluded. Matched all 568
+input digests and counts. Mean a*b* distances were as follows.
+
+| Variation | Previous | With shade correction | Improved by >0.05 | Worse by >0.05 |
+| --- | ---: | ---: | ---: | ---: |
+| Cool shade | 3.143 | 2.964 | 13 | 0 |
+| Warm shade | 1.886 | 1.838 | 5 | 0 |
+| Side light | 2.877 | 2.820 | 5 | 0 |
+| Background only | 0.143 | 0.145 | 0 | 1 |
+| Crop left | 0.173 | 0.175 | 0 | 1 |
+| Crop right | 0.167 | 0.169 | 0 | 1 |
+| Crop top | 0.160 | 0.160 | 0 | 0 |
+| Crop bottom | 0.166 | 0.173 | 0 | 3 |
+
+The 13 affected cool cases averaged 5.137 → 4.157. Effects were small
+on most pictures. The largest added background-only error was 0.10 on
+mp096. The bottom crop added 0.17 on hp049. A simulated colour change
+on the lower 46% of the background of 6168 also added 0.064 in an
+isolated 320-pixel test with the mask fixed.
+
+Compared the six grades at an unaltered input exposure and 1100 px
+across 19 selected scenes. Only hp049, mp014, mp058, mp096 and vp140
+changed. Inspected these 30 outputs and corresponding Studio crops.
+Shade remained cool, especially at the table in mp014. The median b*
+change in the protected region between versions ranged from +0.12 to
++1.84, with a median L* change within 0.03 on each photo. No new black
+or peak pixels in the affected previews. All five affected captures
+are from one phone model. Broader efficacy needs independent checks.
+
+    python app/tests/color/interop.py ../input ../city --id hp049 --only base auto_studio auto_documentary --canvas preview --depth 8
+    python app/tests/color/interop.py ../input ../group --id mp096 --only base auto_studio --canvas preview --depth 8
+    python app/tests/color/interop.py ../input ../costume --id pr61227 --only auto_studio auto_documentary --kelvin 5000 --edge 1100 --depth 16
+
+All seven Qt and stdio pairs matched. At native size, mean preview edit
+errors on a 255 scale were 0.22 and 0.29 for Documentary and Studio
+on hp049 and 1.13 for Studio on mp096. The Nikon accepted 5000 K.
+On mp014 the desktop had no absolute temperature control at this
+revision, as LibRaw returned a zero XYZ matrix. The four colour test
+modules passed all 288 checks.
