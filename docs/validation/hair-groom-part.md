@@ -1020,3 +1020,51 @@ and textureC. To repeat this subset at native size use detail9/002–005
 and textureC/005–006. Run the lines and locks checks with the original
 and isolated 50/100 renders. The earlier 32-patch figures in this log
 refer to the original rectangles, before this addition.
+
+### Native checks on 02da499 and a turning highlight
+
+The native detail9/004 fine ratios at 100 improved from .824 to .856
+around two thin copper crossings and .830 to .871 in softer hair. The
+along-lock derivative ratios rose from .762 to .891 and .760 to .903.
+The crossings retain .083 and .181, while the wider diagonal lock retains
+.975. Some grain still disappears near the repair. The tight ringlet on
+textureC/006 retains .994 and the chestnut highlight on detail9/002
+retains .879. On detail9/003 the two loops retain .143 and .183. At that
+intersection the edge ratio is only .619. The removed curves contribute
+to this number, so inspect the original vertical fibres as well. On
+textureC/005 the two short interruptions recede (.143 and .101) but a
+golden turn beneath them retains only .741. This was a visible error.
+
+The CPU desktop and MCP checks passed for detail9/004 at 100 and
+textureC/005 at 50. The largest discrepancy versus one tile in the six
+reflected, masked four-tile checks was 6e−7 in 0–1 RGB.
+
+### Separate a broad glint from a narrow line on the same curve
+
+Measure the contrast at 2.5 and 4.2 pixels along the normal of a
+candidate crossing. A fine crest has already lost most of its contrast
+by the first sample. Pool the relative width on that crest. Protect
+the glint in both the single-line repair and the wider lock prediction.
+Protecting just the fine repair still allowed a coarser pass to cut
+through the turn.
+
+`test_turning_reflection_survives_on_the_same_path_as_a_thin_crossing`
+compares the retained response of two cross-sections on the same path.
+Brightness, curvature and the original texture are fixed within each
+row. All four cases failed on 02da499. With a 3 px standard deviation
+the new pass retained approximately .97–1.00 across the same cases.
+
+| Scale | Previous σ 2.4 | New σ 2.4 | New σ 1.08 |
+| --- | ---: | ---: | ---: |
+| 1 | .838 | 1.00 | .28 |
+| 1.65 | .722 | .99 | .46 |
+| 2.6 | .374 | .99 | .09 |
+| 3.7 | .495 | .98 | .33 |
+
+The oblique thin strand at scale 1.65 is still quite visible. In the
+32-patch recovery test the average core L* error, shoulder P97 and phase
+correlation are 6.604, 3.489, .565 at scale 1 and 5.583, 5.039, .573
+at 2.8. An alternative subpixel search for matching donor profiles gave
+no consistent phase improvement and required extra remaps. It was excluded.
+
+All 354 hair tests passed on CPU.

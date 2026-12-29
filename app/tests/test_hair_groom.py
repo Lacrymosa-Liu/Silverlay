@@ -208,6 +208,39 @@ def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign)
     assert sign * (silk(clean + aligned) - reference)[intact].mean() > .85 * abs(aligned[intact]).mean()
 
 
+@pytest.mark.parametrize("scale, slope, bend, angle", [
+    (1., .42, .001, .75), (1.65, -.38, -.002, -.31),
+    (2.6, .62, .0035, .03), (3.7, -.62, -.003, .25),
+])
+def test_turning_reflection_survives_on_the_same_path_as_a_thin_crossing(scale, slope, bend, angle):
+    y, x = np.indices((199, 237), np.float32)
+    y -= 99.
+    x -= 118.
+    u = x * np.cos(angle) - y * np.sin(angle)
+    v = y * np.cos(angle) + x * np.sin(angle)
+    phase = u + 4. * np.cos(.046 * v)
+    fine = 2.8 * np.sin(1.15 * phase) + 1.6 * np.cos(.8 * phase - .3)
+    light = 26. + 3.8 * np.sin(.29 * phase) + 3.2 * np.cos(.043 * v)
+    base = np.float32(light + fine + np.random.default_rng(214).normal(0., .28, y.shape))
+    normal = (u - v * slope - bend * v * v) / np.sqrt(1. + (slope + 2. * bend * v) ** 2)
+    core = (abs(normal) < 1.4) & (abs(v) < 64.) & (abs(y) < 79.) & (abs(x) < 88.)
+
+    def silk(image):
+        return _flow(np.float32(image), scale=scale, values={"hair_silk": 100.})
+
+    ref = silk(base)
+
+    def retained(width):
+        signal = 47. * (.7 + .3 * np.cos(.041 * v)) * np.exp(-.5 * np.square(normal / width))
+        delta = (silk(base + signal) - ref)[core]
+        return abs(delta).mean() / signal[core].mean()
+
+    # The peak and curvature are identical. Only the cross-section differs.
+    assert retained(1.08) < .55
+    assert retained(2.4) > .90
+    assert retained(3.) > .90
+
+
 @pytest.mark.parametrize("sign", [-1., 1.])
 @pytest.mark.parametrize("angle", [33., 55.])
 def test_partly_visible_fibres_keep_their_phase_under_a_crossing(angle, sign):

@@ -666,15 +666,26 @@ def _slant_support(y, mask, scale, field):
     paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture)
     strength = np.maximum(0., strength - paths[..., 0])
     info = paths + np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
+    # Width along the normal distinguishes a broad illuminated strand
+    # from a fine outlier on the same path. On a thin line the contrast
+    # at 2.5 px is already close to the contrast at 4.2 px. Measure both
+    # before blurring and pool only the detected crest samples.
+    a = _shift(y, -4.2 * ay, 4.2 * ax)
+    b = _shift(y, 4.2 * ay, -4.2 * ax)
+    outer = np.maximum(0., np.sign(residual) * (y - .5 * (a + b)))
+    broad = view.smooth((outer - 3.7 * texture - 1.6) / (3.3 + 1.55 * texture))
+    broad *= view.smooth((.715 * outer - abs(residual)) / (.18 * outer + .5))
     # Estimate the obstruction and the underlying lock separately.
     # Both axes are unsigned. The third foreground channel tracks the
     # polarity of the obstruction.
     weight = info[..., 0]
     crest = np.dstack((weight * (ax * ax - ay * ay), 2. * weight * ax * ay,
-                       weight * np.sign(residual)))
+                       weight * np.sign(residual), weight * broad))
     background = cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62))
     foreground = cv2.split(cv2.GaussianBlur(crest, (11, 11), 1.62))
-    return background, foreground, local * abs(ax * ty - ay * tx), local
+    wide = foreground[3] / (background[0] + .006)
+    protect = view.smooth((wide - .08) / .58)
+    return background, foreground[:3], local * abs(ax * ty - ay * tx), local, protect
 
 
 def _turn_guard(y, transverse, local, support, rate, sine):
@@ -726,7 +737,7 @@ def _shared_residual(crest, support, guard, y, a, b, delta, blend):
 
 def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     """Connect the two ends of a hidden fibre, including its colour."""
-    (support, u, r, rate), crest, transverse, local = _slant_support(y, mask, scale, field)
+    (support, u, r, rate), crest, transverse, local, protect = _slant_support(y, mask, scale, field)
     # A real crossing changes the measured orientation or has strong
     # signed support over consecutive pixels. A noisy highlight can be
     # a local extremum yet agree with its parent lock.
@@ -749,6 +760,7 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     distance = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)
     guard = view.smooth((distance - reach) / 3.5) * view.smooth((mask - .51) / .36)
     confirmed = _turn_guard(y, transverse, local, support, rate, sine)
+    confirmed *= 1. - protect
     keep = 1. - .8 * (1. - confirmed) * view.smooth((support - .01) / .032)
     base *= keep
     opacity *= keep
@@ -775,7 +787,7 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     amount = opacity + blend * (1. - opacity)
     amount /= 1. + (np.square(a[..., 1] - b[..., 1]) + np.square(a[..., 2] - b[..., 2])) / 64.
     chroma = amount[..., None] * np.clip(delta[..., 1:], -12., 12.)
-    return base + blend * (change - base), chroma
+    return base + blend * (change - base), chroma, protect
 
 
 def _fibre_delta(y, mask, scale, field):
@@ -1155,7 +1167,8 @@ def _silk_plan(lab, clean, target, scale, reuse):
 
     field = _bundle_field(clean, target, scale)
     crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
-    bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride, vote)
+    bridge, chroma, protect = _bridge_crossings(
+        lab, clean, target, scale, field, crossing, opacity, stride, vote)
     repaired = clean + bridge
     fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
     lock = _lock_relief(clean, target, scale, field, repaired, disorder)
@@ -1163,7 +1176,9 @@ def _silk_plan(lab, clean, target, scale, reuse):
     available = np.maximum(0., repaired + fine + lock)
     profile *= view.smooth((clean - .8) / 5.)
     profile = np.clip(profile, -.33 * available, .36 * available + .4)
-    plan = crossing, resolved, bridge + fine + lock + profile, chroma
+    # Do not cut through a protected turn in a coarser band.
+    response = bridge + fine + (1. - protect) * (lock + profile)
+    plan = crossing, resolved, response, chroma
     if not reuse:
         return use, plan
 
