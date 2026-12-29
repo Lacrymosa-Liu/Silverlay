@@ -298,6 +298,19 @@ def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(
         pytest.skip("Local face model unavailable: " + w.analysis_error)
     assert w.portrait.get("face") and w.film_gallery.isVisible()
     panel = w.tabs.currentWidget()
+    for width, height in ((1097, 523), (960, 452), (900, 420)):
+        w.resize(width, height)
+        QTest.qWait(60)
+        assert not panel.horizontalScrollBar().maximum()
+        for widget in (*w.collections.values(), w.enlarge, w.balanced_strength, w.auto_shape, w.balanced_button):
+            fully_visible(widget)
+        for tile in w.tiles:
+            if height < 452:
+                panel.ensureWidgetVisible(tile, 0, 1)
+            fully_visible(tile)
+        panel.ensureWidgetVisible(w.film_gallery, 0, 1)
+        fully_visible(w.film_gallery)
+        panel.verticalScrollBar().setValue(0)
     for width, height in ((1060, 690), (1366, 720), (1600, 900)):
         w.resize(width, height)
         QTest.qWait(50)

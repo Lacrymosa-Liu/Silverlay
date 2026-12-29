@@ -197,6 +197,10 @@ class Commands:
         tall=self.height()>=1000
         columns=2 if tall and not scoped else 3
         height=min(176,(self.height()-590)//3) if columns==2 else min(120,max(74,(self.height()-548)//2))
+        if self.height()<650:
+            # The controls below the presets share the scrolling panel at
+            # this height. Reserve the two selector rows and both tile rows.
+            height=max(42,min(69,(self.height()-362)//2))
         grid=self.tiles_area.layout()
         if columns!=self._tile_columns:
             # Reposition existing controls. Keep focus, checked state and

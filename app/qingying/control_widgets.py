@@ -234,7 +234,10 @@ class PresetButton(QAbstractButton):
                           1.8 if on or self.hasFocus() else 1.2))
             p.setBrush(QColor("#323C5E" if on else "#292D35" if hot else "#1c1d20"))
             p.drawRoundedRect(rect,4,4)
+        inline=self.height()<64
         image=rect.adjusted(2,2,-2,-23)
+        if inline:
+            image=rect.adjusted(2,2,-38,-2)
         p.save()
         path=QPainterPath()
         path.addRoundedRect(image,2,2)
@@ -262,9 +265,15 @@ class PresetButton(QAbstractButton):
         font.setWeight(QFont.Weight.DemiBold if on else QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor("#F3F5FF" if on else "#D4D8E2"))
-        p.drawText(QRectF(1,self.height()-24,self.width()-2,21),Qt.AlignmentFlag.AlignCenter,self.text())
+        caption=self.text()
+        bounds=QRectF(1,self.height()-24,self.width()-2,21)
+        if inline:
+            if len(caption)>2:
+                caption=caption[:2]+"\n"+caption[2:]
+            bounds=QRectF(image.right(),1,37,self.height()-2)
+        p.drawText(bounds,Qt.AlignmentFlag.AlignCenter,caption)
         if on:
-            corner=QPointF(rect.right()-10.,rect.top()+10.)
+            corner=QPointF(image.left()+6. if inline else rect.right()-10.,rect.top()+10.)
             p.setPen(QPen(QColor("#162038"),1.))
             p.setBrush(QColor("#B8C5FF"))
             p.drawEllipse(corner,7.,7.)

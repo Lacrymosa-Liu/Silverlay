@@ -507,7 +507,7 @@ def build(o):
     # Keep the direction switcher reachable during an automatic adjustment.
     # The destination can be selected while the current edit finishes.
     o.edit_regions=(o.person_bar,o.tabs,o.direction_footer,foot)
-    rail,rv=box("rail",True,(3,6,3,6),3)
+    rail,rv=box("rail",True,(1,6,1,6),3)
     o.tool_rail=side_scroll(rail,60,"toolRail")
     body.addWidget(o.tool_rail)
     o.nav_buttons={}

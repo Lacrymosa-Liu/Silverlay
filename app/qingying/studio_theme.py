@@ -163,7 +163,9 @@ QWidget#sidebar QFrame#card QDoubleSpinBox[changed="true"] {color:#B4C1FF;}
 QSlider {min-height:15px;}
 QSlider::groove:horizontal {height:3px;border-radius:1px;background:#42444a;}
 QSlider::handle:horizontal {background:#eeeef0;border:1px solid #15161a; width:11px;height:11px;margin:-5px 0;border-radius:6px;}
-QWidget#sidebar QScrollBar:vertical,QScrollBar:vertical {width:6px;}
+QWidget#sidebar QScrollBar:vertical,QScrollBar:vertical {width:10px;margin:2px;}
+QScrollBar::handle:vertical {background:#656771;}
+QScrollBar::handle:vertical:hover {background:#989BA6;}
 QWidget#sidebar QScrollArea {border:0;}
 QListWidget#filmstrip,QListWidget#contactSheet {border:0;padding:0;background:#18191c;}
 QListWidget#filmstrip::item,QListWidget#contactSheet::item {padding:0;margin:0;border:0;}
