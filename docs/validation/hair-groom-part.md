@@ -255,3 +255,44 @@ fixed. This does not exercise Windows, GPU or monitor colour management.
 For unattended matrix runs, `--record-rejections` records invalid inputs by
 source digest and error, preserving the case index. Colour import policy stays
 intact. Detection and rendering errors still fail the run.
+
+## Structure review after 8729ae6
+
+The first solo-silk sheets failed visual review. In 01 and 07, changes
+to dark straight hair largely vanished at whole-picture scale. In 08,
+the underlying fibres took on a uniform appearance on the strong
+setting, yet two thin horizontal arcs survived. Extending the contrast
+gain in shadows without addressing crossings also failed. One such
+experiment shifted a neutral test patch by 0.200 L* (limit 0.15).
+The first implementation remains available as a comparison revision.
+
+Review references include the dark waves and separate light and shadow
+shapes in [this photographic comparison](https://www.behance.net/gallery/74393277/Hair-retouching-before-and-after),
+and the treatment of individual strands in [this professional workflow](https://phlearn.com/tutorial/master-retouching-hair/).
+We consulted [HairStep](https://openaccess.thecvf.com/content/CVPR2023/papers/Zheng_HairStep_Transfer_Synthetic_to_Real_Using_Strand_and_Depth_Maps_CVPR_2023_paper.pdf),
+[Structure-Aware Hair Capture](https://gfx.cs.princeton.edu/pubs/Luo_2013_SHC/)
+and [Single-View Hair Modeling](https://research.lvdi.wang/publications/imagehair/2012_imagehair.pdf)
+for reasoning about crossings, confidence and continuity. No training set,
+code, model or images from these references are needed or bundled.
+
+[Line marks](hair-groom-lines.tsv) describe 15 small areas in the eight
+development photos above. They are strictly for review. **Reduce** labels
+seven isolated crossing fibres, **retain** describes six naturally occurring
+features, and **check** marks two ambiguous paths requiring visual review.
+Reproduce them using the output of the native solo-silk run.
+
+```sh
+python -m tests.hair_groom_lines ../../private-native-matrix
+```
+
+The tool refines each polyline once on the original with a narrow search
+(±6 px). At the same points before and after, measure L* relative to the
+mean 2.8 px away on both normals. Where original contrast exceeds 0.45 L*,
+average absolute contrast ratios capped at 1.5. A reversed line also has
+contrast, so inspect for both dark seams and original bright fibres.
+For 8729ae6, at 50 and 100, the two horizontal arcs in 08 retained
+91.8% / 87.0% and 85.1% / 72.5%. The five other reduction targets retained
+69.8–104.2% at 100. The six retention targets ranged from 85.0–109.1%.
+These are hand-selected local diagnostics. Smoothness at normal viewing
+size, adjacent texture quality and preservation of the whole light band
+need separate review.
