@@ -42,13 +42,17 @@ class Inspector(Directions,SpotTools,WhiteBalance):
             self.auto_report.hide()
             return
         from .mix_ui import rationale
-        details=rationale(report)
+        self.auto_report.setToolTip("\n".join(rationale(report)))
+        self._set_report_summary(report)
+
+    def _set_report_summary(self, report):
         m=report.get("measurements",{})
         patch=report.get("patch",{})
         summary=[m.get("scene","")]
         if "exposure" in patch:
             summary.append(f"曝光 {patch['exposure']:+.2f} EV")
-        if m.get("portrait_available") and report.get("shape") and not m.get("shape_ok"):
+        if (self.shape_notice.isHidden() and m.get("portrait_available") and report.get("shape")
+                and not m.get("shape_ok",True)):
             summary.append("保留原比例")
         elif m.get("hand_jaw",0.)>.47:
             summary.append("保护下颌边缘")
@@ -57,7 +61,6 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         elif "skin_smooth" in patch:
             summary.append(f"磨皮 {patch['skin_smooth']:.0f}")
         self.auto_report.setText("   ·   ".join(t for t in summary if t))
-        self.auto_report.setToolTip("\n".join(details))
         self.auto_report.setVisible(bool(self.auto_report.text()))
 
     def build_optics(self,layout):

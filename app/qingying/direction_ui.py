@@ -193,6 +193,7 @@ class Directions:
         self._guard_display()
         self._dir_context=self._dir_buffer=self._dir_baseline=None
         self._subject_owner=self._family_owner=None
+        self._shape_revealed=False
         self._browse.clear()
         self._tile_frames.clear()
         self._last_auto=self._auto_origin=self._last_mix=None
@@ -253,13 +254,13 @@ class Directions:
         self.collection_bar,collection=box("segbox",margins=(2,2,2,2),gap=2)
         self.collection_group=QButtonGroup(self)
         self.collections={}
-        for key,title in (("default","自动"),("women","女士"),("men","男士")):
+        for key,title in (("default","自动推荐"),("women","女士风格"),("men","男士风格")):
             card=button(title,lambda k=key:self.switch_collection(k),style="seg",check=True,
                         tip="浏览这一组方案。点击卡片才应用。")
             card.setFixedHeight(25)
             self.collections[key]=card
             self.collection_group.addButton(card)
-            collection.addWidget(card,5 if key=="default" else 3)
+            collection.addWidget(card,1)
         self.collections["default"].setChecked(True)
         content.addWidget(self.collection_bar)
         self.outline_only=QCheckBox("仅下颌   ·   保留眉眼与鼻部比例")
@@ -339,6 +340,16 @@ class Directions:
             control.committed.connect(self._commit_direction)
             sliders.addWidget(control)
         self.auto_shape.setToolTip("0 保留比例。侧脸、遮挡或脸部尺寸不合适时将跳过自动塑形。")
+        self.shape_notice,row=box("panelbar",gap=4)
+        self.shape_reason=label("","fileInfo")
+        self.shape_reason.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        row.addWidget(self.shape_reason,1)
+        self.shape_setting=button("查看设定",self._show_shape_setting,style="quiet")
+        self.shape_setting.setFixedHeight(23)
+        row.addWidget(self.shape_setting)
+        self.shape_notice.hide()
+        self._shape_revealed=False
+        sliders.insertWidget(2,self.shape_notice)
         self.single_actions,row=box("panelbar",gap=7)
         self.only_reset=button("原始比例",self.neutral_direction,style="normal")
         self.manual_link=button("分项微调",self.detail_direction,"tune","normal")
@@ -547,9 +558,13 @@ class Directions:
             self.collections[self._browse.get(self.direction_tab,"default")].setChecked(True)
             return
         self._browse[self.direction_tab]=group
-        self._set_tile_names()
-        self._update_selection()
-        self._queue_directions()
+        self._auto_configure()
+
+    def _outside_recommendation(self):
+        """The collection tabs are for browsing, never for changing treatment."""
+        return (self.direction_tab=="full" and self._style_available and self._follow_subject
+                and self._browse.get("full","default")!="default"
+                and (self._collection()=="men")!=(self._style_route.family=="men"))
 
     def _sync_collection(self,available):
         tab=self.direction_tab
@@ -565,6 +580,7 @@ class Directions:
         who=(id(source),batch.person_key(face),self.display_profile.key)
         marker=who,requested
         if marker!=self._family_owner:
+            self._shape_revealed=False
             if not self._family_owner or self._family_owner[0]!=who:
                 self._tile_frames.clear()
                 self._dir_generation+=1
@@ -577,10 +593,10 @@ class Directions:
         button=self.collections["default"]
         paired=tab=="makeup" and not self._follow_subject
         name=("男士" if self.look_id in beauty.MENS_LOOKS else "女士") if paired else self._style_route.title
-        title=("随风格" if paired else "自动" if requested=="auto" else "随人")+" · "+name
+        title="随当前风格" if paired else "自动推荐" if requested=="auto" else "随人物设定"
         button.setText(title)
         button.setAccessibleName(title)
-        button.setToolTip(self._style_route.reason+"。可在人物下拉菜单指定处理方式。")
+        button.setToolTip(f"当前推荐{name}风格。{self._style_route.reason}\n可自由浏览其他风格，点击缩略图应用。")
         self._set_tile_names()
 
     def _collection(self):
@@ -730,6 +746,7 @@ class Directions:
         self._direction_history.move_to_end(id(params))
         self._auto_origin=step.origin
         self._last_auto=(self.preview,self.current_path,*step.auto)
+        self._shape_revealed=False
         self._last_mix=(self._last_auto,*step.mixed) if step.mixed else None
         self._applied_tiles=dict(step.applied)
         self.last_report[self.current_path]=step.report
@@ -752,6 +769,37 @@ class Directions:
         self.auto_shape.set_value(shape)
         self.auto_paint.set_value(paint)
         self._dir_dirty=True
+
+    def _show_shape_setting(self):
+        self._shape_revealed=True
+        self._shape_controls(True)
+        self.auto_shape.slider.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _shape_controls(self,visible):
+        # Display the measured result instead of suggesting a non-zero amount
+        # changed protected geometry. Retain the real input for reapplication.
+        report=(self.last_report.get(self.current_path) or {}) if self._auto_current() else {}
+        m=report.get("measurements",{})
+        guarded=bool(visible and self.direction_tab=="full" and report.get("scope")=="full"
+                     and report.get("shape") and m.get("portrait_available") and not m.get("shape_ok",True)
+                     and not report.get("other_people"))
+        if not guarded:
+            self._shape_revealed=False
+        else:
+            from .fit_face import caution
+            reason=caution(m)+"，已保留原比例"
+            tip=f"{reason}。塑形设定为 {self.auto_shape.number.value():g}，本次未应用。"
+            self.shape_reason.setText(reason)
+            self.shape_reason.setToolTip(tip)
+            self.shape_setting.setAccessibleName("查看塑形设定。"+tip)
+            self.shape_setting.setToolTip(tip)
+        show=guarded and not self._shape_revealed and not self.more_options.isChecked()
+        if self.shape_notice.isHidden()==show:
+            self.shape_notice.setVisible(show)
+            if report:
+                self._set_report_summary(report)
+        self.auto_shape.setVisible(visible and not show)
+        self.auto_shape.label.setText("塑形设定" if guarded else "塑形力度")
 
     def _auto_configure(self,*_):
         if not hasattr(self,"tiles_area"):
@@ -794,7 +842,7 @@ class Directions:
         self.keep_color.setVisible(face and full and studio and on)
         self.dir_reset.setVisible(self._auto_current())
         self.balanced_strength.setVisible(full)
-        self.auto_shape.setVisible(tab=="shape" or (full and face and on))
+        self._shape_controls(tab=="shape" or (full and face and on))
         self.auto_paint.setVisible(tab=="makeup" or (full and self.more_options.isChecked() and face and studio))
         self.auto_shape.setEnabled(face and (on or subset))
         self.auto_paint.setEnabled(face and (on or subset) and not (full and self.keep_color.isChecked()))
@@ -824,10 +872,13 @@ class Directions:
         self.auto_makeup.setEnabled(studio and on and face and (neutral or not self.keep_color.isChecked()))
         self.just_person.setVisible(face)
         self.just_person.setEnabled(studio and face)
-        self.balanced_button.setEnabled(self.balanced_strength.number.value()>0 and (wants or any(
-            w.isChecked() and w.isEnabled() for k,w in self.auto_checks.items() if k!="all_people")))
         rollback=self._auto_current() and self._last_auto[4]==self._choices()
+        review=not rollback and self._outside_recommendation()
+        applicable=self.balanced_strength.number.value()>0 and (wants or any(
+            w.isChecked() and w.isEnabled() for k,w in self.auto_checks.items() if k!="all_people"))
+        self.balanced_button.setEnabled(rollback or review or applicable)
         self.balanced_button.setText("分项微调" if rollback else
+                                     "返回推荐" if review else
                                      "自动调光" if full and self.doc and not face else
                                      "应用推荐" if full and available and self._follow_subject else "一键精修")
         glyph="tune" if rollback else "inspect"
@@ -836,6 +887,7 @@ class Directions:
             self.balanced_button.setProperty("glyph",glyph)
         self.balanced_button.setAccessibleName(self.balanced_button.text())
         self.balanced_button.setToolTip("按肤质、五官、妆容等分组微调，拖动查看前后差别。" if rollback else
+                                       "返回推荐预览，不改变照片。点击缩略图可直接应用当前组的风格。" if review else
                                        "按当前设置分析原片，生成可修改的参数。")
         self._update_selection()
         self._queue_directions()
@@ -897,8 +949,10 @@ class Directions:
             detail="组合    "+form+"   ·   "+(palette.name if palette else "无附加妆感")
         if tab=="shape" and self.outline_only.isChecked():
             detail="只改 V 形轮廓、下巴宽度和下巴长度。"
-        if tab in ("full","makeup") and self._browse.get(tab,"default")!="default" and selected not in {t.identity for t in self.tiles}:
-            detail="点击卡片试用这一组。当前照片保持原有调整。"
+        browsing=tab in ("full","makeup") and selected not in {t.identity for t in self.tiles}
+        if browsing and self._browse.get(tab,"default")!="default":
+            current=TILES[tab].get(active)
+            detail=("当前 "+current[0]+"。 " if current else "")+"点击缩略图应用这一组的风格。"
         self.dir_description.setText(detail)
         self.dir_description.setToolTip(detail)
         status="   ·   已应用" if active else "   ·   待选" if self.portrait.get("face") and not self.tiles_area.isHidden() else ""
@@ -911,6 +965,8 @@ class Directions:
             title="已应用" if active else "已组合" if binding else "人像风格"
         if self._mixed() and tab=="full" and active:
             title="已微调"
+        if self._outside_recommendation():
+            title="浏览风格"
         if tab=="full" and self.doc and not self.portrait.get("face"):
             title="全图调整"
         self.dir_status.setText("精修范围" if tab=="full" and self.more_options.isChecked() else title)
@@ -1022,6 +1078,10 @@ class Directions:
     def run_direction(self):
         if self._auto_current() and self._last_auto[4]==self._choices():
             self.adjust_direction()
+        elif self._outside_recommendation():
+            self.more_options.setChecked(False)
+            self.switch_collection("default")
+            self.tabs.widget(2).verticalScrollBar().setValue(0)
         else:
             self.apply_auto()
 

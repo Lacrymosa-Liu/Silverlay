@@ -326,6 +326,50 @@ def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(
     assert w.person_bar.isVisible() and w.tiles_area.isVisible()
 
 
+def test_browsing_another_style_collection_and_inspecting_a_guarded_setting_never_edits(studio, tmp_path):
+    w = studio
+    source = tmp_path / "portrait.png"
+    portrait_fixture(source)
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    choices, original = w._choices(), w.signature()
+    recommended = [t.identity for t in w.tiles]
+    other = "women" if w._style_route.family == "men" else "men"
+    click(w.collections[other])
+    assert [t.identity for t in w.tiles] != recommended
+    assert w.balanced_button.text() == "返回推荐"
+    click(w.more_options)
+    assert w.tiles_area.isHidden()
+    click(w.balanced_button)
+    assert w.tiles_area.isVisible() and w.collections["default"].isChecked()
+    assert w.balanced_button.text() == "应用推荐"
+    assert [t.identity for t in w.tiles] == recommended
+    assert w.signature() == original and w.history_index == 0 and w._choices() == choices
+
+    click(w.balanced_button)
+    settle(w)
+    # Exercise the presentation independently of changes to pose thresholds.
+    report = w.last_report[w.current_path]
+    report["measurements"].update(portrait_available=True, shape_ok=False, width_proxy=178, cut_face=True)
+    w.update_report()
+    assert w.auto_shape.isHidden() and w.shape_notice.isVisible()
+    assert "保留原比例" in w.shape_reason.text() and "保留原比例" not in w.auto_report.text()
+    edited, applied = w.signature(), w._choices()
+    assert edited != original and applied["shape"] == choices["shape"] > 0
+    click(w.shape_setting)
+    assert w.auto_shape.isVisible() and w.shape_notice.isHidden()
+    assert "保留原比例" in w.auto_report.text()
+    assert w.signature() == edited and w.history_index == 1 and w._choices() == applied
+    click(w.undo_button)
+    settle(w)
+    assert w.signature() == original and w.auto_shape.isVisible() and w.shape_notice.isHidden()
+    click(w.redo_button)
+    settle(w)
+    assert w.shape_notice.isVisible() and w.signature() == edited
+
+
 def test_tall_contact_sheet_keeps_the_same_edit_and_promotes_the_existing_previews(studio, tmp_path):
     from PySide6.QtCore import QPoint
 
