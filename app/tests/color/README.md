@@ -455,3 +455,31 @@ Re-running the 22 development, four RAW, five scene and six sensor cases
 and checking `audit.py ../single ../parallel --same adaptive` matched
 all 222 8-bit sRGB grade outputs to 733a80d. Also checked paired crops
 of the flash portrait, grey beard and blue window light visually.
+
+## Single-frame RAW portraits
+
+The mobile, daylight and mobile_check records are from Samuel W. Hasinoff
+et al., [HDR+ burst photography dataset](https://hdrplusdata.org/dataset.html),
+20171106 curated subset. The source files are separately licensed
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+For each selected burst use only the unmodified, unmerged camera frame
+`payload_N000.dng` identified by its URL and SHA-256. Keep the source and
+test edits offline. Retain attribution, note the changes and apply the
+photo licence to adapted images if shared. No code, processed photos or
+camera profiles from HDR+ ship with the application. No model releases
+or publicity rights are implied.
+
+    python app/tests/color/matrix.py ../input ../mobile-base --app ../base/app --split mobile --sets balance film legacy film_meter
+    python app/tests/color/matrix.py ../input ../mobile-new --split mobile --sets balance adaptive film legacy film_meter
+    python app/tests/color/audit.py ../mobile-base ../mobile-new --same film legacy
+
+Repeat with `--split daylight`. The first twelve captures include sunset,
+rocky terrain, a bright city overlook, indoor tungsten, direct side light,
+a night plaza and blue hour. All 72 stock and 192 existing digital outputs
+matched b899d9a at 5986df8. On single-frame DNGs with a bright environment
+and a subject in shade (hp008, hp009, hp049, hp102), the subject stayed
+dark. Compared to a manual +1.6 EV reference with shoulder 46, this
+preserved sky and bright buildings but left room for fill. Raising the
+night plaza equally brightened noise and the already lit subjects. The
+four other bursts in `mobile_check` share a source prefix not used in
+the first twelve. Reserve their RAW processing for a separate check.

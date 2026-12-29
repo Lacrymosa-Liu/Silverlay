@@ -30,7 +30,8 @@ def arguments(*, charts=False):
     if charts:
         parser.add_argument("--split", choices=("chart", "proof"), default="chart")
     else:
-        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor", "chart", "proof"), default="dev")
+        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
+                                              "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
                                                           "adaptive", "film_meter", "finish"),
                             default=["balance", "film", "reference"])
