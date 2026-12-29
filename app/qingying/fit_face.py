@@ -92,6 +92,16 @@ def _frame(face,width,height):
     return p,basis,w,h
 
 
+def _iris_shape(pts, i):
+    """Relative diameters and shear, independent of size or roll."""
+    x = pts[i]-pts[i+2]
+    y = pts[i+1]-pts[i+3]
+    a, b = math.hypot(*x), math.hypot(*y)
+    if min(a, b) < 1.:
+        return 0., 0.
+    return math.log(a/b), float(x @ y)/(a*b)
+
+
 def _measure(pts,basis,fw,fh):
     """Widths are projected on the photographed eye line, not canvas x."""
     x,y=(pts@basis.T).T
@@ -115,6 +125,8 @@ def _measure(pts,basis,fw,fh):
         (x[152]-(x[61]+x[291])*.5)/fw,
         (x[1]-(x[133]+x[362])*.5)/fw,
         (x[61]+x[291]-x[133]-x[362])*.5/fw,
+        # Preserve each photographed iris, including off-axis projection.
+        *_iris_shape(pts,469), *_iris_shape(pts,474),
     ],np.float64)
 
 
@@ -134,22 +146,32 @@ _POLICIES={
 # differences protect expression and do not force anatomical symmetry.
 _TOL=np.array([.008,.006,.007,.009,.009,.007,.008,.006,.006,
                .009,.004,.006,.003,.0021,.0038,.0026,.004,.0037,.0028,.002,
-               .002,.0025,.002,.004,.003,.0038])
+               .002,.0025,.002,.004,.003,.0038,.012,.016,.012,.016])
 _ACTIVE=("face_width","face_slim","v_face","jaw_width","chin_width","cheekbone_width",
          "temple_width","facial_lift","face_length","chin_length",
          "eye_size","eye_width","eye_height","eye_spacing","nose_width","nose_size",
-         "nose_length","mouth_width","lip_size")
+         "nose_length","mouth_width","lip_size","eye_outer","eye_inner","lower_lid")
 # Keep all magnitudes in plausible editable ranges even if two operators
 # have almost identical derivatives, e.g. face_width and face_slim.
-_LO=np.array([-38,0,-9,-38,-38,-35,-12,0,-32,-61,0,-22,-30,-26,-45,-29,-29,-23,-5],float)
-_HI=np.array([10,48,74,23,34,15,36,68,20,25,47,48,39,22,8,10,19,24,35],float)
-_PRIOR=np.array([11,18,25,17,24,15,15,19,14,22,15,20,18,12,17,15,14,15,11],float)
+_LO=np.array([-38,0,-9,-38,-38,-35,-12,0,-32,-61,0,-22,-30,-26,-45,-29,-29,-23,-5,-6,-6,-8],float)
+_HI=np.array([10,48,74,23,34,15,36,68,20,25,47,48,39,22,8,10,19,24,35,39,26,32],float)
+_PRIOR=np.array([11,18,25,17,24,15,15,19,14,22,15,20,18,12,17,15,14,15,11,15,12,13],float)
 _NAMES=("temples","upper","cheek","mid","lower","jaw","angle","chin","point",
         "height","chin_length","lower_length","eyes","lid","spacing","nose","nose_length",
-        "mouth","lip","smile","mouth_skew","eye_skew","lid_skew","chin_skew","nose_skew","lip_skew")
+        "mouth","lip","smile","mouth_skew","eye_skew","lid_skew","chin_skew","nose_skew","lip_skew",
+        "iris_ratio_left","iris_shear_left","iris_ratio_right","iris_shear_right")
 
 
-def _goal(ori,aspect,style,stats,gain,policy=None):
+def _breadth(direction):
+    """Limits for the selected treatment, never an estimate of identity."""
+    if direction.startswith("m_"):
+        return (.013, .024 if direction == "m_pop" else .018)
+    if direction in ("adaptive", "neutral", "natural_general", "original"):
+        return (.012, .018)
+    return (.034, .055)
+
+
+def _goal(ori,aspect,style,stats,gain,policy=None,*,direction=""):
     side,lower,point,lift,eye,opening,bridge,nose,short,full=_POLICIES[style]
     jaw_factor,eye_factor,nose_factor,expression_factor,lift_factor=policy or (1.,)*5
     # These smooth bands temper ratios only where the *direction* is useful.
@@ -168,7 +190,8 @@ def _goal(ori,aspect,style,stats,gain,policy=None):
     nose_room=_smooth(.205,.27,ori[15])
     nose_len=_smooth(.276,.341,ori[16])
     wide_mouth=_smooth(.352,.453,ori[17])
-    smile=max(wide_mouth,_smooth(.066,.26,stats.get("smile_gap",0.)))
+    opening_hint=_smooth(.06,.23,stats.get("smile_gap",0.))
+    smile=max(wide_mouth*(.56+.44*opening_hint),opening_hint)
     yaw=_smooth(.14,.47,stats["yaw_proxy"])
     delta=np.zeros_like(ori)
     # Preserve the smile: a naturally wider lower face during laughter is
@@ -201,6 +224,11 @@ def _goal(ori,aspect,style,stats,gain,policy=None):
         # The cat-eye direction keeps cheekbones defined. Contrast comes
         # from the eye tails and the transition just below the zygoma.
         delta[2]*=.42
+    head_limit, jaw_limit = _breadth(direction)
+    # Budget the *combined* movement of adjacent fields. A requested
+    # tapered jaw on a full lower face has more room than on a narrow one.
+    delta[:3] = np.clip(delta[:3], -head_limit, head_limit)
+    delta[3:7] = np.clip(delta[3:7], -jaw_limit*ori[3:7], jaw_limit*ori[3:7])
     # Shift only a small portion of the chin to keep the lower-lip groove.
     vertical=(.55*long_chin+.45*long_lower)
     if short>=0:
@@ -214,31 +242,30 @@ def _goal(ori,aspect,style,stats,gain,policy=None):
     if style=="long":
         h_change=.024*compact
     delta[9:12]=[lower_change+h_change,.78*lower_change+.12*h_change,lower_change+.34*h_change]
-    # Control the opening relative to the person's actual eye, and reduce
-    # central enlargement for an already open eye or an expressive squint.
-    delta[12]=eye*(.0036+.014*eye_room)*eye_factor
-    lid=(.002+.0095*lid_room)*opening if opening>0 else .012*(1.-lid_room)*opening
-    is_squint=_smooth(.11,.245,open_ratio)
-    delta[13]=lid*eye_factor*(1.-.68*smile)*is_squint
-    if style=="wing":
-        delta[12]+=.0048*eye_factor*(1.-.45*smile)
-        delta[13]-=.0015*eye_factor*(1.-lid_room)
-    delta[14]=np.clip((.250-ori[14])*.21,-.006,.006)*eye_factor
-    if style=="round":
-        delta[14]+=.004*eye_factor
-    if style in ("wing","strong"):
-        delta[14]-=.003*eye_factor
-    delta[15]=-nose*(.003+.018*nose_room)*nose_factor
-    delta[16]=(-.009*nose_len*bridge-(.009 if style=="round" else .0))*nose_factor
-    # Do not impose a new mouth on a broad smile.
-    delta[17]=(.008 if style=="strong" else -.006 if style=="round" else -.001)*(1.-smile)
-    delta[17]*=expression_factor
-    delta[18]=.010*full*(1.-_smooth(.115,.159,ori[18]))*(1.-smile)*expression_factor
+    # A change measured relative to the whole head can be barely visible
+    # on a wide eye or disproportionate on a small nose. Target fractions
+    # of each original span, then solve for the interacting sliders.
+    delta[12] = ori[12]*(.079+.014*eye_room)*(.86+.18*eye)*eye_factor
+    aperture = _smooth(.11,.245,open_ratio)
+    lid = (.065+.042*opening)*(.79+.21*lid_room)*aperture
+    delta[13] = ori[13]*lid*eye_factor*(1.-.38*smile)
+    # Opening both eyes moves their inner corners. Keep the eye centres
+    # near their original locations instead of pushing them apart.
+    position = np.clip((.250-ori[14])*.11,-.003,.003)
+    delta[14] = -.79*delta[12]+position*eye_factor
+    delta[15] = -ori[15]*(.054+.021*nose_room)*(.85+.16*nose)*nose_factor
+    delta[16] = -ori[16]*(.009+.020*nose_len*bridge+(.013 if style=="round" else 0.))*nose_factor
+    # Keep a broad smile, and preserve the opening between the lips.
+    width = {"strong":.025,"round":-.024,"wing":.017,"long":.009}.get(style,-.018)
+    delta[17] = ori[17]*width*(1.-smile)*expression_factor
+    fullness = (.048+.026*full)*(1.-.48*_smooth(.115,.159,ori[18]))
+    delta[18] = ori[18]*fullness*(1.-.78*smile)*expression_factor
     delta[9:12]*=expression_factor
     delta[:12]*=1.-.45*yaw
     delta[12:20]*=1.-.21*yaw
     return ori+delta*gain,dict(broad=width_room,compact=compact,narrow_chin=1.-chin_room,
-                             eyes=eye_room,mouth=smile,yaw=yaw,lower=vertical,nose=nose_room)
+                             eyes=eye_room,mouth=smile,yaw=yaw,lower=vertical,nose=nose_room,
+                             head_limit=head_limit,jaw_limit=jaw_limit)
 
 
 # Reuse a local derivative across six look thumbnails and strength drags.
@@ -302,6 +329,7 @@ def _guard(old,after,basis,fw,fh,demand,stats,form):
         b=fn(q)
         return abs(b-a)/max(l,abs(a))/s
     jaw_room=(.067+.025*width_room-.013*narrow)*(1.-.34*smile)*(1.-.40*contact)
+    jaw_room=min(jaw_room,demand["jaw_limit"])
     limits={
         "jaw":max(rel(.4*fw,jaw_room,lambda a:a[j,0]-a[i,0])
                   for i,j in ((58,288),(172,397),(136,365))),
@@ -312,12 +340,13 @@ def _guard(old,after,basis,fw,fh,demand,stats,form):
                     rel(.05*fh,.09,lambda a:a[17,1]-a[0,1])),
         "open":max(rel(.042*fw,.116-.040*smile,lambda a:a[j,1]-a[i,1])
                    for i,j in ((159,145),(386,374))),
-        "eyes":max(rel(.145*fw,.083,lambda a:a[j,0]-a[i,0])
+        "eyes":max(rel(.145*fw,.098,lambda a:a[j,0]-a[i,0])
                    for i,j in ((33,133),(362,263))),
-        "nose":rel(.18*fw,.070,lambda a:a[327,0]-a[98,0]),
+        "nose":rel(.18*fw,.078,lambda a:a[327,0]-a[98,0]),
         "balance":abs((q[172,0]+q[397,0]-2*q[1,0])-
                       (p[172,0]+p[397,0]-2*p[1,0]))/fw/.026,
-        "head":rel(.75*fw,.049,lambda a:a[454,0]-a[234,0]),
+        "head":max(rel(.75*fw,demand["head_limit"],lambda a:a[j,0]-a[i,0])
+                   for i,j in ((234,454),(93,323))),
     }
     return {k:float(v) for k,v in limits.items()}
 
@@ -357,13 +386,23 @@ def fit(face,width,height,form,stats,amount,policy=None):
     contact=stats.get("contour_contact",0.)
     fingers=stats.get("hand_jaw",0.)
     chin_block=max(stats.get("chin_contact",0.),.65*fingers)
+    # Separate feature definition from jaw taper. Even the restrained
+    # directions have a usable eye/nose range when the user asks for it.
+    direction=stats.get("fit_direction","")
+    head_limit,_=_breadth(direction)
+    if head_limit<.02:
+        jaw_factor=min(jaw_factor,.40 if direction=="m_pop" else .30)
+    eye_factor=.56+.44*eye_factor
+    nose_factor=.55+.45*nose_factor
+    expression_factor=.46+.54*expression_factor
     jaw_factor*=1.-.54*tilt
     eye_factor*=(1.-.43*tilt)*(.51+.49*eye_room)
     expression_factor*=1.-.64*tilt
     nose_factor*=1.-.61*tilt
     frontal=(1.-_smooth(.18,.42,stats["yaw_proxy"]))*(1.-.53*contact)*(1.-tilt)
     target,bands=_goal(ori,fh/fw,form,stats,gain,
-                     (jaw_factor*(1.-.60*contact),eye_factor,nose_factor,expression_factor,lift_factor))
+                     (jaw_factor*(1.-.60*contact),eye_factor,nose_factor,expression_factor,lift_factor),
+                     direction=direction)
     initial=beauty.form_patch(form,stats,amount)
     # Independent parameters not part of the ratio solver can still move
     # measured anatomy. Probe them first and subtract that response.
@@ -405,6 +444,8 @@ def fit(face,width,height,form,stats,amount,policy=None):
         expression_factor*(1.-.83*bands["mouth"]))
     mod("face_length chin_length forehead_height",expression_factor)
     mod("temple_width forehead_width",jaw_factor*(1.-.52*contact))
+    if head_limit<.02:
+        mod("upper_lip lower_lip eye_tilt eye_outer eye_inner brow_angle",.68)
     for k,v in prior.items():
         prior[k]=float(np.clip(v,-100.,100.))
     static={k:v for k,v in prior.items() if k not in _ACTIVE}
@@ -451,7 +492,7 @@ def fit(face,width,height,form,stats,amount,policy=None):
                 limited.update(k for k in labels.split() if bounds[k]>1.)
                 for k in keys.split():
                     values[k]*=.95/peak
-        cap("jaw chin head balance","v_face face_slim jaw_width chin_width face_width cheekbone_width facial_lift")
+        cap("jaw chin head balance","v_face face_slim jaw_width chin_width face_width cheekbone_width facial_lift temple_width")
         cap("chin","chin_length face_length")
         cap("eyes open","eye_size eye_height eye_width lower_lid eye_tilt eye_inner eye_outer")
         cap("smile","mouth_width mouth_vertical upper_lip lower_lip lip_size jaw_width")

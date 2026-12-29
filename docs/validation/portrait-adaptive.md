@@ -314,3 +314,42 @@ ratio on 23 of 82 active primary faces at 98. The three-axis portrait
 test (width, aperture and iris shape) catches issues not evident in
 width alone. The measurement tests plus the jaw integration cases
 passed 21 tests.
+
+### Fit the measured features once
+
+The shape solver now targets changes relative to the observed eye,
+nasal and oral spans. Stronger directions have more room for taper.
+Men’s, adaptive and original directions use smaller joint head and jaw
+budgets. A style is a treatment choice. It does not supply an anatomical
+target or determine who is in the photo. Fixed scene and per-photo
+routing retain their separate contracts. The Natural lighting pass
+can no longer overwrite a successful mesh solve or reactivate a rejected
+one. Shape zero, per-side trims and explicit controls remain independent.
+
+The solver also monitors both iris axes and shear, and can use eye
+corners and the lower lid independently. Short brow-to-lid intervals
+limit brow support. Before this last change one synthetic high-glam
+case exceeded the iris test. The focused geometry, target and studio
+tests passed all 260 cases after the change.
+
+The following engineering comparison reuses the original 82 active
+primary meshes, analysis measurements at 1100 px, and source guidance
+at 896 px. It isolates geometry at 74 and keeps original eligibility
+fixed. Values are medians measured on the actual sampling grid.
+
+|Chosen direction|Photos|Eye width|Aperture|Alar width|Jaw width|Iris strain|
+|---|---:|---:|---:|---:|---:|---:|
+|Men|31|+3.84%|+3.80%|−3.24%|−0.43%|0.11%|
+|Women|41|+5.33%|+5.50%|−3.61%|−1.23%|0.40%|
+|Adaptive|10|+3.28%|+3.73%|−2.41%|−0.02%|0.24%|
+
+No jaw moved by over 6%. Maximum iris strain at 98 was 1.68%. Two
+eye changes and three nose changes were below 1% at 74. This leaves
+out the 63 rejected primary faces and 5 missed photos.
+
+During calibration a separate desktop run with all default Cover
+groups on a 961×1440 seated portrait yielded +1.93/+5.64/+7.49% eye
+width and −0.92/−3.31/−4.48% alar width at 25/74/98. The manual −70
+nose adjustment after 98 produced −9.44%. The three automatic exports
+matched actual MCP stdio exports exactly. This run preceded the iris
+constraint, so it is not a final-build comparison.

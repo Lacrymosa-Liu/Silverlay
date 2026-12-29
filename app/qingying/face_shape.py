@@ -121,11 +121,17 @@ def detail_fields(face, values, width: int, height: int):
         brow = np.mean(pts[([70, 63, 105, 66, 107], [336, 296, 334, 293, 300])[i]], axis=0)
         if (eye - brow) @ down < .12 * ew or np.linalg.norm(eye - brow) > 1.25 * ew:
             brow = eye - down * (.46 * ew)
-        brow_radii = (ew * 1.0, ew * .44)
-        shift(brow, brow_radii, down * (.098 * ew * v("brow_height")) +
-              horiz * (sign * ew * .102 * v("brow_spacing")))
+        # A short brow-to-lid interval must not turn a brow rotation into
+        # a shear across the iris. Limit both extent and travel together.
+        upper = (159, 386)[i]
+        clearance = float((pts[upper] - brow) @ down)
+        depth = np.clip(clearance, .18 * ew, .44 * ew)
+        room = min(1., depth / (.32 * ew))
+        brow_radii = (ew, depth)
+        shift(brow, brow_radii, room * (down * (.098 * ew * v("brow_height")) +
+              horiz * (sign * ew * .102 * v("brow_spacing"))))
         if v("brow_angle"):
-            add(brow, brow_radii, "rotate", (-sign * radians(6) * v("brow_angle"), 0), .55)
+            add(brow, brow_radii, "rotate", (-sign * radians(6) * v("brow_angle") * room, 0), .55)
 
     def value(key):
         return values.get(key, 0.) / 100.

@@ -308,7 +308,8 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
             and (scope in ("shape","outline") or (scope=="full" and include_face and intent in commercial.INTENTS))):
         from .fit_face import fit,outline
         solve=outline if scope=="outline" else fit
-        fitted,fit_summary=solve(face,proxy.width,proxy.height,form,stats,shape,profile.morph)
+        context={**stats,"fit_direction":selected}
+        fitted,fit_summary=solve(face,proxy.width,proxy.height,form,context,shape,profile.morph)
         if not fit_summary["applied"]:
             stats["shape_ok"]=False
     a = strength/85.
@@ -473,19 +474,13 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     if intent=="natural" and strength and stats and include_face:
         from .natural_finish import polish,artistic_finish,finish_harmony
         polish(proposal,stats,selected,strength,makeup)
-        shaped=artistic_finish(proposal,stats,selected,style_id,form,strength,shape,
-                               makeup=makeup,include_light=include_light,include_scene=include_scene,
-                               makeup_strength=makeup_strength)
+        # The photographed mesh has already been solved (or rejected).
+        # Apply the finishing light and surface without a second taper.
+        artistic_finish(proposal,stats,selected,style_id,form,strength,0.,
+                        makeup=makeup,include_light=include_light,include_scene=include_scene,
+                        makeup_strength=makeup_strength)
         finish_harmony(proposal,stats,selected,style_id,strength,include_light=include_light,
                        include_scene=include_scene,makeup=makeup)
-        if shaped:
-            stats["shape_ok"]=True
-            from .fit_face import predicted
-            measured=predicted(face,proxy.width,proxy.height,{},proposal)
-            fit_summary={"applied":True,"reason":"按上镜方向精细塑形","artistic":True}
-            if measured is not None:
-                fit_summary["predicted_delta_pct"]=measured
-            warnings=[notice for notice in warnings if not notice.endswith("已保留原比例")]
     if intent=="natural" and include_hair and strength and face and stats and scope=="full":
         from .hair_auto import plan as plan_hair
         from .commercial import scene_stats
