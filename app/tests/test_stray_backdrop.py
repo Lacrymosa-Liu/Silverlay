@@ -47,3 +47,26 @@ def test_partial_joint_requires_aligned_grid_away_from_the_subject(angle, sign):
     assert not veto(joint)
     assert not veto(grid, distance=far*.1)
     assert not veto(grid, backdrop=bg//2)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_taut_end_at_a_junction_requires_two_crossing_arms(sign):
+    y, x = np.mgrid[-190:191, -190:191].astype(np.float32)
+    t = np.arange(-110., 26., dtype=np.float32)
+    q = np.column_stack((t+190., 190.+.14*np.maximum(0., t)))
+    distance = 115.+x
+    bg = np.full(x.shape, 245, np.uint8)
+    # The supporting bar intersects at 120 degrees. The last 25 px
+    # of the cable change direction, where a global line fit would fail.
+    bar = sign*17.*np.exp(-.5*((x*.866+y*.5)/1.2)**2)
+    cable = 155.-sign*18.*np.exp(-.5*(y-.14*np.maximum(0., x))**2)
+
+    def veto(gray, points=q):
+        return stray_backdrop._junction(gray, distance, bg, points, sign, 18.)
+
+    assert veto(cable-bar)
+    assert veto(cable-bar, q[::-1])
+    assert not veto(cable-bar*(y > 0))
+    curved = q.copy()
+    curved[:, 1] += 7.*np.sin(t/18.)
+    assert not veto(cable-bar, curved)

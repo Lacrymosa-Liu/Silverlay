@@ -5,6 +5,41 @@ import cv2
 import numpy as np
 
 
+def _junction(gray, distance, background, points, sign, contrast):
+    """A taut line can bend at a knot and terminate on a transverse bar."""
+    if len(points) < 72:
+        return False
+    x, y = np.rint(points[[0, -1]]).astype(int).T
+    if distance[y[0], x[0]] < distance[y[1], x[1]]:
+        points = points[::-1]
+    near = points[int(.4*len(points)):]
+    u, v, a, b = cv2.fitLine(near, cv2.DIST_L2, 0., .01, .01).ravel()
+    across = (near[:, 0]-a)*v-(near[:, 1]-b)*u
+    if np.mean(across*across) > .30**2:
+        return False
+    # Test both arms of an intersecting line away from the junction.
+    # A single branch, a parallel lock or one high peak cannot qualify.
+    tips = points[:min(91, int(.45*len(points))+1):3]
+    angles = np.arctan2(v, u)+np.deg2rad(np.arange(21, 162, 3, dtype=np.float32))
+    axes = np.column_stack((np.cos(angles), np.sin(angles)))
+    perpendicular = axes[:, ::-1]*np.float32([1., -1.])
+    step = np.arange(8., 83., 2., dtype=np.float32)
+    along = np.r_[-step[::-1], step]
+    xy = tips[:, None, None]+axes[None, :, None]*along[None, :, None]
+
+    def sample(image, offset=0.):
+        loc = xy+offset*perpendicular[None, :, None]
+        values = cv2.remap(image, loc.reshape(-1, len(along), 2), None, cv2.INTER_LINEAR)
+        return values.reshape(xy.shape[:3])
+
+    left, mid, right = sample(gray, -3.), sample(gray), sample(gray, 3.)
+    peak = sign*(.5*(left+right)-mid)
+    hit = ((peak > .18*contrast) & (peak-.26*abs(left-right) > max(1.7, .125*contrast)) &
+           (sample(background) > 202))
+    first, second = np.split(hit, 2, axis=2)
+    return np.any((first.mean(2) > .56) & (second.mean(2) > .56))
+
+
 def _crossbars(strip, clear):
     """Look for transverse joints around a short upright in a regular grid."""
     clear = cv2.erode(clear.astype(np.uint8), np.ones((11, 11), np.uint8)) != 0
@@ -31,6 +66,8 @@ def continues(gray, distance, background, span, points, sign, contrast):
     grow out of the head. A wire can have gaps where the light changes.
     Neither should be cut off at an arbitrary distance from the hair mask.
     """
+    if _junction(gray, distance, background, points, sign, contrast):
+        return True
     trim = len(points)//6
     u, v, x, y = cv2.fitLine(points[trim:-trim], cv2.DIST_HUBER, 1.8, .02, .01).ravel()
     dx, dy = (points-[x, y]).T
