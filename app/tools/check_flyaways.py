@@ -1,0 +1,202 @@
+"""Offline photo checks for flyaway repair. Inputs and all crops stay local."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+
+APP = Path(__file__).resolve().parents[1]
+DATA = APP.parent / 'docs' / 'validation' / 'flyaways'
+# Explicit PYTHONPATH lets one checker evaluate an unmodified baseline worktree.
+sys.path.append(str(APP))
+
+from qingying import batch, engine, hair, hair_candidates, hair_masks, model_runtime, stray_auto, stray_skin
+
+
+def _crop(pts, width, height):
+    low = np.maximum(0, np.floor(pts.min(axis=0) - 30)).astype(int)
+    high = np.minimum([width, height], np.ceil(pts.max(axis=0) + 31)).astype(int)
+    return np.s_[low[1]:high[1], low[0]:high[0]]
+
+
+def _agreement(original, edited, reference, selected):
+    # Score only what the marked stroke visibly corrected. Extra edits elsewhere
+    # are audited independently, so selecting a very broad area cannot help.
+    delta = abs(reference - original)
+    active = selected & (delta.max(axis=2) > 2 / 255)
+    if not active.any():
+        return None
+    error = abs(edited[active] - reference[active]).sum()
+    return round(float(1 - error / delta[active].sum()), 4)
+
+
+def _selected(shape, crop, stroke):
+    """Keep other marked strands in the same crop out of this strand's score."""
+    bounds, coverage, _ = hair._stroke_coverage(
+        shape, np.array(stroke['points'], np.float32), stroke['radius'])
+    x0, y0, x1, y1 = bounds
+    y, x = crop
+    out = np.zeros((y.stop - y.start, x.stop - x.start), bool)
+    left, right = max(x.start, x0), min(x.stop, x1)
+    top, bottom = max(y.start, y0), min(y.stop, y1)
+    out[top-y.start:bottom-y.start, left-x.start:right-x.start] = (
+        coverage[top-y0:bottom-y0, left-x0:right-x0] > 0)
+    return out
+
+
+def _changed(before, after):
+    # Do not allocate another 3-channel float image on a camera-sized source.
+    result = np.empty(before.shape[:2], bool)
+    for start in range(0, len(before), 384):
+        s = slice(start, start + 384)
+        result[s] = abs(after[s] - before[s]).max(axis=2) > 2 / 255
+    return result
+
+
+def _score(key, photo, marks, args):
+    source = engine.load_document(photo)
+    doc = engine.prepare_preview(source, args.edge) if args.edge else source
+    faces = batch._detect(source)
+    result = dict(id=key, faces=len(faces), size=[doc.width, doc.height])
+    if not faces:
+        return result
+    selected, others = faces[0], faces[1:]
+    state = dict(face=selected, people=[dict(face=f, params={}, strokes=[]) for f in others])
+    for name, module in (('person', stray_skin), ('background', stray_auto)):
+        result[name] = module.inspect(doc, selected, others)['status']
+
+    before = engine.render(doc, {})
+    params = dict(hair_stray_face=args.strength, hair_stray_background=args.strength)
+    after = engine.render(doc, params, portrait_state=state)
+    changed = _changed(before, after)
+    result['changed'] = int(changed.sum())
+    protected, status = hair_masks.face_protect_mask(changed.shape, faces)
+    result['features'] = int(changed[protected > 0].sum()) if status == 'ok' else None
+    scale = np.asarray([doc.width / source.width, doc.height / source.height])
+    result['keep'] = {}
+    result['proposals_on_keep'] = {}
+    for name, rect in marks.get('keep', []):
+        x0, y0, x1, y1 = np.rint(rect * np.tile(scale, 2)).astype(int)
+        if not (0 <= x0 < x1 <= doc.width and 0 <= y0 < y1 <= doc.height):
+            raise ValueError(f'{key} {name} outside frame')
+        result['keep'][name] = int(changed[y0:y1, x0:x1].sum())
+        if (x1-x0)*(y1-y0) <= 1_000_000:
+            items = hair_candidates.propose_strokes(
+                before, (x0, y0, x1, y1), doc.alpha, protected, polarity='both')
+            result['proposals_on_keep'][name] = len(items)
+    if args.crops:
+        # A locator, never an aesthetic comparison. The PNG crops below are
+        # unannotated and include only the renderer's actual output pixels.
+        magnification = min(1., 2200. / max(changed.shape))
+        scaled = cv2.resize(before, None, fx=magnification, fy=magnification, interpolation=cv2.INTER_AREA)
+        locator = np.rint(scaled * 255).astype(np.uint8)
+        edits = cv2.resize(changed.astype(np.float32), locator.shape[1::-1], interpolation=cv2.INTER_AREA)
+        locator[cv2.dilate(edits, np.ones((5, 5), np.uint8)) > 0] = [255, 0, 90]
+        _save(args.out / f'{key}-map.png', locator)
+        del locator, edits, scaled
+    del protected
+    lines = marks.get('remove', [])
+    if not lines:
+        return result
+
+    strokes = []
+    for _, _, radius, points in lines:
+        pts = np.asarray(points) / [source.width - 1, source.height - 1]
+        strokes.append(dict(points=pts.tolist(), radius=radius/source.width, strength=1.))
+    marked = engine.render(doc, {'hair_cleanup_amount': 100},
+                           portrait_state={**state, 'hair_cleanup': strokes})
+    result['remove'] = {}
+    for (name, polarity, _, _), stroke in zip(lines, strokes):
+        pts = np.array(stroke['points']) * [doc.width-1, doc.height-1]
+        crop = _crop(pts, doc.width, doc.height)
+        a, b, ref = before[crop], after[crop], marked[crop]
+        selected = _selected(changed.shape, crop, stroke)
+        stem = f'{key}-{name}'
+        images = [a]
+        score = dict(polarity=polarity)
+        if args.baseline:
+            with np.load(args.baseline / f'{stem}.npz') as previous:
+                np.testing.assert_array_equal(a, previous['original'])
+                images.append(previous['automatic'])
+                # Hold the reference fixed when testing different renderers.
+                ref = previous['manual']
+                score['previous'] = _agreement(a, images[-1], ref, selected)
+        score['agreement'] = _agreement(a, b, ref, selected)
+        result['remove'][name] = score
+        if args.crops:
+            np.savez_compressed(args.out / f'{stem}.npz', original=a, automatic=b, manual=ref)
+            strip = np.concatenate([*images, b, ref], axis=1)
+            _save(args.out / f'{stem}.png', np.rint(strip * 255).astype(np.uint8))
+    return result
+
+
+def _save(path, rgb):
+    path.write_bytes(cv2.imencode('.png', cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))[1].tobytes())
+
+
+def _summary(rows):
+    valid = [row for row in rows if row['faces']]
+    values = [strand['agreement'] for row in valid for strand in row.get('remove', {}).values()
+              if strand['agreement'] is not None]
+    result = dict(photos=len(rows), analysed=len(valid),
+                  no_face=[row['id'] for row in rows if not row['faces']],
+                  missing_guards=[row['id'] for row in valid if row['features'] is None],
+                  feature_pixels=sum(row['features'] or 0 for row in valid),
+                  strands=len(values), improved=sum(x > 0 for x in values),
+                  mean_agreement=round(float(np.mean(values)), 4) if values else None)
+    for key in ('keep', 'proposals_on_keep'):
+        counts = [n for row in valid for n in row[key].values()]
+        result[key] = dict(boxes=len(counts), touched=sum(n > 0 for n in counts), count=sum(counts))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path, help='Directory of local ID.jpg files')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--split', choices=['dev', 'holdout'], default='dev')
+    parser.add_argument('--ids', nargs='+')
+    parser.add_argument('--edge', type=int, default=0, help='Preview long edge, 0 for native')
+    parser.add_argument('--strength', type=int, default=100, choices=range(101), metavar='0..100')
+    parser.add_argument('--crops', action='store_true', help='Save private inspection images')
+    parser.add_argument('--baseline', type=Path, help='Previous --crops directory at the same size')
+    args = parser.parse_args()
+    if args.edge < 0:
+        parser.error('Preview edge must be positive or zero')
+    marks = json.loads((DATA / 'marks.json').read_text(encoding='utf8'))
+    with (DATA / 'sources.csv').open(encoding='utf8') as f:
+        photos = {r['id']: r for r in csv.DictReader(f) if r['split'] == args.split}
+    ids = args.ids or list(photos)
+    if set(ids) - photos.keys():
+        parser.error('Unknown ID for this split')
+    args.out.mkdir(exist_ok=False, parents=True)
+    print('Engine', Path(engine.__file__).resolve(), flush=True)
+    cv2.setNumThreads(2)
+    rows = []
+    try:
+        with (args.out / 'scores.jsonl').open('w', encoding='utf8') as log:
+            for key in ids:
+                file = args.root / f'{key}.jpg'
+                digest = photos[key]['sha256']
+                if engine.hash_file(file) != digest:
+                    raise ValueError(f'{key} source hash mismatch')
+                result = _score(key, file, marks.get(key, {}), args)
+                if engine.hash_file(file) != digest:
+                    raise ValueError(f'{key} source changed')
+                print(json.dumps(dict(strength=args.strength, **result)), file=log, flush=True)
+                print(key, result.get('changed'), result.get('remove', {}), flush=True)
+                rows.append(result)
+        summary = _summary(rows)
+        print(summary)
+        (args.out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf8')
+    finally:
+        model_runtime.close_all()
+
+
+if __name__ == '__main__':
+    main()

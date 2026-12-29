@@ -1,0 +1,69 @@
+# 去碎发实拍回归
+
+## 样本和判读
+
+[sources.csv](sources.csv) 单独列出每张原片的作者、原始文件页、许可、SHA-256 和分组。
+34 张开发片、35 张保留片在调参前分组，原片哈希互异。均来自 Wikimedia Commons，含不同光线、肤色、
+发色、短发、卷发、迎风造型、眼镜、饰品、格纹、手和砖墙等。来源页的摄影许可独立于代码许可，
+不含肖像代言授权。原片及处理图均留在测试机仓库外。部分照片可能已由摄影师修饰。
+
+[marks.json](marks.json) 记录按 EXIF 方向展开后的原图像素坐标。开发片的 16 段目标线和 63 个
+保留框由开发助手逐图目视选取，沿手描路径在局部找峰、再看原片修点。没有独立人类修图师复核，
+也没有将自动检测结果作为真值。欢迎修图师按同一格式另存、复核。标注稀疏，未标区域不能算负样本。
+
+- `remove` 每项为名称、明暗极性、半径和折线。首选打断视线的离群单丝、跨过皮肤或外套的乱发。
+- `keep` 每项为名称和左、上、右、下边界，右和下不含。保留自然发际线、刘海、卷曲、风吹方向、
+  眉睫、皮肤纹理、表情、褶皱、首饰、缝线和背景结构。允许框内存在需要进一步判读的孤丝。
+- 看全图、相同坐标的原大局部和开关前后。重点找断茬、黑白描边、皮肤发糊、重复纹理、砖缝错位。
+  参考 [Digital Camera World 的发型修饰示例](https://www.digitalcameraworld.com/tutorials/portrait-photography-retouching-workshop-ii-retouch-hair-like-a-pro)
+  和 [Aftershoot 的示例](https://aftershoot.com/blog/how-to-edit-flyaway-hair/)。
+
+## 离线复测
+
+按 [构建说明](../../BUILD.md) 配好依赖与本地模型，用文件页的**原始文件**在仓库外准备
+`$PHOTOS/07.jpg` 等。每张处理前后都会核验摘要。命令从仓库根目录执行，输出目录必须尚不存在。
+保留集用 `--split holdout`，开发时不要用它挑参数。可通过 `--ids` 只测试已备齐的同组样本。
+
+```bash
+git worktree add --detach "$BASE" b899d9abd5ae024f27b568a0deecf615eace9135
+python "$BASE/app/tools/build_pixels.py" --target linux
+python app/tools/build_pixels.py --target linux
+export QINGYING_GPU=0
+check=app/tools/check_flyaways.py
+PYTHONPATH="$BASE/app" python "$check" "$PHOTOS" --out "$RUN/base" --edge 2200 --crops
+PYTHONPATH="$PWD/app" python "$check" "$PHOTOS" --out "$RUN/new" --edge 2200 --crops --baseline "$RUN/base"
+PYTHONPATH="$BASE/app" python "$check" "$PHOTOS" --out "$RUN/base-native" --crops --ids 07 10 23 27 44 46 50 75 80
+PYTHONPATH="$PWD/app" python "$check" "$PHOTOS" --out "$RUN/new-native" --crops --ids 07 10 23 27 44 46 50 75 80 --baseline "$RUN/base-native"
+```
+
+核对启动时的 Engine 路径。基线和待测版需使用相同的输出边长、强度及构建方式。检测用批处理的人脸
+入口，选择第一张脸并保护其余人。以 Silverlay 渲染器输出的浮点 sRGB 比较，关闭其他调整，
+同时开启人物和背景去碎发，默认 100，可用 `--strength 65` 另跑中等强度。无脸列作跳过。
+`--edge` 仅缩放输出，分析仍使用原片。日志包括每片状态和总计，`--crops` 另存私有的变化位置图、
+无标记对照 PNG 和浮点数据。对照从左至右为原图、可选的旧自动结果、新自动结果、描线结果。
+
+描线参考调用同一引擎的 `hair_cleanup_amount=100`。传入基线时锁定旧版描线参考，逐像素核对原图。
+仅对当前笔触覆盖、手动版任一通道改动超过 2/255 的像素计算
+`1 − L1(自动, 描线) / L1(原图, 描线)`，各笔等权。完全吻合为 1，未改为 0，负数表示偏离更远。
+没有可计改动的笔触记为空。该值衡量与指定修饰的接近程度，不能说明被遮挡的实际纹理。
+另计同一阈值下保留框、五官保护区的变动像素，框重叠时可能重复计数。框选候选取双极性，无默认选中，
+超过 100 万像素的框跳过候选检查。框内改动和候选均需目视复核，不直接当成误删率。
+
+## 基线 b899d9a
+
+Linux x86-64，四核 CPU 配额，Python 3.12.14，依赖按 requirements-check.txt 固定，使用本地
+CPU 像素库，MediaPipe 加载 Debian 13 的 libGLESv2。强度 100。
+
+| 检查 | 2200 长边开发片 | 原尺寸有描线的开发片 |
+| --- | ---: | ---: |
+| 检出脸 / 输入 | 29 / 34 | 9 / 9 |
+| 更接近描线的段数 | 9 / 16 | 9 / 16 |
+| 平均接近度 | 0.2541 | 0.2540 |
+| 有改动的保留框 / 计入框数 | 12 / 63 | 6 / 28 |
+| 保留框内变动像素合计 | 2,898 | 5,121 |
+| 保留框内提出的候选 | 52 | 37 |
+| 可核验的五官区改动 | 0 | 0 |
+
+09、63、64、66、69 无脸。67 的近距离截断脸缺少可靠五官保护，单列不计入五官像素。
+原大检查见 07 砖缝和雀斑有误动，预览还见 56 额纹误动，07 深色衣物上的两条亮丝、50 肩头、80 颈部漏掉，
+50 面颊仅修复部分。07 和 09 的基线重跑还覆盖了原片匹配、无脸和局部对照路径。
