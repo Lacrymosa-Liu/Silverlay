@@ -296,7 +296,7 @@ def _read_raw(path: Path, *, proxy_edge: int | None = None, raw_kelvin: int = 0)
         import rawpy
     except ImportError as error:
         raise ValueError("尚未安装 RAW 解码组件 rawpy") from error
-    from .raw_balance import settings, CalibrationError
+    from .raw_balance import settings, CalibrationError, dng_calibration
     try:
         with _open_raw(path, rawpy) as raw:
             # rawpy 0.28 reads dimensions before unpack/demosaic. Remember them
@@ -320,6 +320,8 @@ def _read_raw(path: Path, *, proxy_edge: int | None = None, raw_kelvin: int = 0)
                 "orientation_flip": getattr(sizes, "flip", 0),
             }
             metadata.update(raw_camera_metadata(raw, rawpy))
+            if path.suffix.lower() == ".dng" and "raw_wb_matrix" not in metadata:
+                metadata.update(dng_calibration(path, raw))
             options = settings(metadata, raw_kelvin)
             if xtrans:
                 metadata.update(original_width=width, original_height=height, raw_proxy_method="xtrans_linear")

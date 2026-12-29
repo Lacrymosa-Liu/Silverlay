@@ -466,3 +466,53 @@ on hp049 and 1.13 for Studio on mp096. The Nikon accepted 5000 K.
 On mp014 the desktop had no absolute temperature control at this
 revision, as LibRaw returned a zero XYZ matrix. The four colour test
 modules passed all 288 checks.
+
+## Verified DNG white balance
+
+The existing camera table can be empty or disagree with the transform
+LibRaw uses. For a DNG with no accepted calibration, the RAW reader now
+checks the first TIFF directory for a D65 profile. Follow the DNG 1.x
+colour calibration mapping (AnalogBalance × CameraCalibration ×
+ColorMatrix). Require a single D65 label in the first two slots, guarded
+three-colour gains and a compatible signature. The stored AsShotNeutral
+must agree with LibRaw to 0.2% and its active 3 × 3 camera transform
+must invert the normalized response within 0.001 in every element.
+The previous D65 check and 2000–12000 K gain bounds also apply.
+
+Only the metadata available to the existing white balance controls
+changes. There are no new parameters or preset fields. Absolute Kelvin
+still requests a sensor re-decode. No change to as-shot development,
+Auto WB, the relative warmth controls or the default film stocks is
+intended. A calibrated DNG can now receive a nonzero raw_kelvin from
+an explicitly selected RAW white balance sync group. Look-only presets
+do not carry camera data. The source is still checked on re-decode.
+
+    python app/tests/color/dng_balance.py ../input ../dng-before --app ../reference/app --split chart scene sensor mobile daylight formats shade open_shade series midday variety
+    python app/tests/color/dng_balance.py ../input ../dng-after --split chart scene sensor mobile daylight formats shade open_shade series midday variety --develop
+    python app/tests/color/neutral.py ../input ../pentax --split chart --ids 1376 --stress
+    python app/tests/color/interop.py ../input ../kelvin-phone --id mp014 --kelvin 5000 --edge 1100 --depth 16 --only auto_studio auto_documentary
+
+Compared to b3c18f6, the 95 DNGs had identical source digests, preview
+dimensions and float32 hashes both before and after display encoding
+(228,861,000 pixels at each stage). 93 now expose Kelvin, up from zero
+on this set. The Pixel 7 Pro in 6168 exceeds the supported gain range
+at 2000 K. File 3823 has no D65 reference. Neither was enabled.
+
+Checked 201 settings per supported file, every 50 K. The smallest log
+red/blue gain increment was 0.00158. Re-developed all 93 at 3200, 5000
+and 7000 K. Image medians of log R/B rose at both steps in every frame,
+using 11,271,755 common samples. Inspected the original and three
+temperatures on mp014, hp049, dp124, vp121 and 1376. The 5000 K desktop
+entry on mp014 now produced two exactly matching Qt and stdio exports in
+16 bits. A single temperature still cannot correct mixed light. These
+measurements establish direction and compatibility, not absolute CCT
+accuracy. This version uses the verified daylight matrix throughout.
+
+The Pentax grey picker on 1376 used 5730 K with relative trims -0.5
+and +22.5 instead of relative-only +20.2 and +20.9. Grey spread was
+1.16 vs 1.18 previously. As-shot and Auto WB were unchanged at 6.83
+and 2.42. Sixteen tests cover both matrix orders, signatures, damaged
+tags, checks on primaries even with the correct white, as-shot settings
+and a manual decode.
+
+The focused RAW balance, RAW colour and DNG suites passed 89 tests.
