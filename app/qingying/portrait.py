@@ -321,7 +321,7 @@ def _refine_small_faces(faces, width, height, locate, same_face, deadline=None):
     faces[:] = verified
 
 
-def _confirm_group_mesh(face, width, height, locate, same_face, deadline, *, region=None):
+def _confirm_group_mesh(face, width, height, locate, same_face, deadline, *, region=None, tight=False):
     """Require consistent eye, nose and mouth locations in a tighter crop.
 
     A small textured object can resemble a face to two overlapping wide tiles.
@@ -339,12 +339,13 @@ def _confirm_group_mesh(face, width, height, locate, same_face, deadline, *, reg
     if region is not None:
         x, y, w, h = np.asarray(region)*[width, height, width, height]
     seen = set()
-    for zoom in (1.93, 2.23):
+    views = ((1.20, -.05), (1.20, .05)) if tight else ((1.93, 0.), (2.23, 0.))
+    for zoom, offset in views:
         if deadline is not None and time.monotonic() >= deadline:
             break
         edge = min(width, height, max(56, round(zoom*max(w, h))))
         left = int(np.clip(round(x+.5*(w-edge)), 0, width-edge))
-        top = int(np.clip(round(y+.5*(h-edge)), 0, height-edge))
+        top = int(np.clip(round(y+.5*(h-edge)+offset*max(w, h)), 0, height-edge))
         box = (left, top, left+edge, top+edge)
         if box in seen:
             continue
@@ -374,7 +375,12 @@ def _recover_regions(faces, regions, width, height, locate, same_face):
         if any(same_face(region, known) for known in faces):
             continue
         x, y, w, h = np.asarray(bounds) * [width, height, width, height]
-        edge = min(width, height, max(96, round(2.68 * max(w, h))))
+        # On a close-up the search and both confirmation crops can all
+        # collapse to the same short-edge square. Only in this otherwise
+        # unconfirmable solo case, use a tighter view and shifted checks.
+        tight = not faces and len(regions) == 1 and round(1.93 * max(w, h)) >= min(width, height)
+        zoom = 1.25 if tight else 2.68
+        edge = min(width, height, max(96, round(zoom * max(w, h))))
         left = int(np.clip(round(x + .5 * (w - edge)), 0, width - edge))
         top = int(np.clip(round(y + .5 * (h - edge)), 0, height - edge))
         box = (left, top, left + edge, top + edge)
@@ -388,7 +394,8 @@ def _recover_regions(faces, regions, width, height, locate, same_face):
             # Never count an identical crop twice as a confirmation.
             def independent(other):
                 return () if other == box else locate(other)
-            if _confirm_group_mesh(candidate, width, height, independent, same_face, None, region=bounds):
+            if _confirm_group_mesh(candidate, width, height, independent, same_face, None,
+                                   region=bounds, tight=tight):
                 faces.append(candidate)
             break
 
