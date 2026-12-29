@@ -349,6 +349,8 @@ def test_browsing_another_style_collection_and_inspecting_a_guarded_setting_neve
         pytest.skip("Local face model unavailable: " + w.analysis_error)
     choices, original = w._choices(), w.signature()
     recommended = [t.identity for t in w.tiles]
+    assert all(b.accessibleName() == b.text() for b in w.collections.values())
+    assert len({b.accessibleName() for b in w.collections.values()}) == 3
     other = "women" if w._style_route.family == "men" else "men"
     click(w.collections[other])
     assert [t.identity for t in w.tiles] != recommended

@@ -257,6 +257,7 @@ class Directions:
         for key,title in (("default","自动推荐"),("women","女士风格"),("men","男士风格")):
             card=button(title,lambda k=key:self.switch_collection(k),style="seg",check=True,
                         tip="浏览这一组方案。点击卡片才应用。")
+            card.setAccessibleName(title)
             card.setFixedHeight(25)
             self.collections[key]=card
             self.collection_group.addButton(card)
