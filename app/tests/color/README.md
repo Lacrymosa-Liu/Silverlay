@@ -725,6 +725,14 @@ input exposure compensation, six stock defaults, six digital looks at
 | dev | w1 | 1456, 2236 | Warm window light on the face |
 | dev | b1 | 1182, 1048 | Neon reflections and mixed colour on skin |
 
+Repeated all ten native exports with the d38d276 harness targeting
+`--app ../base/app` at b899d9a. For each row, use its group and ID with
+`--native --edge 8192 --sets film` and compare the two result directories
+with `audit.py BEFORE AFTER --same film`. All ten unedited RGB hashes and
+all 60 default film recipes and RGB hashes matched, covering 902,973,384
+styled pixels. This is a decoded 8-bit sRGB PNG check on the CPU. It does
+not compare PNG file metadata or opt-in automatic film metering.
+
 Inspected the full frames and verified the native crops against the RGB
 exports. Raising dark midtones also reveals single-frame noise on hp059
 and hp109. The ISO 32000 example retains strong chroma flecks in every
