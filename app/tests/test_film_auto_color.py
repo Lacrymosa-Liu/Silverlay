@@ -1,6 +1,7 @@
 """Opt-in metering and spatial/printing invariants of the six real film recipes."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -98,3 +99,21 @@ def test_paper_and_glow_are_independent_of_manual_grading(key):
         np.testing.assert_array_equal(print_film, clean)
     else:
         assert np.mean(np.abs(print_film-clean)) > .001
+
+
+@pytest.mark.parametrize("fmt", [3., 36., 300.])
+@pytest.mark.parametrize("use, radius", [("photo", .065), ("cine", .050)])
+def test_glow_scratch_reuse_preserves_two_scales_and_highlight_subtraction(fmt, use, radius):
+    src = np.random.default_rng(21).random((174, 259, 3), dtype=np.float32)
+    src.flags.writeable = False
+    gain = np.float32(1.23)
+    y = np.clip((src @ film_cpu._Y) * gain - .26, 0., 8.)
+    sigma = max(.55, radius * max(y.shape) / fmt)
+    scale = min(1., 2.8 / sigma)
+    size = tuple(round(x * scale) for x in y.shape[::-1])
+    small = cv2.resize(y, size, interpolation=cv2.INTER_AREA)
+    inner = cv2.GaussianBlur(small, (0, 0), sigma * scale)
+    outer = cv2.GaussianBlur(small, (0, 0), sigma * scale * 1.65)
+    reference = cv2.addWeighted(inner, .72, outer, .28, 0)
+    reference = np.maximum(0., cv2.resize(reference, y.shape[::-1]) - y)
+    np.testing.assert_array_equal(film_cpu._glow_field(src, gain, fmt, {"use": use}), reference)

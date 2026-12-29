@@ -180,9 +180,12 @@ def _glow_field(linear: np.ndarray, gain: float, fmt: float, film: dict) -> np.n
     np.clip(y, 0, _MAX_LIGHT, out=y)
     small = cv2.resize(y, (max(1, round(w * scale)), max(1, round(h * scale))),
                        interpolation=cv2.INTER_AREA) if scale < 1 else y
-    inner = cv2.GaussianBlur(small, (0, 0), sigma * scale)
+    spread = cv2.GaussianBlur(small, (0, 0), sigma * scale)
     outer = cv2.GaussianBlur(small, (0, 0), sigma * scale * 1.65)
-    spread = cv2.addWeighted(inner, .72, outer, .28, 0)
+    # Reuse the first blur and release both scratch planes before expanding
+    # to native resolution. Keep y intact even when small aliases it.
+    cv2.addWeighted(spread, .72, outer, .28, 0, dst=spread)
+    del outer, small
     if spread.shape != y.shape:
         spread = cv2.resize(spread, (w, h), interpolation=cv2.INTER_LINEAR)
     np.subtract(spread, y, out=spread)

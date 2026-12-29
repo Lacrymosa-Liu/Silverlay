@@ -342,3 +342,34 @@ at matched crops. Visible source noise remains, particularly in the R50
 sky. The other eight photos gave 48 identical digital outputs to e41958a,
 including the ISO 100 garden and X-Pro2 mural. 170 tests passed across
 adaptive grades, metering, filter and thumbnail behaviour and RAW balance.
+
+## CPU halation memory
+
+```bash
+python app/tests/color/matrix.py ../input ../old-finish --sets finish --ids w1 j2 h2 d2 c4 --app ../base/app
+python app/tests/color/matrix.py ../input ../new-finish --sets finish --ids w1 j2 h2 d2 c4
+python app/tests/color/audit.py ../old-finish ../new-finish --same finish
+```
+
+All 120 pairs matched b899d9a. Repeating with `--native --edge 8192
+--ids w2` matched another 24 pairs at 3000×2000. Inspected unscaled
+patches of the dark print on the white top. Grain 45 changed luminance
+texture, the halo was concentrated at bright edges, and switching paper
+changed the negative stocks while leaving reversal unchanged. 78 film
+tests and 9 subtests passed, including both blur paths at three formats.
+
+Isolated measurement with 6647 at 6000×4000, one OpenCV thread. After
+loading the source and before each call, start tracemalloc with a fresh
+peak. Compare the returned float32 buffer hash and peak tracked allocations
+of `film_cpu._glow_field(doc.rgb, np.float32(1), mm, {"use": kind})`
+against e41958a. Exclude the input and loader. These are allocations in
+this step alone, not total process RSS or export performance.
+
+| kind | mm | before MiB | after MiB | float bytes |
+| --- | ---: | ---: | ---: | --- |
+| photo | 36 | 207.58 | 189.23 | identical |
+| photo | 90 | 336.03 | 221.34 | identical |
+| photo | 300 | 366.21 | 274.66 | identical |
+| cine | 36 | 224.45 | 193.44 | identical |
+| cine | 90 | 441.51 | 285.35 | identical |
+| cine | 300 | 366.21 | 274.66 | identical |
