@@ -1,3 +1,17 @@
+# Silverlay 0.8.0 · Beta 1
+
+2026-12-29 · `0.8.0-beta.1` · [中文首页](README.md) · [English](README.en.md) · [安装与校验](docs/INSTALL.md) · [整合记录](docs/validation/integration-0.8.md)
+
+本次私有测试版把新版编辑器、人像精修、去碎发、发质与发缝、光色处理合到同一版本。Windows x64 安装包使用独立目录，首次安装需要联网。
+
+| 更新 | What changed |
+| --- | --- |
+| 首页保留六卷自绘胶片，导入自己的照片即可试片。小窗口也能使用局部放大与前后对照。 | Six illustrated films on the start screen, photo-based previews after import and zoomed comparisons in compact windows. |
+| 按可见五官限制自动塑形，保留手动眼部微调和原唇色选择。 | Visibility-aware portrait adjustments respect manual eye trims and the original lip colour setting. |
+| 区分人物与背景的碎发，改进框选候选、发缝填充、发束柔顺与交叉处的颜色保护。 | Separate subject and background flyaway controls, refined candidate review, part fill and colour protection around crossing strands. |
+| 更新 RAW 光色校正、六种自适应调色与可选胶片测光。 | RAW balance, six adaptive grades and optional film metering. |
+| 支持只同步胶片、整批撤销与重做、同名文件预警和匿名序号。 | Film-only sync, batch undo and redo, duplicate-name checks and anonymous numbering. |
+
 # Silverlay 0.7.1 · Beta 1
 
 **First test release candidate · 首个测试候选版**  

@@ -1,32 +1,40 @@
-# Windows x64 · 安装与启动
+# Silverlay 0.8.0 Beta 1 · Windows x64
 
-[English instructions](#english) · [使用指南](WORKFLOW.md) · [Build from source](BUILD.md) · [隐私与授权](../SECURITY.md)
+[**下载 0.8.0 Beta 1 安装包**](https://github.com/Lacrymosa-Liu/Silverlay/archive/refs/heads/codex/windows-0.8.0-beta.1.zip) · [English](#english) · [返回首页](../README.md) · [开发环境](BUILD.md)
 
-## 当前可用下载 · Current download
+## 安装与升级
 
-[**Windows x64 Beta 1 ZIP**](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [包内文件清单 / File checksums](https://github.com/Lacrymosa-Liu/Silverlay/blob/863f1801979b269aa0cf3c10aaa2b4468344f114/SHA256SUMS.txt)
+这是供有仓库权限的用户下载的私有测试版。建议使用 Windows 10 或 11 x64、Windows PowerShell 5.1、16 GB 内存和至少 3 GB 安装余量。原片、项目、缓存和成片需要额外空间。安装包尚未签名。
 
-请登录有权限的账户。当前下载是已核验的私有测试分支快照，Release 仍为草稿。建议 Windows 10 或 11 x64、16 GB 内存、3 GB 安装余量和 1366 × 768 或更大的桌面。以上为建议配置。首装用 Windows PowerShell 5.1，下载约 231 MB 依赖。应用未签名，尚未在实体 Windows 电脑完成首装测试。
+1. **保留旧版。** 升级前关闭旧程序，备份项目、原片、外部 LUT 和个人工作目录。把新 ZIP 完整解压到一个新的短路径，例如 `D:\Photos\Silverlay-080`。不要覆盖原有的 `runtime`。
+2. **确认版本。** 进入能看到 `Install.cmd` 的目录。安装包内应同时有 `Silverlay.exe`、`Start.cmd`、`app`、`SILVERLAY-BUILD.json` 和 `SHA256SUMS.txt`。在该目录打开 Windows PowerShell，按下方说明校验。若下载的是仓库源码，请改看[源码启动说明](BUILD.md)。
+3. **安装依赖。** 阅读[第三方声明](../THIRD_PARTY_NOTICES.md)和[隐私说明](../SECURITY.md)，双击 `Install.cmd`。首次安装需联网下载约 231 MB 的依赖，安装程序会核对文件摘要、准备本地运行环境并自检。无需另装 Python。
+4. **启动。** 双击 `Silverlay.exe` 或 `Start.cmd`，在「快捷键与本地组件」中确认版本为 `0.8.0-beta.1`。先用自己的照片副本试修并导出一张，再打开已有项目。软件和运行目录请一起保留。
+5. **离线重装。** 编辑可离线进行。如需离线重装同一版本，请备份完整的 `.install-cache`，还原到新解压的同版目录后运行 `.\Install.cmd --offline`。
 
-1. 将 ZIP 完整解压到短路径的新目录。进入能看到 Install.cmd 的文件夹，在此目录打开 PowerShell 运行下方核验。GitHub 生成的 ZIP 外层和本地构建 ZIP 不同，请以解压后的文件清单为准。
-2. 确认显示 371 files verified 后，阅读[第三方声明](../THIRD_PARTY_NOTICES.md)和[隐私说明](../SECURITY.md)，双击 Install.cmd。保持联网，等待下载和自检完成。
-3. 双击 Silverlay.exe 或 Start.cmd。保留 app 和 runtime 目录。之后可离线编辑。若需在本机离线重装同一版本，保留完整的 .install-cache 文件夹，在全新副本恢复后运行 Install.cmd --offline。
+## 校验下载 · Verify the download
 
-Sign in with repository access. The download is a verified snapshot of the private test branch. The Release is still a draft. Plan for Windows 10/11 x64, 16 GB of RAM, a 1366 × 768 display and 3 GB of setup space plus your work files. These are estimates. The build is unsigned. Physical Windows installation remains unverified.
+GitHub 自动生成的 ZIP 外层目录和压缩信息可能不同。请核对解压后的清单和每个文件。若信息不符，停止安装，重新确认下载来源。
 
-Extract to a short writable path. Run this check in PowerShell from the directory containing Install.cmd. GitHub can package the same files with different ZIP metadata. Verify the extracted files against the manifest.
+Use the folder containing `Install.cmd`. Check the extracted manifest and each listed file. Stop if any comparison fails. GitHub can change the ZIP wrapper without changing the files inside it.
+
+请从[仓库的 0.8 安装页](https://github.com/Lacrymosa-Liu/Silverlay/blob/codex/integration-0.8/docs/INSTALL.md)复制清单 SHA-256，按提示粘贴。请勿从待验证的本地文件中取值。
+Copy the manifest SHA-256 from the [online 0.8 installation page](https://github.com/Lacrymosa-Liu/Silverlay/blob/codex/integration-0.8/docs/INSTALL.md) when prompted. Use the trusted online value.
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $manifest = '.\SHA256SUMS.txt'
-$expected = 'f56c75b30ccf98344b4b4f3188f09923a554ded3c0c9b4a93fade23d6cf0786d'
+$expected = (Read-Host 'SHA-256 from the online 0.8 installation page').Trim()
+if ($expected -notmatch '^[0-9a-f]{64}$') { throw 'Invalid SHA-256' }
 if ((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong manifest' }
 $rows = Get-Content -LiteralPath $manifest -Encoding UTF8
-if ($rows.Count -ne 371) { throw 'Incomplete manifest' }
 foreach ($row in $rows) {
     $hash, $path = $row -split '  ', 2
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { throw $path }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw $path }
 }
-'371 files verified'
+$build = Get-Content -LiteralPath '.\SILVERLAY-BUILD.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($build.version -ne '0.8.0-beta.1' -or $build.variant -ne 'Windows-x64-Setup') { throw 'Wrong Windows build' }
+"Silverlay $($build.version) verified, $($rows.Count) files"
 ```
 
 ## 如果遇到问题
@@ -43,17 +51,22 @@ foreach ($row in $rows) {
 
 ## English
 
-This is an **online setup ZIP with local editing after installation**. Target Windows 10 or 11 x64 with Windows PowerShell 5.1 and a working HTTPS trust store. The beta is unsigned. An unpublished draft requires appropriate repository access.
+[**Download Silverlay 0.8.0 Beta 1 for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/refs/heads/codex/windows-0.8.0-beta.1.zip) · [English overview](../README.en.md)
 
-1. Use the Windows x64 ZIP above. Check the source and run the verification commands after extraction.
-2. Extract the entire folder to a short, writable path, such as `D:\Photos\Silverlay`. Use a separate directory per build.
-3. Read the [notices](../THIRD_PARTY_NOTICES.md) and [privacy notes](../SECURITY.md). Double-click `Install.cmd`. It fetches about 231 MB from Python, PyPI file hosting, Qt and LibRaw, verifies the pinned files, assembles a local `runtime` and runs diagnostics. No system Python installation or elevation is required.
-4. Start with `Silverlay.exe` or `Start.cmd`. Drag both files from `samples\photos` into the library. See [the walkthrough](WORKFLOW.md).
-5. Keep the app and runtime together. Save a copy of `.install-cache` for offline reinstallation of this exact version. Restore its `downloads`, `wheels` and `licenses` directories in a fresh copy, then run `.\Install.cmd --offline`.
+This private, unsigned beta requires repository access and an Internet connection for the initial setup. Editing then works offline. Plan for Windows 10 or 11 x64, Windows PowerShell 5.1, 16 GB RAM and 3 GB of setup space plus your work files.
+
+1. Keep the previous installation. Close it and back up projects, originals, linked LUTs and work data. Extract the complete ZIP to a new short path such as `D:\Photos\Silverlay-080`.
+2. Locate `Install.cmd`, `Silverlay.exe`, `Start.cmd`, `app`, `SILVERLAY-BUILD.json` and `SHA256SUMS.txt`. Run the PowerShell verification above from this folder. For a source checkout, use [the developer instructions](BUILD.md).
+3. Read the [notices](../THIRD_PARTY_NOTICES.md) and [privacy notes](../SECURITY.md). Double-click `Install.cmd`. It downloads about 231 MB from Python, PyPI file hosting, Qt and LibRaw, checks the pinned files, creates the local runtime and runs diagnostics. You do not need system Python.
+4. Start with `Silverlay.exe` or `Start.cmd`. Check for `0.8.0-beta.1` under **快捷键与本地组件**. Try an edit and export on a copy before opening existing projects.
+5. Keep the app and runtime together. For offline installation of this same version, restore the entire `.install-cache` in a fresh copy, then run `.\Install.cmd --offline`.
 
 For an interrupted download, retry after restoring connectivity. Investigate a checksum mismatch before replacing the named cached file. Never skip verification. Run `Diagnose.cmd` if initialization fails. Use a fresh directory for repairs, or the [developer setup](BUILD.md) in approved environments. Disable GPU processing inside the app to compare CPU results. `Benchmark.cmd --cpu-only` writes a local report.
 
 Before removing an installation, back up originals, projects, LUTs, presets and work data, especially `Proofs` and `Recovery`. The default Windows location is usually `%LOCALAPPDATA%\Silverlay\Studio`. An existing legacy directory is reused. Set `SILVERLAY_HOME` to isolate a test session. Close the app before removing its extracted directory. Your work data is stored separately.
 
-**Verification scope · 实测范围**  
-[The test record](validation/README.md) separates the downloaded input checks, Linux PowerShell test, Windows CPython assembly under Wine and the actual GUI checks. The full first-run path on a physical Windows PC is pending. 首次安装尚未在实体 Windows 上完整走通。
+## 验证范围 · Verification scope
+
+[0.8 整合记录](validation/integration-0.8.md)包含桌面与 MCP 的原尺寸导出核对，以及 RAW 解码线程差异。0.8 在实体 Windows 上的完整首装和 GPU 路径仍待验收。
+
+See the [0.8 integration notes](validation/integration-0.8.md) for full-size desktop and MCP comparisons and the RAW threading limitation. A complete first installation on physical Windows and the GPU path remain unverified for this build.

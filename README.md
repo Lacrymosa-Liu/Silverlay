@@ -1,49 +1,89 @@
 <h1><img src="app/qingying/assets/silverlay.svg" width="34" alt=""> Silverlay</h1>
 
-**Make portraits look their best. Keep the edit yours.**
+**简体中文** · [English](README.en.md)
 
-Silverlay is a free, open-source desktop photo editor built around portrait retouching. Start with an automatic edit, refine skin, facial features, hair and light to your taste, then give the whole shoot a consistent colour. Everything in the editing engine runs on your computer.
+**Silverlay 是一款免费、开源、在本机运行的人像照片编辑器。** 你可以用自己的照片比较六款胶片，逐人调整肤质、五官和头发，再把喜欢的光色同步到整组作品。原片保持不变，所有调整都可以留到下次继续。
 
-[中文](README.zh-CN.md) · [Windows installation](docs/INSTALL.md) · [Portrait guide](docs/RETOUCH.md)
+[**下载 Silverlay 0.8.0 Beta 1 · Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/refs/heads/codex/windows-0.8.0-beta.1.zip)　·　[安装与校验](docs/INSTALL.md)　·　[从源码运行](docs/BUILD.md)　·　[更新记录](CHANGELOG.md)
 
-![Window-lit portrait before and after Silverlay](docs/media/portrait-window.jpg)
+这是私有测试版，下载需要仓库访问权限。首次安装需联网，完成后可离线修图，无需订阅或云端账户。Windows 安装包尚未签名，建议先用照片副本试修并核对成片。
 
-*Window-light portrait · photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). Actual Silverlay development-build output; no external image generation or manual Photoshop retouch. [Render notes and image credit](docs/media/portrait-finishing.md).*
+![Silverlay 0.8 中文启动页，提供导入照片、导入文件夹、打开项目和六卷自绘胶片](docs/media/welcome-080.png)
 
-## Six film looks. One click away.
+[第一次修片](#第一次修片) · [六款胶片](#六款胶片) · [人像与头发](#人像与头发) · [光线与色彩](#光线与色彩) · [批量交片](#批量交片) · [常用快捷键](#常用快捷键)
 
-Portra 400, Pro 400H, Gold 200, Vision3 250D and 500T, and Provia 100F. These editable film looks use actual film-response simulation and corresponding print profiles, not just colour filters. Choose one directly from the main editor, or open the Film tab for six live previews of your current photograph.
+## 第一次修片
 
-![Six film presets on the same photograph](docs/media/film-six-looks.jpg)
+先选一张能看清眼睛、发丝和肤质的照片。比如一张窗边人像，脸的一侧偏暗、窗外很亮，适合同时检查肤色和高光。
 
-*Actual output on the same photograph by [Hongwei FAN](https://unsplash.com/photos/q09L6bHRdYo). The portrait, exposure, and composition are unchanged outside the preset's own film response. [Film preview validation](docs/validation/film-home-entry.md).*
+1. **导入原片。** 点「导入照片」或拖入 JPEG、RAW 等照片。普通导入会保留原来的色调。想先选风格，可以点「选择照片预览六款胶片」。
+2. **定好明暗。** 在「智能」里选「光色校正」，再到「光线」微调曝光、高光和阴影。先看脸部暗侧有没有层次，再看亮侧皮肤和白衣是否还保留细节。
+3. **选择人物。** 在人像面板预览推荐风格，分别调整「整体力度」和「塑形力度」。只想整理肤质，可以把塑形设为零，勾选「保留原妆」，再打开「分项微调」。
+4. **放大检查。** 按 `D` 定位面部，按 `Y` 拖动前后分割线，按 `Z` 查看原始像素。重点看眼睑、发际线、下颌与背景交界。等清晰预览完成，再判断细节。
+5. **保存并导出。** 用 `Ctrl+S` 保存项目，用 `Ctrl+Shift+E` 导出成片。第一次可以先导出一张原尺寸 sRGB JPEG，确认颜色和清晰度后再处理整组。
 
-## A first pass that you can actually use
+## 六款胶片
 
-Choose a direction, from a refined everyday portrait to a more expressive look. Set the overall intensity and facial shaping independently, see the changes immediately, then adjust individual controls. The automatic edit considers the original lighting, skin, makeup and face rather than applying identical adjustments to every image.
+启动页的六卷胶片由程序直接绘制。拖一张照片到某卷胶片上即可试用，撤销一次就能退回原片。拖入多张照片或文件夹时只导入。已在工作台里时，打开「胶片」即可用当前画面比较六款效果。
 
-- **Skin and features:** balance complexion, soften distracting marks, retain fine detail, refine facial contours, eyes and lips, or leave shaping off.
-- **Hair:** local flyaway cleanup, hair-part filling, directional shine, smoothing and hair colour. Results vary with the source and the visibility of individual strands.
-- **Light and colour:** RAW development, curves, HSL, colour grading, film looks and your own LUTs.
+| 胶片 | 适合先试的场景 | 比较时看哪里 |
+| --- | --- | --- |
+| **Portra 400** · 柔和人像 | 窗光、轻妆、近景 | 面颊到高光的过渡、肤色冷暖 |
+| **Pro 400H** · 清新写真 | 浅色服装、绿植、自然光 | 白色是否干净、绿色是否抢眼 |
+| **Gold 200** · 暖调生活 | 午后街景、日常抓拍 | 暖阳与阴影的色彩分离 |
+| **Vision3 250D** · 电影日光 | 日光外景、明暗跨度较大的构图 | 天空、建筑与人物之间的层次 |
+| **Vision3 500T** · 电影夜色 | 橱窗、霓虹、室内混合光 | 灯光冷暖和暗部肤色 |
+| **Provia 100F** · 清晰色彩 | 风景、旅行、鲜艳服装 | 高饱和区域和细节边缘 |
 
-## From one portrait to an entire shoot
+六款预设使用胶片响应模拟。负片可以搭配冲印设置，Provia 100F 使用反转片直扫方式。你还可以调整强度、颗粒、光晕等参数。直接选择胶片会替换当前创意滤镜，保留手动调色和人像精修。只同步胶片到其他照片时，目标照片已有的滤镜和 LUT 会保留。
 
-[![Silverlay desktop editor with a photo, colour controls and filmstrip](docs/media/editor.png)](docs/media/survey.png)
+## 人像与头发
 
-Open JPEGs or RAW photographs, pick your favourites, and keep the edit non-destructive. Synchronise light and colour across selected shots while keeping individual portrait adjustments separate. Export JPEG, PNG or TIFF. For client work, generate an offline proof gallery and bring the selection and notes back into the project.
+| 想调整的地方 | 可以怎么做 |
+| --- | --- |
+| 肤质和光影 | 分开控制磨皮、纹理、局部瑕疵、泛红与反光。放大看毛孔，缩回全图对照面部、脖颈和手部的肤色。 |
+| 五官和妆容 | 分别调整轮廓、眉眼、鼻唇和妆感。左右眼可单独微调，也可以选择「保留原唇色」。合影中先选中要调整的人物。 |
+| 遮挡和侧脸 | 程序会根据可见区域限制自动塑形。单眼被遮挡时，只有另一眼的定位足够可靠才会单独调整。检查眼镜、刘海和手指边缘，必要时关闭塑形。 |
+| 碎发 | 单独调整人物区域和背景区域。复杂背景可框选并逐条确认，漏掉的发丝可以手动处理，误去的发丝可以局部擦回。 |
+| 发缝和发质 | 根据分线两侧的发束填补可见头皮，沿毛流调整柔顺和光泽。保留一点自然分缝，留意卷发、发梢和反光。分线不清时，相关控件可能不可用。 |
 
-[Workflow walkthrough](docs/WORKFLOW.md) · [Client proofing](docs/media/client.png) · [More presets](examples/README.md)
+自动推荐可以手动更换。想保留自己的判断，可选择「通用 · 不分型」。[人像精修指南](docs/RETOUCH.md) 提供详细控件说明和检查方法。
 
-## Your photos, your computer
+## 光线与色彩
 
-No subscription or cloud account is required for local editing. Silverlay's portrait models and image processing run on-device. For people who work with AI agents, an optional MCP interface lets an assistant edit a saved project and return editable parameters, rather than a flattened image. A connected cloud assistant may receive its tool responses or previews.
+RAW 照片可以先调整白平衡与曝光，再用曲线、HSL、色彩分级或自定义 LUT 细调。想快速比较整体色调，打开「滤镜」中的「自适应调色」，可选日系清透、自然纪实、复古暖棕、电影青金、商业写真和冷调银灰。它们会根据每张照片的亮度和色彩分布调整处理量。
 
-[Connect an AI assistant](docs/MCP.md) · [Privacy](SECURITY.md)
+同一场景拍了几张逆光人像时，可以先用「自然纪实」平衡明暗，再比较 Portra 400 的肤色。RAW 预览和原尺寸解码在阴影噪点、细发等处可能有差异，交片前请打开成片确认。
 
-## Try the beta
+## 批量交片
 
-Silverlay is in active development. The portraits above are results from the **0.7.1 development version**, not a claim that every photo gets the same result. The downloadable Windows package below is an earlier verified beta snapshot, while the latest portrait improvements are in source development.
+- **选片。** 在图库用星级、旗标和色标筛选，选中两到四张按 `C` 并排比较。智能选片可以辅助检查对焦、曝光和近似画面，表情留给自己决定。
+- **同步。** 保持修好的主图为当前照片，按住 `Ctrl` 选择其他缩略图，点「同步到选中」。同一布光下可以只传光线和色彩。需要保留各自的面部微调时，取消勾选人像分组。
+- **试修。** 固定预设传递具体数值，适配预设会在目标人物上重新计算。勾选「仅处理已试修」可限制处理范围。最近一批同步或精修可整批撤销，已导出的文件会保留。
+- **客户选片。** 生成离线 HTML 选片册，让客户在浏览器里选图、写备注，再把下载的 `.slpick.json` 选片单发回。回到原项目读取并核对即可。选片册内含可提取的预览图，发送前请检查内容。
+- **导出。** 逐张核对构图、尺寸和文件名。JPEG 支持 8 位，PNG 和 TIFF 支持 8 位或 16 位。可以选择 ICC 配置、限制长边、给同名文件加序号，或用匿名序号隐藏原文件名。
 
-[Windows beta package](https://github.com/Lacrymosa-Liu/Silverlay/archive/863f1801979b269aa0cf3c10aaa2b4468344f114.zip) · [Installation & checksums](docs/INSTALL.md) · [Build from source](docs/BUILD.md) · [Changes](CHANGELOG.md)
+[完整工作流程](docs/WORKFLOW.md) · [七个可导入的预设](examples/README.md)
 
-[Contribute](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+## 常用快捷键
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 导入照片 / 文件夹 | `Ctrl+O` / `Ctrl+Shift+O` |
+| 图库 / 精修 / 多片对照 | `G` / `E` / `C` |
+| 放大面部 / 原始像素 / 适应窗口 | `D` / `Z` / `F` |
+| 按住看原图 / 前后对比 / 移动分割线 | `\` / `Y` / `[` 和 `]` |
+| 搜索工具 / 专注查看 | `Ctrl+F` / `F11` |
+| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| 保存项目 / 保存单张配方 | `Ctrl+S` / `Ctrl+Alt+S` |
+| 同步到选中 / 导出 | `Ctrl+Shift+S` / `Ctrl+Shift+E` |
+
+拖动参数名称可调节数值，按住 `Shift` 可精调，双击名称可复位。
+
+## 本地处理与隐私
+
+项目 `.qystudio` 保存整组工作，配方 `.qingying.json` 保存单张调整。请一起保管原片、外部 LUT 和工作目录。分享成片前核对元数据，配方、项目和选片记录可能包含本地路径、人物定位信息或备注。
+
+桌面版可以独立使用。需要自动化时，可通过命令行批量处理，或让可信的 MCP 客户端打开已保存的项目与配方。远程助手可能收到工具返回的信息和预览。安装下载与第三方组件的使用指标见[隐私说明](SECURITY.md)。
+
+[本机批处理与 MCP](docs/MCP.md) · [0.8 整合记录与已知限制](docs/validation/integration-0.8.md) · [参与贡献](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE) · [第三方许可](THIRD_PARTY_NOTICES.md)

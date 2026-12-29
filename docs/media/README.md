@@ -1,7 +1,9 @@
 
 # Images and recording · 界面、样图与实拍资料
 
-[**Winter Light · 冬光**](winter.md)　A colour grade on a real portrait by [Rondell Melling](https://pixabay.com/photos/woman-portrait-model-hairstyle-837156/), with a preset exported by Silverlay. 首页使用实拍人像。查看光色参数、预设及照片许可。
+[**0.8 start screen · 0.8 启动页**](welcome-080.png)　Qt desktop capture at 175% with no photo loaded. All six film rolls are drawn in Silverlay. 启动页实测截图，六卷胶片由程序绘制，未加载照片。
+
+[**Winter Light · 冬光**](winter.md)　A colour grade on a real portrait by [Rondell Melling](https://pixabay.com/photos/woman-portrait-model-hairstyle-837156/), with a preset exported by Silverlay. 这是早期版本的调色示例。查看光色参数、预设及照片许可。
 
 [32.5 s workflow · 32.5 秒操作实录](workflow.mp4) · [Bilingual captions · 双语字幕](workflow.srt) · [Validation · 验证](../validation/README.md)
 

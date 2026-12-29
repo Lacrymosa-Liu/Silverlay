@@ -4,9 +4,9 @@
 
 Silverlay continues the Qingying project. The original project explicitly offered its application source under the GNU General Public License, version 3 or any later version. Silverlay retains that grant, **GPL-3.0-or-later**. Read the [full license](LICENSE). There is no warranty, including for merchantability or fitness for a particular purpose.
 
-Silverlay contributors modified the desktop workspace, image processing, batch and client workflows, automation, tests and Windows build. This notice covers the modified application distributed as 0.7.1 Beta 1 on 2026-12-27. See [changes](CHANGELOG.md). The readable application code, the two native sources and the build scripts accompany the Windows setup distribution. Preserve copyright and license notices and provide the corresponding source when redistributing covered binaries.
+Silverlay contributors modified the desktop workspace, image processing, batch and client workflows, automation, tests and Windows build. This notice covers the 0.7.1 Beta 1 changes of 2026-12-27 and the 0.8.0 Beta 1 integration of 2026-12-29. See [changes](CHANGELOG.md). The readable application code, the two native sources and the build scripts accompany the Windows setup distribution. Preserve copyright and license notices and provide the corresponding source when redistributing covered binaries.
 
-Silverlay 延续原清影项目，保留其 GNU GPL 第 3 版或任何后续版本授权。2026 年 12 月 27 日的首测版本由 Silverlay 项目贡献者修改，涉及工作区、图像处理、批处理、客户选片、自动化、测试与 Windows 构建。软件按现状提供，不提供担保。再分发时请保留声明，履行对应源码等许可义务。照片的权利归属不会因使用本程序而改变。
+Silverlay 延续原清影项目，保留其 GNU GPL 第 3 版或任何后续版本授权。2026 年 12 月 27 日的首测版本由 Silverlay 项目贡献者修改，涉及工作区、图像处理、批处理、客户选片、自动化、测试与 Windows 构建。2026 年 12 月 29 日的 0.8.0 Beta 1 整合了工作区、人像、头发和色彩处理更新。软件按现状提供，不提供担保。再分发时请保留声明，履行对应源码等许可义务。照片的权利归属不会因使用本程序而改变。
 
 ## Independent components in the repository · 随附独立资源
 
