@@ -10,7 +10,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from . import stray_lines
+from . import stray_lines, stray_textile
 
 
 def _windows(fr, anchors):
@@ -90,7 +90,19 @@ def _scales(source, fr, gray, anchors):
             yield gray[b:d, a:c], np.float32([a, b]), np.ones(2, np.float32), fr.unit, kind, sign, seeds
 
 
-def companions(source, fr, material, anchors, gray, *, finer_only=False, checkpoint=lambda: None):
+def _profiles(raw, xy, sign, textile):
+    covered = False
+    for line in stray_lines.profiles(raw, xy, sign):
+        covered |= len(line.points) >= .85*len(xy)
+        yield line
+    if textile and not covered and 20 <= len(xy) <= 180:
+        compact = stray_textile.compact(raw, xy, sign)
+        if compact is not None:
+            yield compact
+
+
+def companions(source, fr, material, anchors, gray, *, finer_only=False, garment=None,
+               checkpoint=lambda: None):
     """Yield the original profile and its mapping to the analysis frame."""
     if not 1 <= len(anchors) <= 24:
         return
@@ -109,7 +121,7 @@ def companions(source, fr, material, anchors, gray, *, finer_only=False, checkpo
         for xy, polarity in stray_lines.trace(raw, domain, 19.):
             if sign != polarity:
                 continue
-            for line in stray_lines.profiles(raw, xy, sign):
+            for line in _profiles(raw, xy, sign, garment == kind):
                 if (line.contrast < 4.8 or line.sigma > 1.5 or
                         line.skew > .56*line.contrast or line.grain > 3.5):
                     continue

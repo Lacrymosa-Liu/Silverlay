@@ -11,7 +11,8 @@ import math
 import cv2
 import numpy as np
 
-from . import hair_masks, hair_view as view, stray_detail, stray_follow, stray_lines, stray_restore
+from . import (hair_masks, hair_view as view, stray_detail, stray_follow,
+               stray_lines, stray_restore, stray_textile)
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
@@ -209,7 +210,7 @@ def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
     return _stroke(line, material, size, rgb, kind, True, pixel)
 
 
-def _stroke(line, material, size, rgb, kind, anchored, pixel=1.):
+def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False):
     q, contrast = line.points, line.contrast
     radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))*pixel
     step = max(3.8*pixel, radius+pixel)
@@ -218,6 +219,14 @@ def _stroke(line, material, size, rgb, kind, anchored, pixel=1.):
     right = np.clip(np.rint(q-step*line.normal).astype(int), 0, limit)
     banks = ((material[left[:, 1], left[:, 0]] == kind) &
              (material[right[:, 1], right[:, 0]] == kind))
+    reliable = line.reliable
+    if trim:
+        # A bundle can cover one bank at the root. Require an uninterrupted
+        # exposed part and taper inside it, never into the obscured region.
+        ok = np.flatnonzero(banks)
+        if len(ok) < max(16, .64*len(q)) or ok[-1]-ok[0]+1 != len(ok):
+            return
+        q, left, right, reliable, banks = (a[ok] for a in (q, left, right, reliable, banks))
     if banks.mean() < .78:
         return
     delta = (rgb[left[:, 1], left[:, 0]]-rgb[right[:, 1], right[:, 0]])*255.
@@ -227,7 +236,7 @@ def _stroke(line, material, size, rgb, kind, anchored, pixel=1.):
         return
     # Taper at a bundle or a veto. A short crossing can be bridged only
     # inside the same material. Never use the coarse segmentation as ink.
-    trust = cv2.GaussianBlur(line.reliable.astype(np.float32)[:, None], (1, 17), 3.).ravel()
+    trust = cv2.GaussianBlur(reliable.astype(np.float32)[:, None], (1, 17), 3.).ravel()
     distance = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])
     fade = view.smooth((distance+1.)/max(4., min(.15*len(q), .017*size/pixel)))
     weight = (fade*banks*(.83+.17*trust)).astype(np.float32)
@@ -343,10 +352,13 @@ def _measure(source, face, others):
         return
     rgb = fr.photo(source)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
-    paths, anchors, evidence = [], [], {}
+    paths, anchors, evidence, tips = [], [], {}, []
     domain = (material > 0) & (material != _POSSIBLE_BODY)
-    for xy, sign in stray_lines.trace(gray, domain, max(31., fr.unit*.05)):
-        profile = stray_lines.profile(gray, xy, sign)
+    cloth = material == _CLOTH
+    main = max(31., fr.unit*.05)
+    short = max(19., fr.unit*.026) if cloth.any() else main
+    for xy, sign, supported in stray_lines.measured_traces(gray, domain, short):
+        profile = stray_lines.profile(gray, xy, sign) if supported >= main else None
         if profile is not None:
             path = _candidate(profile, masks, fr.unit, rgb, gray)
             if path is not None:
@@ -354,11 +366,23 @@ def _measure(source, face, others):
                 if path.anchored:
                     anchors.append((profile, path.material))
                     evidence[id(path)] = profile, 1.
+                continue
+        # This shorter branch cannot start a bridge, trigger a second
+        # search window or change the minimum on skin.
+        x, y = np.rint(xy[0]).astype(int)
+        if not cloth[y, x]:
+            continue
+        tip = stray_textile.rooted(rgb, gray, cloth, masks[2], masks[3], fr.unit, xy, sign)
+        if tip is not None:
+            path = _stroke(tip, material, fr.unit, rgb, _CLOTH, True, trim=True)
+            if path is not None:
+                tips.append(path)
     active, count = _connect(paths, material, gray, fr.unit)
-    if not active:
+    extra = tips if len(tips) <= 24 else []
+    if not active and not extra:
         return
-    extra = []
-    for kind, line, pixel, distance in stray_detail.companions(source, fr, material, anchors, gray):
+    found = stray_detail.companions(source, fr, material, anchors, gray, garment=_CLOTH)
+    for kind, line, pixel, distance in found:
         path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
         if path is not None:
             extra.append(path)
