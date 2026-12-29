@@ -755,3 +755,42 @@ half-step rounding differences in OpenCV. Against 995a24d on **wind10**
 001, nine silk-only pixels changed by more than one code, maximum 1.95.
 Rechecked seven portrait previews and ran the 330 hair tests, including
 mixed seam, subpixel origin and signed crest connectivity checks.
+
+### Local recovery with a known reference
+
+`tests.hair_groom_recovery` uses the same native lock rectangles as
+`hair_groom_locks`. From `app/`, pass the directories produced by
+`hair_groom_matrix --edge 0` for **challenge8**, **curlnative**, **solo8**
+(the original eight silk cases in the review order), **protected** and
+**wind_native5**. The corresponding photos carry the case labels in
+`hair-groom-locks.tsv`.
+
+```
+python -m tests.hair_groom_recovery CHALLENGE CURLS EIGHT PROTECTED WIND --scale 1
+python -m tests.hair_groom_recovery CHALLENGE CURLS EIGHT PROTECTED WIND --scale 2.8
+```
+
+For each of 32 distinct interior patches, add a small curved ±21 L*
+perturbation at 32° or −71° to the dominant source axis, with σ of 0.78
+or 1.12 sensor pixels respectively. Clip to the valid L* range, run
+`_flow` on the whole patch at silk 100, then compare with the unaltered
+source. Report the mean absolute error within 1.5 pixels, the 97th
+percentile error on its two shoulders 2.5–6 pixels away, and the
+correlation of high-pass L* with the original inside the centre strip.
+Keep the silk 0 rows to measure the error already in the overlay.
+
+Average of 128 cases per fixed scale, with f9168f9 on CPU
+
+| Scale | Silk | Core error | Shoulder P97 | Phase correlation |
+| --- | ---: | ---: | ---: | ---: |
+| Either | 0 | 12.949 | 0.736 | 0.578 |
+| 1 | 100 | 6.850 | 3.781 | 0.445 |
+| 2.8 | 100 | 5.827 | 5.376 | 0.424 |
+
+Light and dark lines are artificial. The true background is known in
+this test but both the matte and optical formation of real crossed fibres
+are simplified. Look at native unmodified portraits and recorded real
+lines too. The protected and tidy examples in this report overlap
+earlier tests and provide no independent holdout. The original eight
+lock reports were byte-identical after sharing the crop reader. Both
+new scoring tests and four existing lock tests passed.

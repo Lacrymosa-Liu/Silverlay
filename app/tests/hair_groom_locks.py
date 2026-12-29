@@ -82,13 +82,13 @@ def measure_lock(original, edited):
     return out
 
 
-def inspect(folder, regions=RECORDS / "hair-groom-locks.tsv"):
+def lock_crops(folder, regions, controls):
+    """Yield native L* crops. Load each large portrait just once per look."""
     with (RECORDS / "hair-groom-sources.csv").open(encoding="utf-8") as stream:
         cases = {case: row["file_sha256"] for row in csv.DictReader(stream) for case in row["cases"].split()}
     with regions.open(encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
-    controls = {"silk50": 50, "silk": 100}
     if settings["edge"] or any(settings["looks"].get(k) != {"hair_silk": v} for k, v in controls.items()):
         raise ValueError("Use --edge 0 --looks silk50,silk with other controls off")
     for result in sorted(folder.glob("*/result.json")):
@@ -112,9 +112,14 @@ def inspect(folder, regions=RECORDS / "hair-groom-locks.tsv"):
                 return [cv2.cvtColor(np.float32(im.crop(box).convert("RGB")) / 255.,
                                      cv2.COLOR_RGB2Lab)[..., 0] for box in crops]
 
-        refs = load("original")
-        for name, strength in controls.items():
-            for r, ref, edit in zip(selected, refs, load(name)):
+        yield selected, load("original"), {v: load(k) for k, v in controls.items()}
+
+
+def inspect(folder, regions=RECORDS / "hair-groom-locks.tsv"):
+    controls = {"silk50": 50, "silk": 100}
+    for selected, refs, looks in lock_crops(folder, regions, controls):
+        for strength, edits in looks.items():
+            for r, ref, edit in zip(selected, refs, edits):
                 yield dict(case=r["case"], target=r["target"], lock=r["lock"], silk=strength,
                            **measure_lock(ref, edit))
 

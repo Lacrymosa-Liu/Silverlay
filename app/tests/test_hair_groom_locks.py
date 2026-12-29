@@ -33,3 +33,38 @@ def test_lock_comparison_requires_native_isolated_silk(tmp_path, edge, extra):
     (tmp_path / "settings.json").write_text(json.dumps({"looks": looks, "edge": edge}))
     with pytest.raises(ValueError, match="edge 0"):
         list(inspect(tmp_path))
+
+
+def test_line_recovery_scores_the_original_phase_and_neighbouring_fibres():
+    from tests.hair_groom_recovery import _occlusion, _score
+
+    y, x = np.indices((116, 157), np.float32)
+    source = 42. + 4.3 * np.sin(.87 * x + .1 * y)
+    changed, core, side = _occlusion(source, 32, .78, 1)
+    assert core.sum() > 100 and side.sum() > 100 and not (core & side).any()
+    reference = _score(source, source, core, side)
+    assert reference["core_L"] == reference["side97_L"] == 0.
+    assert reference["phase"] == pytest.approx(1.)
+    assert _score(source, changed, core, side)["core_L"] > 9.
+    # Restoring the centre at the cost of an adjacent shadow must be visible.
+    dark = source.copy()
+    dark[side] -= 6.
+    error = _score(source, dark, core, side)
+    assert error["core_L"] == 0.
+    assert error["side97_L"] == pytest.approx(6.)
+
+
+def test_recovery_includes_both_polarities_without_changing_input():
+    from tests.hair_groom_recovery import assess
+
+    y, x = np.indices((78, 94), np.float32)
+    source = 47. + np.cos(.9 * x + .16 * y)
+    original = source.copy()
+    rows = list(assess(source, 1.))
+    np.testing.assert_array_equal(source, original)
+    assert len(rows) == 8
+    assert {r["sign"] for r in rows} == {-1, 1}
+    for raw, silk in zip(rows[::2], rows[1::2]):
+        assert (raw["silk"], silk["silk"]) == (0, 100)
+        assert raw["angle"] == silk["angle"] and raw["sign"] == silk["sign"]
+        assert silk["core_L"] < raw["core_L"] * .45
