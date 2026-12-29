@@ -648,3 +648,17 @@ per group in ledger order with `--record-rejections`.
   were accepted. 007 stayed byte-identical to the original at each
   setting. Inspect the skin visible between both sides in 001/002 and
   check the amber part of 003 separately after recompression as above.
+
+### Single-control desktop replay
+
+`hair_groom_entry` now accepts the individual matrix controls, e.g.
+`--look silk50`, `--look silk` and `--look part65`. Supply a photo with the
+control enabled. The driver checks all other desktop parameters against
+their starting values, checks the remaining hair controls in the stdio
+process, and leaves the relevant desktop panel selected in the screenshot.
+
+With the 76903c4 engine, the 50 setting on **dev18/006**, 100 on
+**dev18/002** and **challenge8/004**, and fill 65 on **part8/001** passed.
+Checked the saved panels. The CPU Qt and MCP previews matched as did the
+native PNG exports. These exercise the actual controls, undo/redo, recipe
+save and reopen. Render consistency alone does not certify appearance.

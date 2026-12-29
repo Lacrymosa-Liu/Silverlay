@@ -1,6 +1,8 @@
 """Replay a single licensed portrait through Qt and the real MCP stdio process.
 
 Run from app/ with python -m tests.hair_groom_entry PHOTO --out PRIVATE_DIR.
+Use --look silk50 or --look silk to isolate smoothing. For a part-only
+check, use --look part65 on a photo with a detected part.
 The new directory contains photos, recipes and the test user's local catalogue.
 Use a portrait with a single detected face and enough hair to enable the controls.
 """
@@ -88,10 +90,15 @@ def desktop(photo, out, look):
         w.nav_buttons[1].click()
         w.subnav_buttons["发型"].click()
         snapshot("original")
+        before = dict(w.params)
+        assert not any(before.get(k) for k in LOOKS["strong"])
         values = LOOKS[look].copy()
         if not w.controls["hair_part_fill"].isEnabled():
-            values.pop("hair_part_fill")
+            values.pop("hair_part_fill", None)
+        assert values, f"No controls in {look} are available for this portrait"
         for tab, keys in (("发型", ("hair_part_fill",)), ("发质", ("hair_silk", "hair_strand", "hair_lustre"))):
+            if not any(key in values for key in keys):
+                continue
             w.subnav_buttons[tab].click()
             settle()
             for key in keys:
@@ -105,6 +112,7 @@ def desktop(photo, out, look):
                     app.processEvents()
                     assert w.params[key] == values[key]
         snapshot("edited")
+        assert dict(w.params) == {**before, **values}
         w.undo()
         settle()
         assert any(w.params[k] != v for k, v in values.items())
@@ -154,6 +162,7 @@ def studio(photo, out, look, values):
         assert {k: v for k, v in LOOKS[look].items() if k in hair["available"]} == values
         params = call("set_parameters", patch=values)["params"]
         assert all(params[k] == v for k, v in values.items())
+        assert not any(params.get(k) for k in LOOKS["strong"] if k not in values)
         preview("mcp-before", before=True)
         preview("mcp-after")
         undone = call("undo")["params"]
@@ -176,7 +185,7 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("photo", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--look", choices=["medium", "strong"], default="strong")
+    parser.add_argument("--look", choices=tuple(LOOKS), default="strong")
     args = parser.parse_args()
     if not __debug__:
         parser.error("This check requires normal Python assertions")
