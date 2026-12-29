@@ -549,3 +549,25 @@ not a general hair accuracy score.
 
 The 14 frequency regressions passed. The combined portrait suite passed
 484 tests and six subtests on CPU. Native checks continue separately.
+
+### Repeatability under load
+
+A 951 × 1275 long shot missed once during concurrent native exports and
+succeeded on retry. Repeated five development photos with the real local
+model and simulated the optional group deadline expiring after detector
+call 1, 2, 5, 7 or 80. Substitute only the clock in the portrait module.
+The last case acts as the unexpired reference. With the earlier schedule,
+two small sitters returned no result in three and two trials respectively.
+One single portrait, a pair and a group of four remained stable.
+
+Run the initial frame and at most five fallback tiles unconditionally when
+the full frame misses. Budget up to three verification crops per shortlisted
+sitter (maximum five). Continue to reject unverified clipped meshes.
+Additional group searches still use the original two-second deadline, so
+the number of *additional* people found can still depend on runtime load.
+At the same five expiry points all five examples returned their reference
+counts and boxes (rounded to four decimal places). The two small portraits
+needed seven calls each when already out of time. The 38 tests in
+`test_portrait_detection_budget.py`, `test_portrait.py` and
+`test_portrait_guardrails.py` passed. The change does not resolve extreme
+occlusion or guarantee a fixed wall time on slow hardware.

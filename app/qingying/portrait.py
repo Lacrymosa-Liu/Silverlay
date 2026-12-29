@@ -167,7 +167,10 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
         try:
             result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=proxy))
             faces = decode(result, (0, 0, proxy_w, proxy_h))
-            deadline = time.monotonic() + 2.0
+            # A wall-clock race in the five primary tiles could lose the same
+            # sitter on a busy machine. Only optional group expansion may
+            # time out. The primary pass has a fixed call budget instead.
+            group_deadline = time.monotonic() + 2.0
             if not faces and min(proxy_h, proxy_w) >= 96:
                 # Center first avoids a crop edge crossing a centered subject.
                 # Then four 65% tiles cover the corners with generous overlap.
@@ -175,8 +178,6 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
                 crops = [(.25, .25, .75, .75), (0, 0, .65, .65),
                          (.35, 0, 1, .65), (0, .35, .65, 1), (.35, .35, 1, 1)]
                 for bounds in crops:
-                    if time.monotonic() >= deadline:
-                        break
                     box = tuple(round(v*s) for v, s in zip(bounds, (proxy_w, proxy_h, proxy_w, proxy_h)))
                     x0, y0, x1, y1 = box
                     tile = np.ascontiguousarray(proxy[y0:y1, x0:x1])
@@ -194,10 +195,15 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
                     tile = np.ascontiguousarray(proxy[y0:y1,x0:x1])
                     output = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=tile))
                     return decode(output,box)
-                _refine_small_faces(faces,proxy_w,proxy_h,locate,same_face,deadline)
+                # At most five independent sitters, each verified in up to
+                # three local crops. Never skip confirmation of a clipped ROI.
+                if len(faces) > 5:
+                    faces.sort(key=lambda f: f["bbox"][2]*f["bbox"][3], reverse=True)
+                    del faces[5:]
+                _refine_small_faces(faces,proxy_w,proxy_h,locate,same_face)
                 span = max((max(f["bbox"][2]*proxy_w,f["bbox"][3]*proxy_h) for f in faces),default=0.)
-                if len(faces)<5 and span < .24*longest and time.monotonic()<deadline:
-                    _recover_group(faces,proxy_w,proxy_h,locate,same_face,deadline)
+                if len(faces)<5 and span < .24*longest and time.monotonic()<group_deadline:
+                    _recover_group(faces,proxy_w,proxy_h,locate,same_face,group_deadline)
         except Exception as exc:
             raise RuntimeError(f"人像定位失败：{exc}") from exc
     faces = sorted(faces, key=lambda item: item["bbox"][2]*item["bbox"][3], reverse=True)[:5]
@@ -207,7 +213,7 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
     return faces
 
 
-def _refine_small_faces(faces, width, height, locate, same_face, deadline):
+def _refine_small_faces(faces, width, height, locate, same_face, deadline=None):
     """Verify small detections when a tile can cut through the real forehead.
 
     A plausible mesh may extrapolate eyes onto a mouth at a crop edge. Agreeing
@@ -235,7 +241,7 @@ def _refine_small_faces(faces, width, height, locate, same_face, deadline):
         accepted = None
         seen = set()
         for zoom, offset in ((2.16, -.08), (2.68, .03), (3.34, -.18)):
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 break
             edge = min(width, height, max(96, round(span*zoom)))
             left = int(np.clip(round(x+.5*(w-edge)), 0, width-edge))
