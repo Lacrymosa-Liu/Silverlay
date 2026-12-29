@@ -20,20 +20,21 @@ REFERENCE = ("fresh_mint", "fresh_sunshine", "retro_amber", "cinema_teal",
 Y = np.array([.2126, .7152, .0722], np.float32)
 
 
-def arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(*, charts=False):
+    parser = argparse.ArgumentParser(description="Check RAW grey scales" if charts else __doc__)
     parser.add_argument("sources", type=Path, help="Local directory matching sources.csv")
     parser.add_argument("out", type=Path, help="New directory outside the source tree")
     parser.add_argument("--app", type=Path, default=ROOT / "app", help="App checkout to import")
-    parser.add_argument("--split", choices=("dev", "holdout", "raw"), default="dev")
     parser.add_argument("--ids", nargs="+", help="Optional subset within split")
-    parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive"),
-                        default=["balance", "film", "reference"])
-    parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
-    parser.add_argument("--edge", type=int, default=1100)
-    parser.add_argument("--native", action="store_true", help="Render full pixels before export resizing")
+    parser.add_argument("--native", action="store_true", help="Render at full resolution")
+    if not charts:
+        parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "chart"), default="dev")
+        parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive"),
+                            default=["balance", "film", "reference"])
+        parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
+        parser.add_argument("--edge", type=int, default=1100)
     args = parser.parse_args()
-    if args.edge < 32:
+    if not charts and args.edge < 32:
         parser.error("--edge must be at least 32")
     if any(args.out.resolve().is_relative_to(p.resolve()) for p in (ROOT, args.app.parent)):
         parser.error("Keep private photos and comparison outputs outside the checkout")

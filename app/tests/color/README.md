@@ -97,3 +97,44 @@ studio coverage.
 Use OMP_NUM_THREADS=1 to compare decoder pixels. With two OpenMP threads,
 separate decodes of the two X-Trans samples differed by up to two 8-bit
 codes. With one thread all four unedited RAW preview hashes matched.
+
+## Camera white-balance checks
+
+The additional RAW sources are CC0 files from [raw.pixls.us](https://raw.pixls.us/).
+Run the following commands without an automatic exposure or contrast change.
+
+```bash
+python app/tests/color/neutral.py ../input ../wb-before --app ../base/app
+python app/tests/color/neutral.py ../input ../wb-after
+python app/tests/color/neutral.py ../input ../wb-native --native
+python app/tests/color/matrix.py ../input ../extra-scenes --split scene --sets balance film
+```
+
+The eight development targets use four manually labelled grey patches each.
+The automatic command receives the unlabelled frame. The eyedropper receives
+only the second patch centre. For each patch take the median of each rendered
+sRGB channel in 15×15 pixels, then the range across channels in units of 1/255.
+Average the four ranges. Smaller means closer to neutral. Levels are measured
+before PNG quantisation. These are comparisons of repeatable grey patches,
+not absolute colour accuracy, ground truth illuminants or sensor profiles.
+The default 1800 px RAW proxy and the full decode have different demosaicing.
+Do not compare the two as if they were identical.
+
+| File | As shot | Auto b899d9a | Auto b44012a | Neutral picker |
+| --- | ---: | ---: | ---: | ---: |
+| Sony 967 | 4.04 | 3.58 | 4.04 | 1.29 |
+| Sony 968 | 4.21 | 8.29 | 5.57 | 1.29 |
+| Olympus 1993 | 4.17 | 3.54 | 4.17 | 0.51 |
+| Canon 1346 | 2.05 | 3.28 | 2.05 | 1.47 |
+| Pentax 1376 | 6.83 | 3.91 | 4.40 | 1.18 |
+| Nikon 2238 | 12.48 | 12.58 | 12.48 | 1.01 |
+| Fujifilm 865 | 4.97 | 3.61 | 4.10 | 1.94 |
+| Panasonic 4096 | 3.24 | 2.85 | 2.71 | 0.28 |
+
+Viewing the paired renders exposed conflicting evidence on the warm Sony
+scene. A pale background dominates the neutral pixels even though the actual
+grey steps have a different cast. The Nikon image shows cool grey steps on
+warmer wood. An abstention is measurable as an empty automatic patch.
+The Pentax file lacks usable absolute Kelvin calibration. The picker still
+succeeds through relative edits. Additional scenes include metal on dark
+fabric, backlit trees, dunes, an indoor still life and phone DNG foliage.
