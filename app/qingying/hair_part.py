@@ -109,6 +109,59 @@ def _path(data, skin):
     return (*np.asarray(rows[::-1], np.int32).T, peak)
 
 
+def _separated(gray, x, y, *, minimum=.12):
+    """Test fine fibre direction in the moving frame of the proposed slit.
+
+    A lit lock can have the same colour and brightness as scalp. Look for
+    fibres turning away on the flanks or crossing the division. Remove the
+    wider ridge first, so its own edges cannot vote for a hair direction.
+    """
+    profile = _blur(np.interp(np.arange(_H), y, x)[:, None], 6.5)[:, 0]
+    slope = np.gradient(profile)[y, None]
+    gy, gx = np.gradient(gray - _blur(gray, 2.4))
+
+    def tensor(start, stop):
+        cols = x[:, None] + np.arange(start, stop)
+        a, b = gx[y[:, None], cols], gy[y[:, None], cols]
+        along, across = b + slope * a, a - slope * b
+        energy = a * a + b * b
+        # Cap individual gradients so a single crossing strand does not
+        # determine the orientation of an entire donor band.
+        strength = np.sqrt(energy)
+        weight = np.minimum(2., strength / (np.median(strength) + .2))
+        norm = weight / ((energy + .1) * (1. + slope * slope))
+        norm /= np.maximum(weight.sum(axis=1, keepdims=True), .1)
+        return np.array([np.sum((along * along - across * across) * norm),
+                         np.sum(2. * along * across * norm)]) / len(y)
+
+    left, right = tensor(-42, -14), tensor(15, 43)
+    middle = tensor(-9, 10)
+    transverse = .5 * (left[0] + right[0])
+    if middle[0] < -.25 and transverse < .1:
+        return False
+    if transverse < .25 and min(left @ middle, right @ middle) > .07:
+        return False
+    # A fringe hides the forehead anchor. Require stronger independent
+    # support on either side of a candidate in the crown.
+    support = np.linalg.norm(left - right) + max(0., transverse)
+    if support < minimum:
+        return False
+    # Include the rows skipped by the dynamic path. A dark intervening
+    # lock should break the transfer even if isolated ridges line up.
+    rows = np.arange(y[0], y[-1] + 1)
+    cols = np.rint(np.interp(rows, y, x)).astype(int)
+    centre = gray[rows[:, None], cols[:, None] + np.arange(-5, 6)].mean(axis=1)
+    # A row of alternating specular beads can follow an otherwise
+    # plausible path. Check curvature in the along-part light profile,
+    # including the skipped rows and allowing a steady light gradient.
+    median = np.median(centre)
+    if len(centre) >= 9:
+        steps = centre[:-4] - 2. * centre[2:-2] + centre[4:]
+        if np.mean(abs(steps)) > .085 * (median + 8.):
+            return False
+    return bool(np.percentile(centre, 5) > .50 * median)
+
+
 def _validate(x, y, peak, gray, warm, red, sem):
     """Reject unpaired streaks, highlights, silver hair and uncertain strips."""
     last = int(x[-1])
@@ -210,12 +263,17 @@ def _validate(x, y, peak, gray, warm, red, sem):
     normal = peak > 14. and len(y) >= 18 and strong > .55
     short = (peak > 6. and len(y) >= 12 and strong > .85 and scatter <= 2. and
              d_col > 6. and d_red > 4. and asymmetry < 9.)
-    return bool(normal or short)
+    clear = strong > .90 and d_col > 9. and d_red > 5.
+    minimum = .08 if clear else .14
+    # Two bright flecks in a braid can line up. Bridging a gap needs
+    # stronger evidence that the flanking locks really separate.
+    if np.diff(y).max() > 12:
+        minimum = .32
+    return bool((normal or short) and _separated(gray, x, y, minimum=minimum))
 
 
 def _field(gray, warm, sem, x, y):
     """Build a tapered transfer from native hair a measured distance away."""
-    profile = _blur(np.interp(np.arange(_H), y, x)[:, None], 2.5)
     offset = np.arange(-40, 41)
     line = gray[y[:, None], x[:, None]+offset]
     flanks = np.maximum(line[:, :20].mean(1), line[:, -20:].mean(1))
@@ -224,9 +282,17 @@ def _field(gray, warm, sem, x, y):
     right = np.min(np.where(outside & (offset >= 0), offset, 40), axis=1)
     width = float(np.clip(np.median(right-left), 6., 31.))
     shift = int(np.clip(round(1.32*width+7.), 18, 47))
+    # A peak can sit on one shoulder of a part, particularly in raking
+    # light. Track its two edges as well as its peak. Smooth in the vertical
+    # direction to keep a single crossing strand from pinching the field.
+    def profile(samples):
+        return _blur(np.interp(np.arange(_H), y, samples)[:, None], 3.5)
+
+    extent = profile(np.clip(right - left, .65 * width, 1.35 * width))
+    centre = profile(x + np.clip(.35 * (left + right), -.3 * width, .3 * width))
     yy, xx = np.ogrid[:_H, :_W]
-    dx = np.float32(xx)-profile
-    rolloff = smooth((width*.96+9.-np.abs(dx))/(width*.58+7.))
+    dx = np.float32(xx) - centre
+    rolloff = smooth((extent * .86 + 7. - np.abs(dx)) / (extent * .55 + 5.))
     taper = min(23., max(13., .89*width))
     rolloff *= smooth((yy-y[0]+10.)/taper)*smooth((y[-1]+13.-yy)/taper)
     hair, skin, accessory, bg = cv2.split(np.float32(sem)/255.)
@@ -237,14 +303,14 @@ def _field(gray, warm, sem, x, y):
     use = smooth(cv2.distanceTransform(donor, cv2.DIST_L2, 5)/10.)
     # End the part at the root. Keep uncertainty from bleeding onto the
     # forehead or borrowing from a pin, hand, skin, background or veil.
-    mix = smooth(.5+dx/(width+.5))
+    mix = smooth(.5 + dx / (.58 * extent + 1.))
     base = _blur(gray, 3.8)
     refs, weights = [], []
     for direction, share in ((-1, 1.-mix), (1, mix)):
         ref = np.roll(base, -direction*shift, 1)
         valid = np.roll(use, -direction*shift, 1)
         quality = smooth((gray-ref+3.)/16.)
-        weights.append((share*.86+.07)*valid*quality)
+        weights.append((share*.94+.03)*valid*quality)
         refs.append(ref)
     total = weights[0]+weights[1]
     norm = 1./np.maximum(total, 1.e-4)
@@ -257,6 +323,10 @@ def _field(gray, warm, sem, x, y):
     warmth = .78 + .22*smooth((warm+5.)/13.)
     fade = smooth(distance/np.clip(width*.82, 12., 27.))
     amount = rolloff*fade*light*smooth(total/.56)*(1.-shine)*warmth
+    # Tuck the two sides in more than the central slit. Keep its original
+    # irregular fine roots visible even at the highest slider position.
+    core = smooth(1. - np.abs(dx) / (.34 * extent + 1.8))
+    amount *= 1. - .38 * core
     alpha = np.stack([w*norm*amount for w in weights], axis=-1).astype(np.float32)
     alpha = _blur(alpha, 1.45)*safe[..., None]
     # A bun, an isolated reflection or a strand crossing the apex should
@@ -270,6 +340,13 @@ def _field(gray, warm, sem, x, y):
     if stats[k, cv2.CC_STAT_TOP]+stats[k, cv2.CC_STAT_HEIGHT] < y[-1]-39:
         return _Part("limited", "没有与发根连通的发缝，已保留原图")
     alpha *= smooth(_blur(support, 2.5)/.52)[..., None]
+    # A patch of clipped shadows contains no usable fibre detail.
+    # Limit each side separately after checking the geometry so a
+    # black donor cannot erase the original root texture.
+    clipped = _blur(smooth((12. - gray) / 10.), 3.8)
+    for i, direction in enumerate((-1, 1)):
+        dark = np.roll(clipped, -direction * shift, 1)
+        alpha[..., i] *= 1. - .45 * dark * dark
     alpha[alpha < .002] = 0.
     rows, cols = np.nonzero(alpha.sum(2) > 0.)
     if not len(rows) or alpha.sum() < 40.:
@@ -306,7 +383,7 @@ def _crown_path(gray, warm, red, sem, ridge):
     paths = []
     for i in range(1,n):
         a,b,w,h,area = stats[i]
-        if h < 25 or h > 97 or w > 65 or area < 70:
+        if h < 21 or h > 97 or w > 65 or area < 70:
             continue
         ys, xs = [], []
         for row in range(b,b+h):
@@ -314,7 +391,7 @@ def _crown_path(gray, warm, red, sem, ridge):
             if weights.max() < .22:
                 continue
             ys.append(row); xs.append(int(np.argmax(weights)))
-        if len(ys)<25 or len(ys)<.73*h:
+        if len(ys) < 21 or len(ys) < .73 * h:
             continue
         yy=np.asarray(ys); xx=np.asarray(xs)
         if float(np.median(yy[:8]-top[xx[:8]])) > 55 or top[xx[0]] < 12:
@@ -336,13 +413,174 @@ def _crown_path(gray, warm, red, sem, ridge):
             continue
         if np.std(np.diff(xx.astype(np.float32))) > 5.:
             continue
-        if np.mean(gray[yy,xx]-np.maximum(l[yy,xx],r[yy,xx])>9.) < .65:
+        bright = np.mean(gray[yy,xx] - np.maximum(l[yy,xx], r[yy,xx]) > 9.)
+        # A compact, high-confidence crest can lose its first rows to
+        # compression. Keep the minimum evidence for shorter candidates.
+        if bright < .65 or (len(yy) < 25 and (bright < .90 or area < 9 * h)):
             continue
-        paths.append((float(score[yy,xx].sum()),xx,yy))
+        if _separated(gray, xx, yy, minimum=.40):
+            paths.append((float(score[yy,xx].sum()),xx,yy))
     if not paths:
         return None
     _,xx,yy=max(paths,key=lambda p:p[0])
     return xx,yy
+
+
+def _rooted_path(gray, warm, red, sem, ridge):
+    """Find a second, skin-coloured division when a reflection won the search."""
+    yy, xx = np.ogrid[:_H, :_W]
+    forehead = (sem[..., 1] > 160) & (abs(xx - _CX) < 130) & (yy < 335)
+    if np.count_nonzero(forehead) < 100:
+        return
+    light, amber, blush = (np.median(v[forehead]) for v in (gray, warm, red))
+    if min(light, amber, blush) < 1.:
+        return
+    # Estimate the forehead colour at the exposure of each candidate.
+    # A bright white band on warm hair has low chroma relative to its light.
+    balance = np.clip(amber / blush, .8, 2.3)
+    hue = .5 * (warm + balance * red)
+    expected = .5 * (amber + balance * blush) * gray / light
+    shade = smooth((hue - .20 * expected + 1.) / (.40 * expected + 3.))
+    shade *= smooth((red - .15 * warm + 1.) / (.29 * np.maximum(warm, 0.) + 4.))
+    colour = warm + red
+    near = _blur(colour, 2.8)
+    excess = colour - .5 * (np.roll(near, 30, 1) + np.roll(near, -30, 1))
+    material = shade * (.35 + .65 * smooth((excess + 1.) / 12.))
+    evidence = ridge * (.12 + .88 * material)
+    path = _path(evidence[::2], sem[..., 1])
+    if path is None:
+        return
+    found = _rooted_segment(path, gray, warm, red, sem, evidence)
+    if found is not None:
+        return found
+    # A long hot lock can still outrank the true part. Retry only where
+    # several rows support a redder, warm opening matching the forehead.
+    hue_match = (amber * warm + blush * red) / (np.hypot(amber, blush) * np.hypot(warm, red) + .01)
+    support = smooth((hue_match - .92) / .063) * smooth((excess - 2.) / 14.)
+    support *= smooth((red - .20 * warm - .8) / 5.)
+    if np.count_nonzero(np.max(evidence * support, axis=1) > .60) < 42:
+        return
+    evidence *= .40 + .60 * support
+    path = _path(evidence[::2], sem[..., 1])
+    if path is not None and path[2] >= 18.:
+        return _rooted_segment(path, gray, warm, red, sem, evidence, strict_hue=True)
+
+
+def _rooted_segment(path, gray, warm, red, sem, evidence, *, strict_hue=False):
+    """Verify a connected forehead segment and its two donor bands."""
+    yy, xx = np.ogrid[:_H, :_W]
+    x, y, peak = path
+    # A specular fleck at the skin boundary can be separated from a real
+    # division by a lock. Drop that fleck and test the remaining endpoint.
+    breaks = np.flatnonzero(np.diff(y) > 12) + 1
+    if len(breaks) and len(y) - breaks[-1] <= 4:
+        x, y = x[:breaks[-1]], y[:breaks[-1]]
+        breaks = breaks[:-1]
+    if len(breaks):
+        # Validate only the contiguous piece reaching the forehead. Never
+        # let a disconnected bright lock raise the score of that piece.
+        x, y = x[breaks[-1]:], y[breaks[-1]:]
+        peak = min(peak, float(np.sum(evidence[y, x] - .26)))
+    if strict_hue:
+        near = gray[y[:, None], x[:, None] + np.arange(-5, 6)].mean(axis=1)
+        # Re-evaluate the connected section at the forehead. A dark
+        # lock above it can truncate the available transfer.
+        low = np.flatnonzero(near < .58 * np.median(near))
+        if len(low):
+            start = low[-1] + 1
+            if start > .40 * len(y):
+                return
+            x, y = x[start:], y[start:]
+            peak = min(peak, float(np.sum(evidence[y, x] - .26)))
+    if len(y) < 18 or peak < 8. or not 90 < y[-1] < 267 or abs(x[-1] - _CX) >= 110:
+        return
+    scatter = np.std(x - np.polyfit(y, x, 1)[0] * y)
+    if scatter >= 7.:
+        # A long part may have a single turn. Do not substitute the
+        # fitted curve for the actual photographed slit.
+        if len(y) < 32 or scatter >= 11.:
+            return
+        curve = np.polyval(np.polyfit(y, x, 2), y)
+        if np.std(x - curve) >= 4.:
+            return
+    # A secondary path needs its own evidence. Reject glints embedded in
+    # lighter locks, exposed skin without donors, and disconnected ridges.
+    region = ((sem[..., 0] > 155) & (abs(xx - np.median(x)) < 115)
+              & (yy >= y[0]) & (yy <= y[-1]))
+    if not region.any() or np.median(gray[y, x]) < np.percentile(gray[region], 85):
+        return
+    rows = y[:, None]
+    cols = x[:, None] + np.r_[np.arange(-40, -20), np.arange(20, 40)]
+    if np.mean(sem[rows, cols, 0] > 125) < .90:
+        return
+    flanks = gray[rows, cols]
+    left, right = flanks[:, :20].mean(1), flanks[:, 20:].mean(1)
+    high = np.maximum(left, right)
+    contrast = gray[y, x] - high
+    strong = np.mean(contrast > np.maximum(6., .11 * gray[y, x]))
+    if np.median(high) >= 102. or np.median(contrast) < 10. or strong < .50:
+        return
+    root = np.s_[y[-1]:y[-1] + 76, x[-1] - 32:x[-1] + 33]
+    skin = sem[root][..., 1] > 165
+    if not np.any(skin[:52].sum(axis=1) > 12):
+        return
+    ref = np.array([np.median(v[root][skin]) for v in (gray, warm, red)])
+    track = np.array([np.median(v[y, x]) for v in (gray, warm, red)])
+    # The strip can be in shadow or partly covered by dyed hair. Its hue
+    # must agree with the adjacent forehead and differ from both flanks.
+    chroma = np.linalg.norm(track[1:])
+    skin_chroma = np.linalg.norm(ref[1:])
+    similarity = np.dot(track[1:], ref[1:]) / max(chroma * skin_chroma, .1)
+    if similarity < .97 or not .18 * ref[0] < track[0] < .86 * ref[0]:
+        return
+    surrounding = np.median(np.hypot(warm[rows, cols], red[rows, cols]))
+    if chroma > 1.45 * max(skin_chroma, surrounding):
+        return
+    dw, dr = (v[y, x] - np.median(v[rows, cols], axis=1) for v in (warm, red))
+    minimum = .20
+    if scatter >= 7. or strong < .60 or strict_hue:
+        # On a long bend a bright neighbour can exceed the scalp in a
+        # few rows. Require row-wise agreement with the nearby forehead.
+        w, r = warm[y, x], red[y, x]
+        same = (w * ref[1] + r * ref[2]) > .97 * skin_chroma * np.hypot(w, r)
+        if len(y) < 24 or peak < 18. or np.mean(same & (dw + dr > 9.) & (dr > 2.5)) < .90:
+            return
+        minimum = .17
+    if strict_hue:
+        # Darker hair must be present on both flanks. A broad scalp
+        # gradient also gets warmer as the forehead approaches.
+        n = len(y) // 3
+        v = np.stack((left, right, gray[y, x]))
+        trend = np.median(v[:, -n:], axis=1) - np.median(v[:, :n], axis=1)
+        if np.min(trend) > .25 * np.median(v[2]):
+            return
+    dw, dr = np.median(dw), np.median(dr)
+    if dw + dr > 4. and dr > .5 and _separated(gray, x, y, minimum=minimum):
+        return x, y
+
+
+def _forehead_contact(gray, warm, red, sem, layer, region, intensity):
+    """Distinguish a widening, illuminated root from an isolated hot spot."""
+    peak = np.unravel_index(np.argmax(intensity * region), region.shape)
+    rows = np.where(region)[0]
+    if peak[0] < np.percentile(rows, 75):
+        return False
+    y, x = layer.y + peak[0], layer.x + peak[1]
+    window = np.s_[y:y+39, max(0, x-7):x+8]
+    skin = sem[window][..., 1]
+    end = np.flatnonzero(np.median(skin, axis=1) > 130)
+    if not len(end) or end[0] > 24:
+        return False
+    profile = np.array([np.median(a[window], axis=1) for a in (gray, warm, red)])
+    near = profile[:, :end[0]+1]
+    if near[0].min() < .86 * near[0, 0] or near[0, -1] < .98 * near[0, 0]:
+        return False
+    root = np.median(near[1:], axis=1)
+    face = np.median(profile[1:, end[0]:], axis=1)
+    if min(root) < 7. or min(face) < 4.:
+        return False
+    cosine = (face @ root) / (np.linalg.norm(face) * np.linalg.norm(root))
+    return bool(cosine > .97)
 
 
 def _fit(rgb, sem):
@@ -350,14 +588,17 @@ def _fit(rgb, sem):
     gray = _blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
     warm = _blur(a[..., 0]-a[..., 2], 1.85)
     red = _blur(a[..., 0]-a[..., 1], 1.5)
-    path = _path(_ridge(gray, warm, sem)[::2], sem[..., 1])
+    ridge = _ridge(gray, warm, sem)
+    path = _path(ridge[::2], sem[..., 1])
     if path is not None and _validate(*path, gray, warm, red, sem):
         layer = _field(gray, warm, sem, *path[:2])
     else:
-        crown = _crown_path(gray, warm, red, sem, _ridge(gray, warm, sem))
-        if crown is None:
+        alternate = _rooted_path(gray, warm, red, sem, ridge) if path is not None else None
+        if alternate is None:
+            alternate = _crown_path(gray, warm, red, sem, ridge)
+        if alternate is None:
             return _Part("uncertain" if path is not None else "no_part", "发缝与亮发束难以区分，已保留原图")
-        layer = _field(gray, warm, sem, *crown)
+        layer = _field(gray, warm, sem, *alternate)
     if layer.field is not None:
         # A row of narrow silver strands can simulate exposed scalp in a
         # low-resolution map. Reject fields dominated by such aligned ridges.
@@ -368,12 +609,19 @@ def _fit(rgb, sem):
         if region.any():
             # A concentrated patch of hard light through leaves can fall
             # on the genuine part. A clone would break that light pattern.
-            hot = float(np.max(_blur(patch, 3.8)[region]))
-            if hot > 170. and hot-np.median(patch[region]) > 80.:
+            intensity = _blur(patch, 3.8)
+            hot = float(np.max(intensity[region]))
+            root = _forehead_contact(gray, warm, red, sem, layer, region, intensity)
+            if not root and hot > 170. and hot-np.median(patch[region]) > 80.:
                 return _Part("reflection", "发缝有强反光或局部光斑，已保留原图")
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
             peaks = cv2.morphologyEx(patch, cv2.MORPH_TOPHAT, kernel)
             fy, fx = np.gradient(_blur(patch, .72))
+            if root:
+                # Separate silver filaments from the broad gradient of the root.
+                ty, tx = np.gradient(_blur(patch, 2.6))
+                fx -= tx
+                fy -= ty
             if (np.mean(peaks[region] > 13.) > .18 and
                     np.mean(fx[region]**2) > 1.60*np.mean(fy[region]**2)):
                 return _Part("reflection", "发束中有成排的亮丝，已保留原图")

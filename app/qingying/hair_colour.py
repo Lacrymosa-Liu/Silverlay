@@ -5,11 +5,15 @@ source. Apply independent, band-limited edits to the user's current pixels.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+from threading import RLock
+import hashlib
+
 import cv2
 import numpy as np
 
-from . import hair_specs as spec,hair_view as view
+from . import hair_specs as spec,hair_view as view,model_runtime
 from .portrait import _LEFT_BROW,_RIGHT_BROW,_LEFT_EYE,_RIGHT_EYE,_LIPS,_LOWER_NOSE,_OVAL
 
 
@@ -260,6 +264,12 @@ def _luma_guide(y,unit):
     return -np.sin(phi),np.cos(phi),coherence
 
 
+def _shift(image, dx, dy, method=cv2.INTER_LINEAR):
+    """Quantize offsets before the tile origin can affect interpolation."""
+    return cv2.remap(image, dx, dy, method | cv2.WARP_RELATIVE_MAP,
+                     borderMode=cv2.BORDER_REPLICATE)
+
+
 def _cross_flow(y,mask,scale,tx,ty,local):
     """Recover a strand crossing a coherent bundle, not the bundle itself.
 
@@ -294,19 +304,18 @@ def _cross_flow(y,mask,scale,tx,ty,local):
     direction*=view.smooth((avg(weight)-.77)/.20)
     if np.max(direction)<.001:
         return np.zeros_like(y),np.zeros_like(y)
-    h,w=y.shape
-    xx=np.arange(w,dtype=np.float32)
-    yy=np.arange(h,dtype=np.float32)[:,None]
     data=np.dstack((y*mask,mask))
     def sample(sign,r):
-        return cv2.remap(data,xx+u*(sign*r*scale),yy+v*(sign*r*scale),
-                         cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+        return _shift(data, u * (sign * r * scale), v * (sign * r * scale))
     def donor(sign):
         probes=[sample(sign,r) for r in (2.7,4.8,7.2)]
         mass=np.minimum.reduce([p[...,1] for p in probes])
         values=[p[...,0]/np.maximum(p[...,1],.12) for p in probes]
-        median=np.median(np.stack(values),axis=0)
-        spread=np.maximum.reduce(values)-np.minimum.reduce(values)
+        # Median of three without allocating and partitioning a tile stack.
+        a, b, c = values
+        low, high = np.minimum(a, b), np.maximum(a, b)
+        median = np.clip(c, low, high)
+        spread = np.maximum(high, c) - np.minimum(low, c)
         return median-y,mass,spread
     l,ml,sl=donor(-1)
     r,mr,sr=donor(1)
@@ -374,7 +383,817 @@ def _lustre_delta(lab,mask,scale,strength,previous_delta):
     return desired-y
 
 
-def _flow(lab,mask,scale,values):
+def _bundle_field(y, mask, scale):
+    """Estimate the underlying lock even where a fine strand hides it."""
+    radius = max(5, round(4.2 * scale))
+    g = cv2.GaussianBlur(y, (0, 0), max(.72, .83 * scale))
+    gx = cv2.Sobel(g, -1, 1, 0, scale=.125)
+    gy = cv2.Sobel(g, -1, 0, 1, scale=.125)
+    energy = gx * gx + gy * gy
+    # Bound each gradient's vote before pooling. A bright crossing can
+    # otherwise turn every overlapping cell through a right angle in a
+    # small preview. Very faint gradients still have little influence.
+    weight = mask * mask / (energy + .085)
+    tensor = np.dstack(((gx * gx - gy * gy) * weight, 2. * gx * gy * weight, energy * weight))
+
+    def average(image, r):
+        return cv2.boxFilter(image, -1, (2 * r + 1,) * 2)
+
+    local = average(tensor, radius)
+    cells = local[..., :2] / (local[..., 2:] + .006)
+    # Omit the centre from the wider vote. An obstruction often turns the
+    # local tensor nearly 90 degrees. Let the inner cell steer through a
+    # curl when its axis also agrees with the surrounding hair.
+    inner, outer = round(.76 * radius), round(2.28 * radius)
+    fraction = ((2 * inner + 1.) / (2 * outer + 1.)) ** 2
+    ring = (average(cells, outer) - fraction * average(cells, inner)) / (1. - fraction)
+    u, v = cv2.split(cells)
+    a, b = cv2.split(ring)
+    follow = .12 + .50 * view.smooth((u * a + v * b - .05) / .35)
+    x, z = a + follow * (u-a), b + follow * (v-b)
+    # A broad reflection can turn the low-frequency gradient across an
+    # entire lock. Vote independently with the finest resolved texture.
+    fine = y - cv2.GaussianBlur(y, (0, 0), 1.76)
+    sx = cv2.Sobel(fine, -1, 1, 0, scale=.125)
+    sy = cv2.Sobel(fine, -1, 0, 1, scale=.125)
+    power = sx * sx + sy * sy
+    mass = mask * mask / (power + .12)
+    feature = np.dstack(((sx * sx - sy * sy) * mass, 2. * sx * sy * mass, power * mass))
+    fx, fy, energy = cv2.split(average(feature, round(1.47 * radius)))
+    agreement = cv2.magnitude(fx, fy)
+    level = agreement / (energy + .05)
+    mix = .70 * view.smooth((level - .35) / .28)
+    x += mix * (fx / (agreement + .035) - x)
+    z += mix * (fy / (agreement + .035) - z)
+    angle = .5 * cv2.phase(x, z)
+    return -np.sin(angle), np.cos(angle), cv2.magnitude(x, z)
+
+
+def _line_support(residual, tx, ty):
+    """Find thin, transverse runs of a consistent sign on both sides."""
+    response = np.zeros_like(residual)
+    for angle in np.linspace(0., np.pi, 8, endpoint=False):
+        dx, dy = float(np.cos(angle)), float(np.sin(angle))
+        distance = np.arange(-4, 1) / max(abs(dx), abs(dy))
+        kernel = np.zeros((9, 9), np.float32)
+        row = np.rint(4 + dy * distance).astype(int)
+        col = np.rint(4 + dx * distance).astype(int)
+        kernel[row, col] = .2
+        left = cv2.filter2D(residual, -1, kernel)
+        right = cv2.filter2D(residual, -1, cv2.flip(kernel, -1))
+        along = .5 * (left + right)
+        crossing = abs(tx * dy - ty * dx)
+        score = along * view.smooth((crossing - .20) / .40)
+        score *= view.smooth((abs(along) - .33 * abs(left - right)) / .40)
+        response = np.where(abs(score) > abs(response), score, response)
+    return response
+
+
+def _crossing_delta(y, mask, scale, field):
+    """Reconnect a displaced fibre using the two ends in this photograph."""
+    tx, ty, coherence = field
+
+    def sample(d):
+        return _shift(y, d * tx, d * ty)
+
+    # A single strand remains a few sensor pixels wide in a large export.
+    step = max(2.05, min(3., 1.05 * scale))
+    left = .73 * sample(-step) + .27 * sample(-1.66 * step)
+    right = .73 * sample(step) + .27 * sample(1.66 * step)
+    residual = y - .5 * (left + right)
+    level = cv2.boxFilter(abs(residual), -1, (17, 17))
+    relative = residual / (level + .48 * abs(residual) + .35)
+    # A bright crossing produces false dark echoes at the sampling offset.
+    # Both ends must disagree with the centre to suppress those echoes.
+    agreement = view.smooth((abs(residual) - .35 * abs(left - right)) / (.65 * abs(residual) + .25))
+    support = _line_support(relative * agreement, tx, ty)
+    confidence = view.smooth((abs(support) - .33) / .43) * view.smooth((coherence - .065) / .235)
+    confidence *= view.smooth((abs(relative) - .18) / .56) * (support * residual > 0.)
+    # A high mean coverage alone can hide a narrow hole over a donor.
+    radius = int(np.ceil(step * 1.66))
+    coverage = cv2.erode(mask, np.ones((radius * 2 + 1,) * 2, np.uint8))
+    confidence *= view.smooth((coverage - .04) / .50)
+    confidence *= view.smooth((cv2.boxFilter(mask, -1, (13, 13)) - .82) / .17)
+    mix = agreement * confidence * view.smooth((mask - .65) / .30)
+    return -residual * mix, mix, 1.66 * step, abs(support)
+
+
+def _ridge_links(shape, indices, tangent, value, score, offset):
+    """Find one continuation on each side of a subpixel crest."""
+    h, w = shape
+    n = len(indices) - 1
+    labels = np.zeros(shape, np.int32)
+    labels.flat[indices[1:]] = np.arange(1, n + 1, dtype=np.int32)
+    x, y = tangent
+    col, row = indices % w, indices // w
+    u, v = -offset * y, offset * x
+    across = (abs(x) < abs(y)).astype(np.int32)
+    den = np.maximum(np.maximum(abs(x), abs(y)), .6)
+
+    def step(sign):
+        # A short hop can clear an interruption. Reject polarity changes,
+        # sharp turns, and sideways jumps onto a neighbouring fibre.
+        best, node = np.zeros_like(x), np.zeros_like(col)
+        for distance, weight in ((2., 1.), (3., .9)):
+            i = col + np.rint(sign * distance * x / den).astype(np.int32)
+            j = row + np.rint(sign * distance * y / den).astype(np.int32)
+            for delta in (0, -1, 1):
+                ii = np.clip(i + delta * across, 0, w - 1)
+                jj = np.clip(j + delta * (1 - across), 0, h - 1)
+                nxt = labels[jj, ii]
+                dx = (col[nxt] - col).astype(np.float32) + (u[nxt] - u)
+                dy = (row[nxt] - row).astype(np.float32) + (v[nxt] - v)
+                dot = x * x[nxt] + y * y[nxt]
+                sense = np.sign(dot)
+                lateral = dx * (y + sense * y[nxt]) - dy * (x + sense * x[nxt])
+                same = (nxt > 0) & (value * value[nxt] > 0.) & (sign * (x * dx + y * dy) > .41)
+                quality = (.39 + .61 * score[nxt]) * view.smooth((abs(dot) - .72) / .23)
+                quality *= view.smooth((1.27 - .5 * abs(lateral)) / .97) * same * weight
+                node = np.where(quality > best, nxt, node)
+                best = np.maximum(quality, best)
+        # Store both travel directions. The eigenvector can flip sign
+        # between the two endpoints. Index 0 terminates either path.
+        forward = sign * (x * x[node] + y * y[node]) > 0.
+        return (node + n * (forward & (node > 0)))[1:], best[1:]
+
+    left, p = step(-1.)
+    right, q = step(1.)
+    link = np.r_[np.int32(0), left, right]
+    gain = .978 * view.smooth((np.r_[np.float32(0.), p, q] - .08) / .64)
+    return link, gain
+
+
+def _behind_crest(y, mask, indices, tangent):
+    """Estimate the underlying double-angle axis outside the ridge footprint."""
+    g = cv2.GaussianBlur(y, (0, 0), 1.18)
+    gx = cv2.Sobel(g, -1, 1, 0, scale=.125)
+    gy = cv2.Sobel(g, -1, 0, 1, scale=.125)
+    energy = gx * gx + gy * gy
+    w = mask * mask / (energy + .15)
+    tensor = np.dstack(((gy * gy - gx * gx) * w, -2. * gx * gy * w, energy * w))
+    tensor = cv2.boxFilter(tensor, -1, (11, 11))
+    tx, ty = tangent
+    row, col = np.divmod(indices, y.shape[1])
+
+    def packed(a):
+        # Both dimensions of OpenCV's remap must be below 32767.
+        return np.pad(a, (0, -len(a) % 256)).reshape(-1, 256)
+
+    def side(distance):
+        # The packed samples use absolute coordinates. Snap offsets
+        # to OpenCV's interpolation grid before adding the origin.
+        x = packed(col.astype(np.float32) - np.rint(32. * distance * ty) / 32.)
+        z = packed(row.astype(np.float32) + np.rint(32. * distance * tx) / 32.)
+        result = cv2.remap(tensor, x, z, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        a, b, c = result.reshape(-1, 3)[:len(indices)].T
+        return a / (c + .043), b / (c + .043)
+
+    a, b = side(-7.9)
+    c, d = side(7.9)
+    r, s = .5 * (a + c), .5 * (b + d)
+    mag = np.hypot(r, s)
+    m1, m2 = np.hypot(a, b), np.hypot(c, d)
+    agreement = (a * c + b * d) / np.maximum(m1 * m2, .012)
+    reliable = view.smooth((np.minimum(m1, m2) - .03) / .15) * view.smooth((mag - .10) / .2)
+    reliable *= view.smooth((agreement + .12) / .71)
+    return r / np.maximum(.005, mag), s / np.maximum(.005, mag), reliable
+
+
+def _trace_locks(y, mask, field, axes, ridge, sharp, texture):
+    """Trace narrow outliers through turns where they bias the local field."""
+    ax, ay, local = axes
+    tx, ty, _ = field
+    plus, minus = _shift(ridge, -ay, ax), _shift(ridge, ay, -ax)
+    on = (mask > .55) & (local > .37) & (abs(ridge) > .82) & (sharp > 1.45 + .94 * texture)
+    on &= (ridge * ridge >= ridge * plus) & (ridge * ridge >= ridge * minus)
+    on &= (sharp > 2.6 * texture + 1.) | (abs(tx * ay - ty * ax) > .10)
+    points = np.flatnonzero(on).astype(np.int32)
+    dest = np.zeros((*y.shape, 4), np.float32)
+    if not len(points):
+        return dest
+    indices = np.r_[np.int32(0), points]
+
+    def take(a):
+        return np.take(a, indices)
+
+    x, z = take(ax), take(ay)
+    value, a, b = take(ridge), take(plus), take(minus)
+    score = view.smooth((abs(value) - .49) / .75) * view.smooth((take(local) - .30) / .34)
+    # Fit a parabola to the signed normal samples on the original.
+    offset = np.clip((a - b) * np.sign(value) / np.maximum(.15, 2. * abs(2. * value - a - b)), -.5, .5)
+    link, gain = _ridge_links(y.shape, indices, (x, z), value, score, offset)
+    u, v, trust = _behind_crest(y, mask, indices, (x, z))
+    h, k = x * x - z * z, 2. * x * z
+    sine = np.sqrt(np.maximum(0., .5 - .5 * (h * u + k * v)))
+    peak, tex = take(sharp), take(texture)
+    isolated = view.smooth((peak - 1.9 * tex) / (1.95 * tex + 1.2))
+    oblique = view.smooth((abs(x * take(ty) - z * take(tx)) - .15) / .26)
+    seed = trust * view.smooth((sine - .17) / .31) * np.maximum(oblique, .53 * isolated) * score
+
+    # Each pass doubles the arc length. Accumulate the background axes
+    # and their weights in both directions, counting the centre only once.
+    obs = np.stack((np.ones_like(x), seed, seed * u, seed * v, isolated, h, k, oblique, peak), axis=1)
+    obs[0] = 0.
+    carry = np.concatenate((obs, obs[1:]))
+    for _ in range(4):
+        carry += gain[:, None] * carry[link]
+        gain *= gain[link]
+        link = link[link]
+    pooled = carry[:len(obs)] - obs
+    pooled[1:] += carry[len(obs):]
+    count, vote, u, v, single, cos2, sin2, errors, light = pooled.T
+    confidence = np.hypot(u, v)
+    u /= np.maximum(.01, confidence)
+    v /= np.maximum(.01, confidence)
+    sine = np.sqrt(np.maximum(0., .5 - .5 * (h * u + k * v)))
+    inv = 1. / (count + .01)
+    straight = np.hypot(cos2, sin2) * inv
+    stable = view.smooth((straight - .62) / .24) * view.smooth((count - 5.) / 5.)
+    stable *= view.smooth((confidence / (vote + .05) - .34) / .44)
+    distinct = view.smooth((single * inv - .25) / .43)
+    crossing = view.smooth((errors * inv - .075) / .25) * view.smooth((vote - .85) / 1.8)
+    # A long isolated crest can pull even the neighbouring axes towards
+    # itself. Still require evidence that the enclosing locks agree.
+    sustained = view.smooth((light * inv - 11.) / 9.) * view.smooth((count - 9.) / 5.)
+    sustained *= view.smooth((single * inv - .52) / .33) * view.smooth((vote - .32) / .71)
+    amount = stable * distinct * np.maximum(crossing, sustained) * view.smooth((sine - .22) / .30)
+    amount *= .25 + .75 * score
+    signals = np.stack((np.ones_like(x), .5 + .5 * u, .5 * v, sine), axis=-1)
+    dest.reshape(-1, 4)[points] = (signals * (1.47 * amount[:, None]))[1:]
+    return dest
+
+
+def _slant_support(y, mask, scale, field):
+    """Isolate coherent oblique crests between similarly oriented locks."""
+    tx, ty, coh = field
+    ax, ay, local = _luma_guide(y, .48)
+
+    # Look for an extremum across the local fibre, with the same sign
+    # sustained in both directions. This rejects the two false echoes.
+    left = _shift(y, -2.5 * ay, 2.5 * ax)
+    right = _shift(y, 2.5 * ay, -2.5 * ax)
+    residual = y - .5 * (left + right)
+    texture = cv2.boxFilter(abs(y - cv2.GaussianBlur(y, (0, 0), 1.32)), -1, (17, 17))
+    sharp = abs(residual) - .5 * abs(left - right)
+    ridge = residual / (texture + .30 * abs(residual) + .38)
+    ridge *= .2 + .8 * view.smooth((sharp + .15 * abs(residual)) / (.56 * abs(residual) + .42))
+    a = _shift(ridge, -3.6 * ax, -3.6 * ay)
+    b = _shift(ridge, 3.6 * ax, 3.6 * ay)
+    vote = .4 * (a + b) + .2 * ridge
+    strength = view.smooth((abs(vote) - .75 - .25 * abs(a - b)) / .54)
+    strength *= view.smooth((sharp - .34 * texture) / (.74 * texture + .39))
+    strength *= view.smooth((local - .50) / .32) * (ridge * vote > 0.) * mask
+
+    # The slant pulls the centre tangent towards itself. Inspect the
+    # enclosing tangent on both sides. A bend or fork has no such pair.
+    distance = max(5., 4.4 * scale)
+    axes = np.dstack((tx * tx, tx * ty, coh))
+    u, r, c = cv2.split(_shift(axes, -distance * ay, distance * ax))
+    z, t, d = cv2.split(_shift(axes, distance * ay, -distance * ax))
+    p = ay * ay * u - 2. * ax * ay * r + ax * ax * (1. - u)
+    q = ay * ay * z - 2. * ax * ay * t + ax * ax * (1. - z)
+    separation = np.sqrt(np.maximum(0., np.minimum(p, q)))
+    strength *= view.smooth((separation - .15) / .16) * view.smooth((.87 - abs(ax * ty - ay * tx)) / .22)
+    strength *= view.smooth((np.minimum(c, d) - .19) / .22)
+    strength *= view.smooth((.30 - (u - z)**2 - (r - t)**2) / .24)
+    # Pool axial projections. A change of tangent sign is not a bend.
+    u, r = .5 * (u + z), .5 * (r + t)
+    vx, vy = u * tx + r * ty, r * tx + (1. - u) * ty
+    norm = np.maximum(cv2.magnitude(vx, vy), .7)
+    vx /= norm
+    vy /= norm
+    sine = abs(ax * vy - ay * vx)
+    paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture)
+    strength = np.maximum(0., strength - paths[..., 0])
+    info = paths + np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
+    # Width along the normal distinguishes a broad illuminated strand
+    # from a fine outlier on the same path. On a thin line the contrast
+    # at 2.5 px is already close to the contrast at 4.2 px. Measure both
+    # before blurring and pool only the detected crest samples.
+    a = _shift(y, -4.2 * ay, 4.2 * ax)
+    b = _shift(y, 4.2 * ay, -4.2 * ax)
+    outer = np.maximum(0., np.sign(residual) * (y - .5 * (a + b)))
+    broad = view.smooth((outer - 3.7 * texture - 1.6) / (3.3 + 1.55 * texture))
+    broad *= view.smooth((.715 * outer - abs(residual)) / (.18 * outer + .5))
+    # Estimate the obstruction and the underlying lock separately.
+    # Both axes are unsigned. The third foreground channel tracks the
+    # polarity of the obstruction.
+    weight = info[..., 0]
+    crest = np.dstack((weight * (ax * ax - ay * ay), 2. * weight * ax * ay,
+                       weight * np.sign(residual), weight * broad))
+    background = cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62))
+    foreground = cv2.split(cv2.GaussianBlur(crest, (11, 11), 1.62))
+    wide = foreground[3] / (background[0] + .006)
+    protect = view.smooth((wide - .08) / .58)
+    return background, foreground[:3], local * abs(ax * ty - ay * tx), local, protect
+
+
+def _turn_guard(y, transverse, local, support, rate, sine):
+    """A shallow crossing in busy hair can be a turn within the lock."""
+    # Count competing local directions in a ring surrounding the crest.
+    strength = abs(y - cv2.GaussianBlur(y, (0, 0), 1.12))
+    energy = view.smooth((strength - 1.2) / 4.3) * local * local * view.smooth((transverse - .05) / .27)
+    ring = cv2.boxFilter(energy, -1, (33, 33)) - (9. / 33.)**2 * cv2.boxFilter(energy, -1, (9, 9))
+    uncertain = view.smooth((ring - .045) / .065) * view.smooth((.64 - sine) / .30)
+    # Accept an extended path or one that also crosses at steeper angles.
+    evidence = .77 * support + 1.82 * np.maximum(0., rate - .34 * support)
+    extent = cv2.boxFilter(evidence, -1, (29, 29))
+    return 1. - uncertain * view.smooth((.085 - extent) / .05)
+
+
+def _shared_residual(crest, support, guard, y, a, b, delta, blend):
+    """Subtract the interruption common to consecutive crest samples.
+
+    Interpolating the whole gap can remove a real fibre that is still
+    visible under the crossing. Average only the proposed *change* along
+    the foreground crest. Preserve the centre's own texture in the rest.
+    """
+    u, v, signed = crest
+    angle = .5 * cv2.phase(u, v)
+    tx, ty = np.cos(angle), np.sin(angle)
+    coherence = cv2.magnitude(u, v) / (support + .001)
+    coverage = view.smooth((support - .01) / .09) * guard
+    weight = coverage * view.smooth((coherence - .37) / .38)
+    if not np.any(weight):
+        return delta, blend
+    data = np.dstack((delta * weight, weight))
+    total = data.copy()
+    for step in (1.48, 3.14):
+        dx, dy = step * tx, step * ty
+        total += _shift(data, dx, dy, cv2.INTER_CUBIC) + _shift(data, -dx, -dy, cv2.INTER_CUBIC)
+    value, mass = cv2.split(total)
+    change = value / np.maximum(.35, mass)
+    # Prefer a correction opposing the measured sign of the obstruction.
+    valid = view.smooth((mass - .91) / 2.41) * view.smooth((coherence - .26) / .46)
+    valid *= view.smooth((.62 - change * signed / (support + .008)) / 2.7)
+    # Bound the result by the two observed donor tones, with limited
+    # leeway for a highlight between samples.
+    cap = np.minimum(.18 + .16 * abs(delta), 3.)
+    proposal = np.clip(change, np.minimum(a, b) - y - cap, np.maximum(a, b) - y + cap)
+    correction = delta + .83 * valid * (proposal - delta)
+    extra = np.maximum(0., coverage - blend) * view.smooth((support - .055) / .16)
+    return correction, blend + .79 * valid * extra
+
+
+def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
+    """Connect the two ends of a hidden fibre, including its colour."""
+    (support, u, r, rate), crest, transverse, local, protect = _slant_support(y, mask, scale, field)
+    # A real crossing changes the measured orientation or has strong
+    # signed support over consecutive pixels. A noisy highlight can be
+    # a local extremum yet agree with its parent lock.
+    picked = np.maximum(view.smooth((transverse - .085) / .28), view.smooth((vote - .54) / .33))
+    base = base * picked
+    opacity = opacity * picked
+    tx, ty, _ = field
+    # Along a near-perpendicular crossing a short fixed span suffices.
+    # Move the endpoints of a shallow crossing past its two shoulders.
+    # The log-gradient of Gaussian density estimates the offset to the crest.
+    dx = cv2.Sobel(support, -1, 1, 0, scale=1.62**2 / 8.)
+    dy = cv2.Sobel(support, -1, 0, 1, scale=1.62**2 / 8.)
+    vx, vy = u * tx + r * ty, r * tx + (support - u) * ty
+    sine = np.clip(rate / (support + .0001), .23, 1.)
+    # A short bridge can approach a rim more closely than a slanted
+    # one. Bound the longest sample before steering to avoid crossing
+    # any holes, including alpha cutouts and other people's hair.
+    reach = 3.4 / sine + cv2.magnitude(dx, dy) / ((support + .002) * sine * sine)
+    reach = np.clip(reach, step, 17.)
+    distance = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)
+    guard = view.smooth((distance - reach) / 3.5) * view.smooth((mask - .51) / .36)
+    confirmed = _turn_guard(y, transverse, local, support, rate, sine)
+    confirmed *= 1. - protect
+    keep = 1. - .8 * (1. - confirmed) * view.smooth((support - .01) / .032)
+    base *= keep
+    opacity *= keep
+    guard *= confirmed
+    blend = view.smooth((support - .035) / .12) * guard
+    steer = view.smooth(blend * 4.)
+    norm = np.maximum(cv2.magnitude(vx, vy), .001)
+    tx = tx + steer * (vx / norm - tx)
+    ty = ty + steer * (vy / norm - ty)
+    offset = (dx * tx + dy * ty) / ((support + .002) * sine * sine)
+    span = 3.4 / sine
+    left = step + steer * (np.clip(span - offset, 1.55, 17.) - step)
+    right = step + steer * (np.clip(span + offset, 1.55, 17.) - step)
+
+    def sample(s):
+        return _shift(lab, s * tx, s * ty)
+
+    a, b = sample(-left), sample(right)
+    delta = (a - lab) + (b - a) * (left / (left + right))[..., None]
+    blend /= 1. + np.square((a[..., 0] - b[..., 0]) / 24.)
+    change, blend = _shared_residual(crest, support, guard, y, a[..., 0], b[..., 0], delta[..., 0], blend)
+    # Leaving the chroma in place can turn a removed white line into a
+    # red one in dark hair. Require compatible colour on the two donors.
+    amount = opacity + blend * (1. - opacity)
+    amount /= 1. + (np.square(a[..., 1] - b[..., 1]) + np.square(a[..., 2] - b[..., 2])) / 64.
+    chroma = amount[..., None] * np.clip(delta[..., 1:], -12., 12.)
+    return base + blend * (change - base), chroma, protect
+
+
+def _fibre_delta(y, mask, scale, field):
+    """Repair short discontinuities only where local fibres predict them."""
+    tx, ty, coherence = _luma_guide(y, min(1.15, scale))
+    # Intersect whole sensor rows or columns, so only the other axis needs
+    # interpolation. The local regression compensates lost fibre contrast.
+    den = np.maximum(abs(tx), abs(ty))
+    ax, ay = tx / den, ty / den
+
+    def sample(r):
+        return _shift(y, r * ax, r * ay, cv2.INTER_CUBIC)
+
+    def local(a):
+        return cv2.boxFilter(a, -1, (9, 9))
+
+    left = .52 * sample(-1.) + .48 * sample(-2.)
+    right = .52 * sample(1.) + .48 * sample(2.)
+    prediction = .5 * (left + right)
+    residual = y - prediction
+    fine = prediction - cv2.GaussianBlur(y, (0, 0), 1.22)
+    error = np.maximum(local(residual * residual), 0.)
+    ratio = (local(fine * residual) + .18 * error) / (local(fine * fine) + .48)
+    correction = np.clip(ratio, 0., .42) * fine - residual
+    # Compare prediction error with the variation between both ends. A
+    # natural turn or specular transition also varies along the strand.
+    deviation = np.sqrt(error)
+    side = abs(left - right)
+    variation = local(side * side)
+    evidence = view.smooth((error - .25 * variation) / (.55 * variation + .38))
+    significant = view.smooth((abs(correction) - .36 * deviation) / (.94 * deviation + .35))
+    isolated = view.smooth((abs(correction) - .56 * side - 1.35 * deviation) / (deviation + .35))
+    gain = significant * (.16 + .72 * evidence) + .36 * isolated
+    gain *= (.10 + .88 * view.smooth((coherence - .08) / .52)) / (1. + np.square(side / 7.))
+    gain *= view.smooth((cv2.boxFilter(mask, -1, (11, 11)) - .78) / .20)
+
+    gain = np.minimum(gain * view.smooth((mask - .58) / .40), .86)
+    bx, by, coarse = field
+    oblique = abs(bx * ty - by * tx)
+    side_energy = np.square(coherence * oblique)
+    # A curl can rotate the whole field. Compare axes at the same
+    # position before pooling to avoid treating that turn as disorder.
+    span = max(8, round(10. * scale))
+
+    def avg(a):
+        return cv2.boxFilter(a, -1, (2 * span + 1,) * 2)
+
+    spread = avg(mask * side_energy) / (avg(mask * coherence * coherence) + .025)
+    reliable = view.smooth((coarse - .06) / .23)
+    conflict = view.smooth((oblique * coherence - .08) / .28)
+    outlier = view.smooth((abs(correction) - 1.42 * deviation - .41 * side) / (.92 * deviation + .33))
+    picked = np.maximum(conflict, outlier)
+    disorder = view.smooth((spread - .011) / .024) * reliable
+    # An uncorrelated fluctuation on a well resolved fibre recurs in
+    # the prediction error. It need not be a transverse hair.
+    grain = view.smooth((local(evidence) - .5) / .33)
+    grain *= view.smooth((local(coarse + coherence) - 1.14) / .26)
+    gain *= np.maximum(grain, .06 + .94 * np.maximum(.72 * picked, disorder))
+    # In unresolved shadow, sensor grain alone can suggest both a ridge
+    # and a crossing. Require evidence of fibres around that ridge. Pool
+    # the confidence separately from the tangent so bends still qualify.
+    resolved = avg(mask * coherence) / np.maximum(.05, avg(mask))
+    # A soft lock can have a clear broad axis with no resolved fibres at
+    # the sensor scale. In that case a prediction error may just be
+    # photographed grain. Test direction in the band being repaired.
+    narrow = y - cv2.GaussianBlur(y, (0, 0), .76)
+    gx = cv2.Sobel(narrow, -1, 1, 0, scale=.125)
+    gy = cv2.Sobel(narrow, -1, 0, 1, scale=.125)
+    across = cv2.boxFilter(np.square(ty * gx - tx * gy), -1, (13, 13))
+    along = cv2.boxFilter(np.square(tx * gx + ty * gy), -1, (13, 13))
+    direction = (across - along) / (across + along + .014)
+    # Even an isolated error needs some support from the finer axes.
+    gain *= view.smooth((direction - .25 + .11 * picked) / .37)
+    return gain * correction, disorder, view.smooth((resolved - .21) / .26)
+
+
+def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
+    """Close a gap if two ends agree on a departure from the local light."""
+    tx, ty, coherence = field
+
+    def blur(lightness, sigma):
+        # Three box filters approximate a wide surround. A box of radius
+        # r has variance r(r + 1)/3. Mix neighbouring radii to match σ².
+        r = int(sigma - .5)
+        wide = round(1.5 * (sigma**2 - r * (r + 1)) / (r + 1))
+        band = np.dstack((lightness * mask, mask))
+        for i in range(3):
+            size = 2 * (r + (i < wide)) + 1
+            band = cv2.boxFilter(band, -1, (size, size))
+        return band[..., 0] / np.maximum(band[..., 1], .01), band[..., 1]
+
+    # Avoid measuring the removed strand as a bright crest.
+    body, coverage = blur(y if repaired is None else repaired, max(2.15, 2.55 * scale))
+    axes = np.dstack((tx * tx, tx * ty, coherence))
+
+    # Measure the crest relative to nearby hair on both sides.
+    # A wide specular band may interrupt many locks at once.
+    radius = max(6., 6. * scale)
+    band = np.dstack((body, coverage))
+    a, p = cv2.split(_shift(band, -ty * radius, tx * radius))
+    b, q = cv2.split(_shift(band, ty * radius, -tx * radius))
+    mass = np.minimum(coverage, np.minimum(p, q))
+    centre = body - .5 * (a + b)
+    donors = np.dstack((centre, mass))
+
+    def follow(step):
+        # Integrate to the midpoint using t t^T. Interpolating signed
+        # tangent vectors directly would cancel at a sign reversal.
+        a, b, c = cv2.split(_shift(axes, tx * step, ty * step))
+        u, v = a * tx + b * ty, b * tx + (1. - a) * ty
+        bend = cv2.magnitude(u, v)
+        distance = (2. * step) / np.maximum(.45, bend)
+        value, support = cv2.split(_shift(donors, distance * u, distance * v))
+        weight = view.smooth((bend - .58) / .34) * view.smooth((c - .02) / .35)
+        return value, weight * view.smooth((support - .56) / .37)
+
+    first, p = follow(-3.80 * scale)
+    last, q = follow(3.80 * scale)
+    steady = view.smooth((coherence - .05) / .36) * np.sqrt(p * q)
+    # Preserve the original base illumination. Match signed departures
+    # from that base on the two ends of the same lock.
+    middle = .5 * (first + last)
+    delta = middle - centre
+    side = abs(first - last)
+    consistent = 1. / (1. + np.square(side / (2.4 + .65 * abs(middle))))
+    valid = view.smooth((mass - .66) / .30) * view.smooth((mask - .65) / .32)
+    stable = steady * valid * consistent * view.smooth((abs(middle) - .15) / .85)
+    intent = view.smooth((abs(delta) - .24 * side - .11) / (.39 * abs(middle) + .7))
+    gap = np.clip(delta * stable * intent, -.32 * y, .35 * y + .4)
+    return gap * (.14 + .78 * disorder)
+
+
+def _profile_step(scale):
+    """Keep the profile grid near one cell per lock sample."""
+    if scale >= 3.24:
+        return 4
+    return 2 if scale >= 1.62 else 1
+
+
+def _profile_intent(field, mask, unit, disorder, texture, envelope):
+    """Require visible disarray inside a stable, resolved family of locks."""
+    tx, ty, confidence = field
+    radius = round(13. * unit)
+
+    def mean(a):
+        return cv2.boxFilter(a, -1, (2 * radius + 1,) * 2)
+
+    # Compare axes using double angles. A large turn is legitimate even
+    # when individual strands disagree locally. A near-constant direction
+    # rarely needs any work beyond the repair of individual crossings.
+    level = mean(confidence)
+    agreement = cv2.magnitude(mean(confidence * (tx * tx - ty * ty)),
+                              mean(2. * confidence * tx * ty)) / (level + .002)
+    steady = view.smooth((agreement - .70) / .20) * view.smooth((level - .18) / .22)
+    spread = view.smooth((.999 - agreement) / .049)
+    spread = np.maximum(.13 + .87 * spread, .85 * view.smooth((level - .49) / .24))
+    busy = view.smooth((mean(disorder) - .06) / .27)
+    # A few highlights cannot establish a whole patch of frizz.
+    detail = mean(np.minimum(abs(texture), 4.5))
+    body = mean(abs(envelope))
+    resolved = view.smooth((detail - .59) / 1.22)
+    resolved *= view.smooth((detail - .31 * body) / (.41 * body + .14))
+    active = steady * resolved * np.sqrt(busy * spread) * view.smooth((confidence - .06) / .19)
+    active = cv2.GaussianBlur(active, (0, 0), 1.68 * unit)
+    return active * view.smooth((mean(mask) - .62) / .34) * view.smooth((mask - .58) / .39)
+
+
+def _follow_profile(field, mask, unit, bands, room):
+    """Borrow two spatial bands from within the same curved lock."""
+    tx, ty, coherence = field
+    axes = np.dstack((tx * tx, tx * ty, coherence, mask))
+    sample = np.dstack((*bands, mask, coherence))
+    sums = [.56 * b for b in bands]
+    totals = [.56, .56]
+    near = []
+    for distance in (2.56, 5.6, 9.8, 15.45):
+        span = distance * unit
+        inside = view.smooth((room - span - .5) / 2.)
+        for sign in (-1., 1.):
+            # Project the incoming tangent onto the axis at the midpoint.
+            # Interpolating signed directions can cancel at a sign flip.
+            step = sign * span
+            u, r, c, cover = cv2.split(_shift(axes, .5 * step * tx, .5 * step * ty))
+            a, b = u * tx + r * ty, r * tx + (1. - u) * ty
+            norm = cv2.magnitude(a, b)
+            reach = step / np.maximum(.46, norm)
+            first, second, m, k = cv2.split(_shift(sample, reach * a, reach * b))
+            if len(near) < 2:
+                near.append((first, second))
+            valid = inside * view.smooth((norm - .69) / .28)
+            valid *= view.smooth((np.minimum(cover, m) - .62) / .33)
+            valid *= .20 + .80 * view.smooth((np.minimum(c, k) - .07) / .29)
+            for i, value in enumerate((first, second)):
+                # The narrower profile has a shorter predictable span.
+                if i == 0 and distance > 11.:
+                    continue
+                weight = valid * (1. - distance / (17., 31.)[i])
+                sums[i] += weight * value
+                totals[i] = totals[i] + weight
+    result = np.zeros_like(mask)
+    for i, band in enumerate(bands):
+        radius = round((6.1, 9.)[i] * unit)
+
+        def mean(x):
+            return cv2.boxFilter(x, -1, (2 * radius + 1,) * 2)
+
+        prediction = sums[i] / totals[i]
+        power, fitted = mean(band * band), mean(prediction * prediction)
+        # Stay close to the actual local amplitude and phase. An existing
+        # crest sustained on both sides gets priority over a long estimate.
+        corr = mean(band * prediction) / np.sqrt((power + .15) * (fitted + .15))
+        trust = view.smooth((totals[i] - .82) / 2.) * (.30 + .70 * view.smooth((corr - .05) / .57))
+        rms = np.sqrt(power + .23)
+        scale = rms / np.sqrt(fitted + .23)
+        gain = 1. + np.clip(scale - 1., -.08, .42) * corr * corr
+        lower = np.minimum(band * near[0][i], band * near[1][i])
+        intact = view.smooth((lower - .13 * power) / (.72 * power + .3))
+        aligned = view.smooth((band * prediction - .08 * power) / (.59 * power + .3))
+        delta = np.clip(gain * prediction - band, -1.68 * rms, 1.68 * rms)
+        delta *= 1. - .82 * intact * (.64 + .36 * aligned)
+        result += trust * (delta - mean(delta))
+    return result
+
+
+def _profile_delta(y, mask, scale, field, bridge, disorder):
+    """Rejoin interrupted groups without replacing individual fibres or light."""
+    if not np.any(disorder > .06):
+        return np.zeros_like(mask)
+    detail = abs(y - cv2.GaussianBlur(y, (0, 0), max(.82, .945 * scale)))
+    step = _profile_step(scale)
+    unit = max(.83, scale / step)
+    tx, ty, coherence = field
+    footprint = cv2.GaussianBlur(abs(bridge), (0, 0), 2.15)
+    levels = []
+    if step > 1:
+        light = np.dstack((y * mask, bridge * mask, mask, disorder))
+        axes = np.dstack((coherence * (tx * tx - ty * ty), 2. * coherence * tx * ty))
+        for _ in range(step.bit_length() - 1):
+            levels.append(light.shape[:2][::-1])
+            detail = cv2.pyrDown(detail)
+            light = cv2.pyrDown(light)
+            axes = cv2.pyrDown(axes)
+        y, bridge, coverage, disorder = cv2.split(light)
+        denom = np.maximum(.02, coverage)
+        y /= denom
+        bridge /= denom
+        u, v = cv2.split(axes)
+    else:
+        coverage = mask
+        u, v = coherence * (tx * tx - ty * ty), 2. * coherence * tx * ty
+    width = 2 * round(2.34 * unit) + 1
+    u, v = (cv2.boxFilter(z, -1, (width, width)) for z in (u, v))
+    angle = .5 * cv2.phase(u, v)
+    field = np.cos(angle), np.sin(angle), cv2.magnitude(u, v)
+
+    # Keep the native fibres and broad illumination outside the two
+    # predicted bands. Normalize by hair coverage near a part or edge.
+    work = np.dstack((y * coverage, bridge * coverage, coverage))
+
+    def smooth(sigma):
+        data = cv2.GaussianBlur(work, (0, 0), sigma * unit)
+        return data[..., :2] / np.maximum(data[..., 2:], .02)
+
+    fine, middle, broad = (smooth(s) for s in (.925, 2.36, 4.90))
+    whole, correction = cv2.split(fine - broad)
+    active = _profile_intent(field, coverage, unit, disorder, detail, whole)
+    active = np.maximum(active - .004, 0.)
+    left, top, w, h = cv2.boundingRect(np.uint8(active > 0.))
+    if not w:
+        return np.zeros_like(mask)
+    # Include the longest chord and both local statistics windows.
+    halo = round(34. * unit) + 3
+    region = np.s_[max(0, top - halo):top + h + halo, max(0, left - halo):left + w + halo]
+    # A narrow alpha hole may be smaller than a pyramid cell. Measure
+    # available room in the full matte before taking a coarser sample.
+    room = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)[::step, ::step] / step
+    first = (fine[..., 0] - middle[..., 0])[region]
+    bands = first, whole[region] - first
+    axes = tuple(axis[region] for axis in field)
+    delta = np.zeros_like(coverage)
+    delta[region] = _follow_profile(axes, coverage[region], unit, bands, room[region])
+    # A just-repaired crossing must not be corrected twice. Only count
+    # the part of the adjustment with the same sign as the prediction.
+    shared = np.clip(correction, np.minimum(delta, 0.), np.maximum(delta, 0.))
+    delta = 1.25 * active * (delta - shared)
+    for size in reversed(levels):
+        delta = cv2.pyrUp(delta, dstsize=size)
+    guard = view.smooth((mask - .59) / .38) / (1. + np.square(footprint / 1.17))
+    return delta * guard
+
+
+def _detached_heads(matte, frame, rect, landmarks):
+    """Exclude large, disconnected hair masses away from this sitter.
+
+    A second face may be turned away or too soft to detect. Its hair can
+    still be quite confidently segmented. Keep the selected person's low
+    locks even when the cheek, a scarf or a hand interrupts their outline.
+    """
+    unit = frame.unit
+    radius = max(1, round(.011 * unit))
+    dense = cv2.morphologyEx(np.uint8(matte > 149), cv2.MORPH_OPEN,
+                             np.ones((2 * radius + 1,) * 2, np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(dense)
+    large = stats[:, cv2.CC_STAT_AREA] > max(32., .022 * unit**2)
+    large[0] = False
+    if np.count_nonzero(large) < 2:
+        return
+    x0, y0, x1, y1 = rect
+    xx, yy = (p[y0:y1, x0:x1] for p in frame.grid())
+    outline = np.rint(frame.local(landmarks)[_OVAL] - (x0, y0)).astype(np.int32)
+    face = np.zeros_like(matte)
+    cv2.fillPoly(face, [outline], 1)
+    close = cv2.distanceTransform(1 - face, cv2.DIST_L2, 5) < .075 * unit
+    contact = np.bincount(labels[close & (yy < .17) & (abs(xx) < .73)], minlength=n)
+    rooted = large & (contact > max(4., .002 * unit**2))
+    candidates = large & ~rooted & (stats[:, cv2.CC_STAT_AREA] > .08 * unit**2)
+    if not rooted.any() or not candidates.any():
+        return
+    distance = cv2.distanceTransform(np.uint8(~rooted[labels]), cv2.DIST_L2, 5)
+    outside = np.zeros(n, bool)
+    for idx in np.flatnonzero(candidates):
+        x, y, w, h, _ = stats[idx]
+        area = np.s_[y:y+h, x:x+w]
+        region = labels[area] == idx
+        if distance[area][region].min() < .065 * unit:
+            continue
+        side = np.median(abs(xx[area][region]))
+        outside[idx] = side > 1.15 or (side > .52 and np.median(yy[area][region]) < -.36)
+    if not outside.any():
+        return
+    # Include the uncertain rim of the other head up to the midway point.
+    other = cv2.distanceTransform(np.uint8(~outside[labels]), cv2.DIST_L2, 5)
+    return np.uint8((other < distance) & (other < max(5., .33 * unit)))
+
+
+@view.memo(capacity=8)
+def _groom_exclusion(source, face, others):
+    if not face or "landmarks" not in face:
+        return
+    d = _support(source, face, others)
+    if d is not None:
+        return _detached_heads(d.matte, d.frame, d.rect, face["landmarks"])
+
+
+# Slider changes share the same direction and donor search. Bound these
+# fields separately from the analysis masks. Never keep a document or RGB.
+_SILK_BYTES = 48 * 1024 * 1024
+_silk_plans = OrderedDict()
+_silk_lock = RLock()
+
+
+def _clear_silk():
+    # In-flight renders may still hold the old dictionary.
+    global _silk_plans
+    with _silk_lock:
+        _silk_plans = OrderedDict()
+
+
+model_runtime.register_close(_clear_silk)
+
+
+def _silk_plan(lab, clean, target, scale, reuse):
+    use = slice(None)
+    if reuse:
+        # Earlier edits (including a scalp fill), the exact active mask
+        # and the sampling scale all affect the search. Source identity
+        # alone cannot distinguish two versions of an upstream edit.
+        stamp = hashlib.sha256(np.ascontiguousarray(lab))
+        stamp.update(np.ascontiguousarray(target))
+        key = (clean.shape, scale, stamp.digest())
+        use = target > 0.
+        with _silk_lock:
+            cache = _silk_plans
+            if key in cache:
+                cache.move_to_end(key)
+                return use, cache[key]
+
+    field = _bundle_field(clean, target, scale)
+    crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
+    bridge, chroma, protect = _bridge_crossings(
+        lab, clean, target, scale, field, crossing, opacity, stride, vote)
+    repaired = clean + bridge
+    fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
+    lock = _lock_relief(clean, target, scale, field, repaired, disorder)
+    profile = _profile_delta(clean, target, scale, field, bridge, disorder)
+    available = np.maximum(0., repaired + fine + lock)
+    profile *= view.smooth((clean - .8) / 5.)
+    profile = np.clip(profile, -.33 * available, .36 * available + .4)
+    # Do not cut through a protected turn in a coarser band.
+    response = bridge + fine + (1. - protect) * (lock + profile)
+    plan = crossing, resolved, response, chroma
+    if not reuse:
+        return use, plan
+
+    compact = tuple(a[use] for a in plan)
+    for a in compact:
+        a.flags.writeable = False
+    with _silk_lock:
+        cache[key] = compact
+        cache.move_to_end(key)
+        while len(cache) > 24 or sum(a.nbytes for p in cache.values() for a in p) > _SILK_BYTES:
+            cache.popitem(last=False)
+    return use, compact
+
+
+def _flow(lab,mask,scale,values,exclude=None,reuse=False):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
     gloss=values.get("hair_lustre",0.)*.01
@@ -384,60 +1203,40 @@ def _flow(lab,mask,scale,values):
         return
     delta=np.zeros_like(y)
     if silk or stray:
-        tx,ty,raw_coherence=_luma_guide(y,scale)
-        confidence=raw_coherence
-        h,w=y.shape
-        gx=np.arange(w,dtype=np.float32)
-        gy=np.arange(h,dtype=np.float32)[:,None]
-        read=np.dstack((y*mask,mask))
-        def sample(r):
-            return cv2.remap(read,gx+tx*r,gy+ty*r,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
-        near=sample(scale*1.28)+sample(-scale*1.28)
-        left=sample(2.85*scale)
-        right=sample(-2.85*scale)
-        mean=near+left+right
-        deviation=np.divide(mean[...,0],mean[...,1],out=y.copy(),where=mean[...,1]>.21)-y
-        confidence=view.smooth((confidence-.022)/.52)
-        strength=(.35+.65*confidence)*view.smooth((mean[...,1]-.75)*.53)
+        target = mask if exclude is None else np.where(exclude, 0., mask)
+        clean = np.where(target > 0., y, 0.)
         if silk:
-            # An irregular fibre crossing the flow should agree with the
-            # donor on both sides of its own tangent. A genuine curl edge
-            # or highlight often has dissimilar flanks and is retained.
-            long_left=left+sample(5.0*scale)
-            long_right=right+sample(-5.0*scale)
-            ll=long_left[...,0]/np.maximum(.14,long_left[...,1])-y
-            rr=long_right[...,0]/np.maximum(.14,long_right[...,1])-y
-            both=view.smooth((np.minimum(np.abs(ll),np.abs(rr))-.65)/3.4)*(ll*rr>0.)
-            both*=view.smooth((np.minimum(long_left[...,1],long_right[...,1])-.55)/.90)
-            both*=confidence/(1.+np.square((ll-rr)/9.))
-            longer=(ll+rr)*.5
-            gentle=.75*deviation*strength/(1.+np.square(deviation/23.))
-            targeted=1.12*longer*both/(1.+np.square(longer/20.))
-            delta+=silk*(gentle+targeted*(1.-.54*both))
+            use, plan = _silk_plan(lab, clean, target, scale, reuse)
+            crossing, resolved, response, chroma = plan
+            # Both settings can clear an interruption. Reconstruct it once.
+            factor = silk * resolved
+            delta[use] = (1. - silk) * stray * crossing + factor * response
+            lab[..., 1:][use] += factor[..., None] * chroma
+        else:
+            field = _bundle_field(clean, target, scale)
+            crossing, _, _, _ = _crossing_delta(clean, target, scale, field)
+            delta = stray * crossing
         if stray:
-            left+=sample(5.*scale)
-            right+=sample(-5.*scale)
-            l=left[...,0]/np.maximum(.14,left[...,1])-y
-            r=right[...,0]/np.maximum(.14,right[...,1])-y
-            # A crosswise fibre disagrees with both flanks. Preserve a step
-            # edge or split where they do not agree on a replacement.
-            both=view.smooth((np.minimum(abs(l),abs(r))-.85)/4.25)*(l*r>0.)
-            both*=view.smooth((np.minimum(left[...,1],right[...,1])-.56)/.79)
-            both*=confidence/(1.+np.square((l-r)/12.))
-            target=(l+r)*.5
-            delta+=stray*both*(target-delta)*.93
-            cross,cross_conf=_cross_flow(y,mask,scale,tx,ty,raw_coherence)
-            delta+=min(1.,stray*1.38+silk*.16)*cross_conf*(cross-delta)
+            fine = _luma_guide(clean, min(1.65, scale))
+            cross, trust = _cross_flow(clean, target, scale, *fine)
+            delta += min(1., stray * (1.38 + silk * .16)) * trust * (cross - delta)
+        delta[target <= 0.] = 0.
     if gloss:
         delta=_lustre_delta(lab,mask,scale,gloss,delta)
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 
-def _tile(img,mask,t,d,p,scale):
+def _tile(img,mask,t,d,p,scale,exclude=None,reuse=False):
     lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
-    _flow(lab,mask,scale,p)
+    # A pure grooming pass should add its own lightness change only.
+    # Cancel OpenCV's RGB -> Lab lattice rounding in flat or protected areas.
+    groom_only = not spec.active(p, ("hair_lustre", "hair_root_balance", "hair_dye_amount"))
+    reference = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) if groom_only else img
+    _flow(lab,mask,scale,p,exclude,reuse)
     _recolour(lab,t,d,p)
     converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
+    if groom_only:
+        converted = np.clip(img + (converted - reference), 0., 1.)
     return img+(converted-img)*mask[...,None]
 
 
@@ -446,6 +1245,12 @@ def _maps(d,shape):
     m=cv2.resize(d.matte,(w,h),interpolation=cv2.INTER_LINEAR)
     t=cv2.resize(d.progress,(w,h),interpolation=cv2.INTER_LINEAR)
     return m,t
+
+
+def _tile_extent(size, limit):
+    """Spread the work evenly instead of trailing a narrow last strip."""
+    count = (size + limit - 1) // limit
+    return (size + count - 1) // count
 
 
 def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
@@ -469,24 +1274,77 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     if not m.any():
         return rgb
     out=rgb.copy()
-    pad=round(scale*(42 if values.get("hair_lustre") else 22))+4
-    # Broad boxes with fixed halos keep memory independent of frame height.
-    for row in range(0,h,416):
+    groom = bool(values.get("hair_silk") or values.get("hair_strand"))
+    exclude = _groom_exclusion(doc, face, others) if groom else None
+    if exclude is not None:
+        exclude = cv2.resize(exclude, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+        if not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
+            m[exclude] = 0
+            exclude = None
+    # Allow for the field, ridge detector, side samples and both ends
+    # of the repaired lock.
+    pad = round(scale * (42 if values.get("hair_lustre") else 26)) + 4
+    if groom:
+        pad = max(pad, 32, round(35 * scale) + 4)
+    rim = pad
+    if values.get("hair_silk"):
+        # Fifteen links on each side, up to four pixels per hop, plus
+        # the field, crossing and lock predictors. Beyond the boundary
+        # of all hair the shorter support of the local filters suffices.
+        rim = max(pad, 55, round(44 * scale) + 10)
+        pad = max(110, round(40 * scale) + 76)
+    # Balance both dimensions for the longer tracing halo. Bound the
+    # largest padded tile by the old 416 by 1152 tile at maximum scale.
+    silk = bool(values.get("hair_silk"))
+    reuse = silk and max(rgb.shape[:2]) <= 1800
+    snap = _profile_step(scale) if silk else 1
+    rows = _tile_extent(h, 816) if silk else 416
+    for row in range(0, h, rows):
         checkpoint()
-        stop=min(h,row+416)
-        ymin=max(0,row-pad)
-        ymax=min(h,stop+pad)
-        use=np.flatnonzero(np.any(m[row:stop],axis=0))
+        stop = min(h, row + rows)
+        use = np.flatnonzero(np.any(m[row:stop], axis=0))
         if not len(use):
             continue
-        left,right=max(0,use[0]-pad),min(w,use[-1]+1+pad)
-        for col in range(left,right,1152):
-            checkpoint()
-            last=min(col+1152,right)
-            a,b=max(0,col-pad),min(w,last+pad)
-            sl=np.s_[ymin:ymax,a:b]
-            edited=_tile(src[sl],m[sl].astype(np.float32)/255.,t[sl].astype(np.float32)/255.,d,values,scale)
-            out[area][row:stop,col:last]=edited[row-ymin:stop-ymin,col-a:last-a]
+        # Long locks on opposite sides of a face can be far apart. Split
+        # at gaps wider than both halos, leaving empty pixels untouched.
+        if groom:
+            cuts = np.flatnonzero(np.diff(use) > 2 * pad) + 1
+            spans = [(run[0], run[-1] + 1) for run in np.split(use, cuts)]
+        else:
+            spans = [(max(0, use[0] - pad), min(w, use[-1] + 1 + pad))]
+        for left, right in spans:
+            cols = 1152
+            if silk:
+                extra = 2 * pad + snap - 1
+                padded = min(h, stop - row + extra)
+                limit = min(cols, 1_382_400 // padded - extra)
+                cols = _tile_extent(right - left, limit)
+            for col in range(left, right, cols):
+                checkpoint()
+                last = min(col + cols, right)
+                x0, y0, x1, y1 = col, row, last, stop
+                if groom:
+                    x, y, dx, dy = cv2.boundingRect(m[row:stop, col:last])
+                    if not dx:
+                        continue
+                    x0, y0 = col + x, row + y
+                    x1, y1 = x0 + dx, y0 + dy
+                a, b = max(0, x0 - pad), max(0, y0 - pad)
+                end_x, end_y = min(w, x1 + pad), min(h, y1 + pad)
+                if pad > rim:
+                    x, y, dx, dy = cv2.boundingRect(m[b:end_y, a:end_x])
+                    end_x = min(end_x, a + x + dx + rim)
+                    end_y = min(end_y, b + y + dy + rim)
+                    a += max(0, x - rim)
+                    b += max(0, y - rim)
+                # Keep the same sampling grid as a single full render.
+                a -= a % snap
+                b -= b % snap
+                sl = np.s_[b:end_y, a:end_x]
+                edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
+                               t[sl].astype(np.float32) / 255., d, values, scale,
+                               None if exclude is None else exclude[sl], reuse)
+                out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
     return out
 
 

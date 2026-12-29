@@ -1,0 +1,41 @@
+case	target	lock	x	y	width	height
+protected/001	protect	vertical dark lock	712	792	208	140
+protected/002	protect	blue edge light	2903	1375	226	165
+protected/003	protect	long black ends	1459	2051	328	228
+protected/004	protect	curved black silk	970	470	328	228
+protected/005	protect	warm straight side	420	453	395	315
+protected/006	protect	gold side light	948	1153	188	124
+protected/007	protect	grey streaks at roots	777	105	272	151
+protected/009	protect	low light	1640	270	168	112
+protected/010	protect	soft brown edge	416	164	260	172
+protected/011	protect	blue black crown	671	285	211	175
+protected/012	protect	daylight shine	281	100	144	107
+dev18/006	protect	specular bob	401	118	136	86
+dev18/010	protect	tight dark coils	226	119	90	94
+dev18/002	tidy	short loose strands	420	113	248	80
+dev18/001	tidy	short wavy crown	320	44	258	100
+dev18/005	tidy	copper fringe	221	146	233	129
+dev29/004	tidy	mixed curls	1180	280	346	220
+dev29/005	tidy	brown rear lock	2352	2342	380	288
+dev29/007	tidy	dark rear lock	2532	2367	316	416
+challenge8/001	tidy	silver crossing	2116	1197	200	280
+challenge8/004	tidy	backlit turn	1046	1660	172	252
+challenge8/006	tidy	updo	642	238	236	112
+wind_native5/001	tidy	chestnut side	692	297	447	286
+wind_native5/002	protect	windblown blonde	447	1058	248	227
+wind_native5/003	protect	shadow and grain	2662	1408	459	221
+wind_native5/004	boundary	sunlit rim	1698	861	250	66
+wind_native5/005	protect	soft focus black ends	3644	4819	340	287
+curlnative/001	protect	monochrome coils	650	92	412	242
+curlnative/002	protect	sunlit tight curl	400	285	379	178
+curlnative/003	tidy	hair by the part	246	109	130	69
+curlnative/004	protect	short ringlet	316	114	220	133
+curlnative/005	protect	brushed roots	735	158	240	92
+curlnative/006	tidy	crossed loop	2890	691	525	289
+detail9/004	tidy	two thin copper crossings	4466	1262	297	171
+detail9/004	protect	soft copper texture	4842	1364	297	171
+detail9/003	tidy	crossing loops in side light	2020	3193	297	171
+textureC/005	tidy	sunlit bent lock	1738	259	297	171
+textureC/006	protect	tight copper turn	653	438	297	171
+detail9/002	protect	soft chestnut filaments	727	676	297	171
+detail9/005	protect	shadow in a blue curl	997	295	297	171
