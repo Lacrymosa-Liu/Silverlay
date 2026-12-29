@@ -1068,3 +1068,6 @@ dark. Studio and Silver on dp158 differed by only 1.96 levels on average.
 
 See [RAW display and exposure controls](RAW_DISPLAY.md) for the
 subsequent tests on these sources.
+
+See [CPU film exposure checks](FILM_METER.md) for the opt-in meter,
+one-sided crops and the two exposure sweeps.
