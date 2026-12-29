@@ -83,3 +83,38 @@ and photo-specific projects are excluded from Git.
 | [jsc2016e096719](https://images.nasa.gov/details/jsc2016e096719) | NASA/Robert Markowitz | 1cacc647bdae |
 | [NHQ202009160003](https://images.nasa.gov/details/NHQ202009160003) | NASA/Bill Ingalls | a65bd851460c |
 | [NHQ202009160006](https://images.nasa.gov/details/NHQ202009160006) | NASA/Bill Ingalls | 80cc1e7101a5 |
+
+## Interior grooming pass
+
+The first experiment boosted too much of the fine band. The pre-existing
+parallel-strand check caught a mean error of 0.459 L* at a limit of 0.25.
+Separate the wider lock band from the fibre residual and condition directional
+reconstruction on neighbouring detail. The narrow steps stop growing before
+the bundle radius does, since sensor-scale detail remains visible in an export.
+Smooth the signed lock relief in both directions around local exposure.
+A second failure case was weak short hair developing streaks in grain. The
+noise and curvature tests measure recovery against known clean fibres and
+independent noise, so sharpening or returning the input cannot pass alone.
+
+The same 18 photographs and controls, with the original part detector, gave
+the following per-photo means after rendering through the engine.
+
+| Control | Fine contrast retained | Bundle contrast retained | Mean L* change |
+| --- | ---: | ---: | ---: |
+| Silk | 87.2% | 113.6% | −0.107 |
+| Groom | 84.4% | 112.9% | −0.136 |
+| Medium | 89.4% | 111.5% | +0.200 |
+| Strong | 85.4% | 117.6% | +0.274 |
+
+The original, isolated lustre and isolated part renders matched the baseline
+RGB8 hashes in all 18 cases. The new groom result retained 82.0–87.5% of
+fine contrast. Finer waves are visible across the short outdoor cut and the
+front of the NASA curls. Strong still looks more styled than medium on coarse
+short hair. The isolated groom change is subtle in deep shadow or when the
+head occupies only a small part of the frame. The exterior contour and
+individual background flyaways are outside this pass.
+
+The groom, studio, lustre ribbons, part and alpha gate suites passed (75).
+The new cases cover curved short fibres, projected noise, signed relief,
+matte exclusions, flat-colour neutrality, continuous slider onset, arbitrary
+tangent direction and the full renderer's tile joins.

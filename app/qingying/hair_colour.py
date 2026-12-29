@@ -305,8 +305,11 @@ def _cross_flow(y,mask,scale,tx,ty,local):
         probes=[sample(sign,r) for r in (2.7,4.8,7.2)]
         mass=np.minimum.reduce([p[...,1] for p in probes])
         values=[p[...,0]/np.maximum(p[...,1],.12) for p in probes]
-        median=np.median(np.stack(values),axis=0)
-        spread=np.maximum.reduce(values)-np.minimum.reduce(values)
+        # Median of three without allocating and partitioning a tile stack.
+        a, b, c = values
+        low, high = np.minimum(a, b), np.maximum(a, b)
+        median = np.clip(c, low, high)
+        spread = np.maximum(high, c) - np.minimum(low, c)
         return median-y,mass,spread
     l,ml,sl=donor(-1)
     r,mr,sr=donor(1)
@@ -374,6 +377,99 @@ def _lustre_delta(lab,mask,scale,strength,previous_delta):
     return desired-y
 
 
+def _along_bundle(y, mask, scale, tx, ty, coherence, silk, strand):
+    """Trace the two sides of a curved lock, keeping its photographed fine band."""
+    h, w = y.shape
+    xx = np.arange(w, dtype=np.float32)
+    yy = np.arange(h, dtype=np.float32)[:, None]
+    data = np.dstack((y * mask, mask))
+
+    def blur(sigma):
+        radius = int(np.ceil(3.2 * sigma))
+        band = cv2.GaussianBlur(data, (2 * radius + 1,) * 2, sigma)
+        mass = band[..., 1]
+        return band[..., 0] / np.maximum(mass, .01), mass
+
+    base = blur(max(.95, 1.18 * scale))[0] if silk else y
+    # Tangents are unoriented. Interpolate the projector t t^T, not the
+    # signed vector, or the two representations of a vertical line cancel.
+    guide = np.dstack((tx * tx, tx * ty))
+    samples = np.dstack((data, base * mask)) if silk else data
+
+    # Fine strands can stay one pixel wide even in a full-size export.
+    # Limit the tracing step separately from the physical size of the lock.
+    step_size = min(3.35, 2.05 * scale)
+
+    def follow(sign):
+        step = sign * step_size
+        mx, my = xx + step * tx, yy + step * ty
+        axes = cv2.remap(guide, mx, my, cv2.INTER_LINEAR)
+        a, b = axes[..., 0], axes[..., 1]
+        u, v = a * tx + b * ty, b * tx + (1. - a) * ty
+        length = cv2.magnitude(u, v)
+        # Midpoint integration bends around curls. Require support at both
+        # the midpoint and endpoint before trusting the longer step.
+        stride = (2. * step) / np.maximum(.5, length)
+        mid = cv2.remap(samples, mx, my, cv2.INTER_LINEAR)
+        end = cv2.remap(samples, xx + stride * u, yy + stride * v, cv2.INTER_LINEAR)
+        trust = view.smooth((length - .68) / .29) * view.smooth((end[..., 1] - .6) / .35)
+        weight = .7 * trust
+        norm = 1. / np.maximum(mid[..., 1] + weight * end[..., 1], .13)
+        luma = (mid[..., 0] + weight * end[..., 0]) * norm
+        body = (mid[..., 2] + weight * end[..., 2]) * norm if silk else None
+        return luma, body, view.smooth((mid[..., 1] - .55) / .4) * (.35 + .65 * trust)
+
+    left, lo, wl = follow(-1.)
+    right, hi, wr = follow(1.)
+    stable = view.smooth((coherence - .08) / .64)
+    reliable = wl * wr * view.smooth((mask - .58) / .38)
+    direction = reliable * (.22 + .78 * stable)
+    predicted = .5 * (left + right)
+    delta = np.zeros_like(y)
+    radius = max(3, round(2. * step_size))
+
+    def local(a):
+        return cv2.boxFilter(a, -1, (2 * radius + 1,) * 2)
+
+    if silk:
+        # Separate the lock from the fast variation. Averaging even along a
+        # perfect tangent costs contrast through bilinear interpolation. Use
+        # local RMS matching of the *same* fibres, never synthetic grain.
+        guided = .5 * (lo + hi)
+        high = y - base
+        along = predicted - guided
+        rms = local(high * high * mask)
+        # Grain cannot predict a neighbour on the same curve. Avoid turning
+        # it into false, directional streaks on weakly textured short hair.
+        shared = local(high * along * mask) / (rms + .36)
+        continuity = view.smooth(shared / .48)
+        estimate = high + (.38 + .34 * continuity) * direction * (along - high)
+        energy = local(estimate * estimate * mask)
+        gain = np.clip(np.sqrt((rms + .36) / (energy + .36)) - 1., 0., .62)
+        micro = estimate * gain * reliable * .72 + (estimate - high)
+        tone = (guided - base) / (1. + np.square((lo - hi) / 9.))
+        tone *= .64 + .36 * continuity
+        # Reinforce the volume of existing bundles, without lifting the
+        # whole head or sharpening individual noisy pixels.
+        body, _ = blur(max(1.8, 2.42 * scale))
+        surround, mass = blur(max(5., 7.8 * scale))
+        lock = body - surround
+        relief = lock / (1. + np.square(lock / 14.))
+        relief *= view.smooth((mass - .62) / .32)
+        relief *= view.smooth((base - 1.) / 8.) * view.smooth((90. - base) / 25.)
+        delta += silk * (micro + direction * (.80 * tone + .56 * relief))
+    if strand:
+        # A solitary defect must disagree with both sides by more than
+        # ordinary texture does at the same scale.
+        l, r = left - y, right - y
+        typical = local(abs(predicted - y) * mask)
+        both = view.smooth((np.minimum(abs(l), abs(r)) - 1. - 1.45 * typical)
+                           / (3. + .55 * typical)) * (l * r > 0.)
+        both *= direction / (1. + np.square((left - right) / 8.))
+        delta += strand * both * (predicted - y - delta)
+    return delta
+
+
 def _flow(lab,mask,scale,values):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
@@ -384,50 +480,13 @@ def _flow(lab,mask,scale,values):
         return
     delta=np.zeros_like(y)
     if silk or stray:
-        tx,ty,raw_coherence=_luma_guide(y,scale)
-        confidence=raw_coherence
-        h,w=y.shape
-        gx=np.arange(w,dtype=np.float32)
-        gy=np.arange(h,dtype=np.float32)[:,None]
-        read=np.dstack((y*mask,mask))
-        def sample(r):
-            return cv2.remap(read,gx+tx*r,gy+ty*r,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
-        near=sample(scale*1.28)+sample(-scale*1.28)
-        left=sample(2.85*scale)
-        right=sample(-2.85*scale)
-        mean=near+left+right
-        deviation=np.divide(mean[...,0],mean[...,1],out=y.copy(),where=mean[...,1]>.21)-y
-        confidence=view.smooth((confidence-.022)/.52)
-        strength=(.35+.65*confidence)*view.smooth((mean[...,1]-.75)*.53)
-        if silk:
-            # An irregular fibre crossing the flow should agree with the
-            # donor on both sides of its own tangent. A genuine curl edge
-            # or highlight often has dissimilar flanks and is retained.
-            long_left=left+sample(5.0*scale)
-            long_right=right+sample(-5.0*scale)
-            ll=long_left[...,0]/np.maximum(.14,long_left[...,1])-y
-            rr=long_right[...,0]/np.maximum(.14,long_right[...,1])-y
-            both=view.smooth((np.minimum(np.abs(ll),np.abs(rr))-.65)/3.4)*(ll*rr>0.)
-            both*=view.smooth((np.minimum(long_left[...,1],long_right[...,1])-.55)/.90)
-            both*=confidence/(1.+np.square((ll-rr)/9.))
-            longer=(ll+rr)*.5
-            gentle=.75*deviation*strength/(1.+np.square(deviation/23.))
-            targeted=1.12*longer*both/(1.+np.square(longer/20.))
-            delta+=silk*(gentle+targeted*(1.-.54*both))
+        clean = np.where(mask > 0., y, 0.)
+        tx, ty, coherence = _luma_guide(clean, min(1.65, scale))
+        delta = _along_bundle(clean, mask, scale, tx, ty, coherence, silk, stray)
         if stray:
-            left+=sample(5.*scale)
-            right+=sample(-5.*scale)
-            l=left[...,0]/np.maximum(.14,left[...,1])-y
-            r=right[...,0]/np.maximum(.14,right[...,1])-y
-            # A crosswise fibre disagrees with both flanks. Preserve a step
-            # edge or split where they do not agree on a replacement.
-            both=view.smooth((np.minimum(abs(l),abs(r))-.85)/4.25)*(l*r>0.)
-            both*=view.smooth((np.minimum(left[...,1],right[...,1])-.56)/.79)
-            both*=confidence/(1.+np.square((l-r)/12.))
-            target=(l+r)*.5
-            delta+=stray*both*(target-delta)*.93
-            cross,cross_conf=_cross_flow(y,mask,scale,tx,ty,raw_coherence)
-            delta+=min(1.,stray*1.38+silk*.16)*cross_conf*(cross-delta)
+            cross, trust = _cross_flow(clean, mask, scale, tx, ty, coherence)
+            delta += min(1., stray * (1.38 + silk * .16)) * trust * (cross - delta)
+            delta[mask <= 0.] = 0.
     if gloss:
         delta=_lustre_delta(lab,mask,scale,gloss,delta)
     lab[...,0]=np.clip(y+delta,0.,100.)
@@ -435,9 +494,15 @@ def _flow(lab,mask,scale,values):
 
 def _tile(img,mask,t,d,p,scale):
     lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
+    # A pure grooming pass should add its own lightness change only.
+    # Cancel OpenCV's RGB -> Lab lattice rounding in flat or protected areas.
+    groom_only = not spec.active(p, ("hair_lustre", "hair_root_balance", "hair_dye_amount"))
+    reference = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) if groom_only else img
     _flow(lab,mask,scale,p)
     _recolour(lab,t,d,p)
     converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
+    if groom_only:
+        converted = np.clip(img + (converted - reference), 0., 1.)
     return img+(converted-img)*mask[...,None]
 
 
@@ -469,7 +534,8 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     if not m.any():
         return rgb
     out=rgb.copy()
-    pad=round(scale*(42 if values.get("hair_lustre") else 22))+4
+    # Include the nested support of the robust tensor and lock surrounds.
+    pad=round(scale*(42 if values.get("hair_lustre") or values.get("hair_strand") else 26))+4
     # Broad boxes with fixed halos keep memory independent of frame height.
     for row in range(0,h,416):
         checkpoint()

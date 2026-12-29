@@ -1,0 +1,113 @@
+"""Interior hair grooming at preview and export scales, independent of a model."""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from qingying import hair_colour as hair, hair_view
+
+
+GROOM = {"hair_silk": 100., "hair_strand": 100.}
+
+
+def _flow(y, mask=None, scale=1., values=GROOM):
+    lab = np.dstack((y, y * 0 + 5., y * 0 - 3.)).astype(np.float32)
+    hair._flow(lab, np.ones_like(y) if mask is None else mask, scale, values)
+    np.testing.assert_array_equal(lab[..., 1], 5.)
+    np.testing.assert_array_equal(lab[..., 2], -3.)
+    assert np.isfinite(lab).all() and 0. <= lab[..., 0].min() <= lab[..., 0].max() <= 100.
+    return lab[..., 0]
+
+
+@pytest.mark.parametrize("scale, angle", [(.68, .58), (1., -.45), (2.1, .8), (3.7, -.17)])
+def test_bending_fibres_survive_while_uncorrelated_noise_falls(scale, angle):
+    y, x = np.indices((220, 240), dtype=np.float32)
+    u = x * np.cos(angle) + y * np.sin(angle)
+    v = y * np.cos(angle) - x * np.sin(angle)
+    u += 6. * scale * np.sin(v / (10. * scale))
+    # Include a sensor-scale fibre alongside two that grow with the portrait.
+    fibre = 3.4 * np.sin(.95 * u / scale) + 2. * np.sin(1.87 * u / scale) + 2. * np.sin(2.18 * u)
+    clean = 32. + 2. * np.sin(.07 * v / scale) + fibre
+    noise = np.random.default_rng(42).normal(0., 1.7, clean.shape)
+    result = _flow(np.float32(clean + noise), scale=scale)
+    core = np.s_[20:-20, 20:-20]
+    error = (result - clean)[core]
+
+    def projection(signal):
+        return np.mean(error * signal[core]) / np.mean(signal[core] ** 2)
+
+    # Returning the input fails on noise. A low-pass can reduce noise but
+    # loses the photographed structure and phase on the bends.
+    assert abs(projection(fibre)) < .15
+    assert abs(projection(noise)) < .50
+    assert np.sqrt(np.mean(error ** 2)) < 1.25
+
+
+def test_silk_models_light_and_shade_of_locks_without_lifting_the_head():
+    y, x = np.indices((160, 280), dtype=np.float32)
+    x += 5. * np.sin(.04 * y)
+    bundle = 6. * np.cos(.237 * x)
+    source = 32. + bundle + 2. * np.cos(1.5 * x)
+    full = _flow(source, values={"hair_silk": 100.})
+    half = _flow(source, values={"hair_silk": 50.})
+    interior = np.s_[15:-15, 23:-23]
+    delta = (full - source)[interior]
+    assert delta[bundle[interior] > 4.].mean() > .8
+    assert delta[bundle[interior] < -4.].mean() < -.8
+    assert abs(delta.mean()) < .15
+    np.testing.assert_allclose(half, (full + source) * .5, atol=1.e-5)
+
+
+def test_groom_ignores_content_under_exclusions_and_has_no_spurious_colour_cast():
+    y, x = np.indices((120, 140), dtype=np.float32)
+    mask = np.float32((x > 13) & (x < 127) & (abs(y - 60.) > 3.))
+    hair_y = 32. + 3. * np.sin(.8 * (x + .2 * y))
+    bright = np.where(mask, hair_y, 98.)
+    dark = np.where(mask, hair_y, 0.)
+    a, b = _flow(bright, mask), _flow(dark, mask)
+    np.testing.assert_array_equal(a[mask == 0], bright[mask == 0])
+    np.testing.assert_array_equal(a[mask > 0], b[mask > 0])
+    src = np.full((*x.shape, 3), [.051, .084, .102], np.float32)
+    out = hair._tile(src, mask, None, None, GROOM, 1.)
+    np.testing.assert_allclose(out, src, atol=1.e-6)
+
+
+def test_adding_a_tiny_strand_setting_has_no_jump_at_zero():
+    y, x = np.indices((125, 156), dtype=np.float32)
+    source = 28. + 3. * np.cos(.75 * x) + 19. * np.exp(-.5 * ((y - 50. - .1 * x) / .8) ** 2)
+    pure = _flow(source, values={"hair_silk": 100.})
+    mixed = _flow(source, values={"hair_silk": 100., "hair_strand": .001})
+    assert abs(pure - mixed).max() < .001
+
+
+@pytest.mark.parametrize("scale, settings", [(.68, {"hair_silk": 100.}), (3.7, GROOM)])
+def test_native_finish_tiles_match_whole_frame_and_protect_alpha(monkeypatch, scale, settings):
+    # Cross both production seams, including the extended robust tensor support.
+    h, w = 470, 1216
+    y, x = np.indices((h, w), dtype=np.float32)
+    light = .28 + .04 * np.cos(.4 * (x + 15. * np.cos(.04 * y)))
+    light += .15 * np.exp(-.5 * ((y - 409. - .08 * (x - 1152.)) / 1.6) ** 2)
+    source = np.dstack((light, light * .84, light * .72))
+    frame = hair_view.Frame(w, h, (0, 0, w, h), w, h, None, None, 485. * scale)
+    support = SimpleNamespace(frame=frame, rect=(0, 0, w, h), ends=None,
+                              matte=np.full((h, w), 255, np.uint8), progress=np.zeros((h, w), np.uint8))
+    monkeypatch.setattr(hair, "_support", lambda *args: support)
+    alpha = np.ones((h, w), np.float32)
+    alpha[315:438, 1120:1130] = .5
+    actual = hair.finish(SimpleNamespace(alpha=alpha), source, {}, settings)
+    mask = np.float32(alpha == 1.)
+    expected = hair._tile(source, mask, None, support, settings, scale)
+    np.testing.assert_array_equal(actual[mask == 0], source[mask == 0])
+    np.testing.assert_allclose(actual, expected, atol=1. / 1024.)
+
+
+def test_streamline_tracing_is_independent_of_eigenvector_sign():
+    y, x = np.indices((160, 220), dtype=np.float32)
+    source = 34. + 3. * np.cos(.9 * x + 8. * np.sin(y * .1)) + 2. * np.sin(y * .8)
+    tx, ty, coherence = hair._luma_guide(source, 1.)
+    sign = np.float32(np.where((x + y) % 2, 1., -1.))
+    mask = np.ones_like(source)
+    first = hair._along_bundle(source, mask, 1., tx, ty, coherence, 1., 1.)
+    second = hair._along_bundle(source, mask, 1., sign * tx, sign * ty, coherence, 1., 1.)
+    assert np.std(first) > .2
+    np.testing.assert_allclose(first, second, atol=1.e-5)
