@@ -132,11 +132,11 @@ class PresetButton(QAbstractButton):
         self.thumbnail=None
         self.pending=True
         self.error=None
-        self.compact=False
+        self.tile_height=113
         self.preview_only=False
 
     def sizeHint(self):
-        return QSize(86,90 if self.compact else 113)
+        return QSize(86,self.tile_height)
 
     def minimumSizeHint(self):
         return QSize(68,self.sizeHint().height())
@@ -182,10 +182,14 @@ class PresetButton(QAbstractButton):
         p.setClipPath(path)
         if self.thumbnail is not None and not self.thumbnail.isNull():
             pix=self.thumbnail
-            factor=max(image.width()/pix.width(),image.height()/pix.height())
-            source=QRectF(0,0,image.width()/factor,image.height()/factor)
-            source.moveCenter(QPointF(pix.width()/2,pix.height()/2))
-            p.drawImage(image,pix,source)
+            # The source includes a safety margin around the face. A short
+            # laptop tile should still show the eyes and jaw together.
+            sx,sy=image.width()/pix.width(),image.height()/pix.height()
+            factor=min(max(sx,sy),1.22*min(sx,sy))
+            dest=QRectF(0,0,pix.width()*factor,pix.height()*factor)
+            dest.moveCenter(image.center())
+            p.fillRect(image,QColor("#15161a"))
+            p.drawImage(dest,pix)
         else:
             p.fillRect(image,QColor("#15161A"))
             p.setPen(QColor("#9EA5B8"))

@@ -143,7 +143,7 @@ class Adjustment(QWidget):
     changing = Signal(float)
     committed = Signal()
 
-    def __init__(self, title, low=-100, high=100, step=1, parent=None):
+    def __init__(self, title, low=-100, high=100, step=1, parent=None, *, inline=False):
         super().__init__(parent)
         self.factor = 1 / step
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 2, 0, 2); outer.setSpacing(0)
@@ -153,7 +153,13 @@ class Adjustment(QWidget):
         self.label.setMinimumWidth(0)
         self.label.setToolTip(title+"   ·   双击恢复默认值")
         self.label.mouseDoubleClickEvent=lambda _:self.reset_default()
-        row.addWidget(self.label); row.addStretch()
+        row.addWidget(self.label)
+        if inline:
+            outer.setContentsMargins(0,0,0,0)
+            row.setSpacing(8)
+            self.label.setMinimumWidth(52)
+        else:
+            row.addStretch()
         self.number = ScrollSpinBox(); self.number.setDecimals(2 if step < 1 else 0)
         self.number.setRange(low, high); self.number.setSingleStep(step); self.number.setFixedWidth(53)
         self.number.setFixedHeight(23);self.number.setAccessibleName(title)
@@ -162,10 +168,14 @@ class Adjustment(QWidget):
         self.number.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.number); outer.addLayout(row)
         self.slider = ScrollSlider(Qt.Orientation.Horizontal)
-        self.slider.setFixedHeight(17)
+        self.slider.setFixedHeight(23 if inline else 17)
         self.slider.setAccessibleName(title)
         self.slider.mouseDoubleClickEvent=lambda _:self.reset_default()
-        self.slider.setRange(round(low*self.factor), round(high*self.factor)); outer.addWidget(self.slider)
+        self.slider.setRange(round(low*self.factor), round(high*self.factor))
+        if inline:
+            row.insertWidget(1,self.slider,1)
+        else:
+            outer.addWidget(self.slider)
         self.slider.valueChanged.connect(self._slide)
         self.slider.sliderReleased.connect(self.committed)
         self.slider.actionTriggered.connect(lambda _: QTimer.singleShot(0, self._keyboard_commit))
@@ -335,9 +345,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._add_control(styles,"portrait_style_amount","整套美颜强度",0,100)
         styles.addWidget(self._button("关闭一键美颜",lambda:self._select_style("portrait","none")))
         film_page=self.film_presets_layout
-        self._section(film_page,"真实胶片 · 即时预览")
-        hint=QLabel("六套胶卷与相纸的真实响应。点击照片直接试用，保留人像精修和手动调色。")
-        hint.setWordWrap(True);hint.setObjectName("muted");film_page.addWidget(hint)
+        film_page.addWidget(shell.label("保留人像精修和手动调色，替换创意滤镜。","muted"))
         self._style_cards(film_page,"film",self._style_catalog("film"))
         self.smart_film_presets=self._film_preset_combo(film_page)
         self.smart_film_strength=Adjustment("胶片混合强度",0,100)
@@ -347,8 +355,11 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.smart_film_strength.committed.connect(self.commit)
         self.extra_controls=getattr(self,"extra_controls",[])+[("film_amount",self.smart_film_strength)]
         film_page.addWidget(self.smart_film_strength)
-        film_page.addWidget(self._button("调整胶片参数",lambda:self.tabs.setCurrentIndex(7)))
-        film_page.addWidget(self._button("关闭胶片",lambda:self._choice_param("film_enabled",False)))
+        actions,row=shell.box("panelbar",gap=6)
+        row.addWidget(shell.button("冲印参数",lambda:self.tabs.setCurrentIndex(7),"tune","normal"),2)
+        self.film_off=shell.button("关闭胶片",lambda:self._choice_param("film_enabled",False),style="normal")
+        row.addWidget(self.film_off,1)
+        film_page.addWidget(actions)
         styles=filters
         self._section(styles,"数字创意滤镜")
         self.filter_category=ScrollComboBox();self.filter_category.addItem("全部滤镜")
@@ -358,6 +369,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._add_control(styles,"filter_amount","滤镜强度",0,100)
         styles.addWidget(self._button("关闭滤镜",lambda:self._select_style("filter","none")))
         self.thumbnail_status=QLabel("打开照片后自动预览整张照片");self.thumbnail_status.setWordWrap(True)
+        self.thumbnail_status.setObjectName("hint")
         self.thumbnail_status.hide()
         style_root.addWidget(self.thumbnail_status);style_root.addStretch()
         self.tabs.widget(2).verticalScrollBar().valueChanged.connect(self._schedule_thumbnails)
@@ -1877,7 +1889,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         model.item(0).setEnabled(False)
         self.face_select.setCurrentIndex(0)
         if self.faces:
-            for i,face in enumerate(self.faces):self.face_select.addItem(f"面部 {i+1} · {'主体' if i==0 else '其他人物'}",i)
+            for i,face in enumerate(self.faces):self.face_select.addItem(f"人物 {i+1} / {len(self.faces)}",i)
             current=self.portrait.get("face")
             self.face_select.setCurrentIndex(next((i+1 for i,f in enumerate(self.faces) if f==current),0))
         self.face_select.blockSignals(False)

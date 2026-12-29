@@ -258,3 +258,65 @@ def test_temporarily_showing_the_original_cannot_paint_over_hidden_edits(app):
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton)
     assert len(edits) == 1
     canvas.close()
+
+
+def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(studio, tmp_path):
+    w = studio
+    source = tmp_path / "portrait.png"
+    assert welcome.read_examples()["original"].save(str(source))
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    assert w.portrait.get("face") and w.film_gallery.isVisible()
+    panel = w.tabs.currentWidget()
+    for width, height in ((1060, 690), (1366, 720), (1600, 900)):
+        w.resize(width, height)
+        QTest.qWait(50)
+        assert not panel.horizontalScrollBar().maximum()
+        assert not panel.verticalScrollBar().maximum()
+        for widget in (*w.tiles, w.balanced_strength, w.auto_shape, w.balanced_button):
+            assert widget.visibleRegion().boundingRect().height() == widget.height()
+    w.resize(1060, 690)
+    click(w.more_options)
+    QTest.qWait(40)
+    assert w.auto_group.isVisible() and w.tiles_area.isHidden()
+    assert not panel.verticalScrollBar().maximum()
+    click(w.histogram_button)
+    panel.verticalScrollBar().setValue(panel.verticalScrollBar().maximum())
+    for widget in (w.auto_shape, w.balanced_strength, w.balanced_button):
+        assert widget.visibleRegion().boundingRect().height() == widget.height()
+    click(w.histogram_button)
+    click(w.more_options)
+    click(w.film_gallery)
+    QTest.qWait(60)
+    assert w.person_bar.isHidden() and w.smart_film_strength.isVisible()
+    assert not panel.verticalScrollBar().maximum()
+    assert not w.card_lists["film"].verticalScrollBar().maximum()
+    assert not w.film_off.isEnabled()
+    click(w.dir_actions["full"])
+    assert w.person_bar.isVisible() and w.tiles_area.isVisible()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_scene_and_model_fallbacks_can_reach_the_real_exposure_control(studio, tmp_path, monkeypatch, missing):
+    from qingying import batch
+    from PySide6.QtWidgets import QPushButton
+
+    def detect(_):
+        if missing:
+            raise RuntimeError("model unavailable")
+        return []
+
+    w = studio
+    monkeypatch.setattr(batch, "_detect", detect)
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    assert w.photo_actions.isVisible() and w.just_person.isHidden()
+    assert ("不可用" in w.dir_empty.text()) == missing
+    assert not w.auto_shape.isVisible() and w.film_gallery.isVisible()
+    shortcut = next(b for b in w.photo_actions.findChildren(QPushButton) if "曝光" in b.text())
+    click(shortcut)
+    QTest.qWait(50)
+    assert w.tabs.currentIndex() == 3 and w.controls["exposure"].number.hasFocus()
+    assert w.history_index == 0

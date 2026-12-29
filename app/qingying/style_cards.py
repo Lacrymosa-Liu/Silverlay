@@ -77,7 +77,7 @@ class StyleCards(QListWidget):
         self.setItemDelegate(_Cell(self))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(self.ScrollMode.ScrollPerPixel)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if kind=="film" else Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.setSpacing(0)
         self.setGridSize(QSize(93,98))
         self.setFixedHeight(296)
@@ -90,6 +90,8 @@ class StyleCards(QListWidget):
         n=3 if w<400 else 4
         compact=self.window().height()<850
         h=94 if compact else 110
+        if self.kind=="film":
+            h=min(168,max(108,(self.window().height()-435)//2))
         rows=2 if self.kind=="film" else 3 if compact or self.kind=="portrait" else 4
         requested=QSize((w-1)//n,h)
         if self.gridSize()!=requested:

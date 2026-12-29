@@ -148,15 +148,16 @@ class Commands:
         self.photo_info.setMaximumWidth(max(0,min(width-1100,330)))
         self.sidebar.setFixedWidth(324 if width<1340 else 340 if width<1720 else 354)
         self._fit_preset_tiles()
+        if self.card_lists["film"].isVisible():
+            self.card_lists["film"].reflow()
         for b in self.nav_buttons.values():
             b.setFixedHeight(47 if event.size().height()<780 else 53)
 
     def _fit_preset_tiles(self):
-        compact=self.height()<737 or (self.height()<801 and
-                    (len(getattr(self,"faces",()))>1 or self.direction_tab=="shape"))
+        height=min(120,max(74,(self.height()-548)//2))
         for tile in getattr(self,"tiles",()):
-            if tile.compact!=compact:
-                tile.compact=compact
+            if tile.tile_height!=height:
+                tile.tile_height=height
                 tile.updateGeometry()
 
     def control_title(self,key):

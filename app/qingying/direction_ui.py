@@ -206,16 +206,18 @@ class Directions:
 
     def build_auto(self,layout):
         from .ui import Adjustment,CardColumn
-        self.film_quick,film_quick_col=box("directionBody",True,(5,5,5,5),4)
-        film_head,film_row=box("panelbar",gap=5)
-        film_row.addWidget(label("胶片预设","fileInfo"),1)
-        film_row.addWidget(button("查看全部 →",lambda:self.change_direction_tab("film"),style="quiet",
-                                  tip="六款胶片的本张照片即时预览"))
-        film_quick_col.addWidget(film_head)
-        self.home_film_presets=self._film_preset_combo(film_quick_col)
+        layout.setContentsMargins(0,2,3,3)
+        layout.setSpacing(4)
+        self.film_quick,film_row=box("directionBody",margins=(2,0,2,0),gap=5)
+        self.home_film_presets=self._film_preset_combo(film_row)
         self.home_film_presets.setAccessibleName("首页胶片预设")
+        self.home_film_presets.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        film_row.setStretch(0,1)
+        self.film_gallery=button("预览六款",lambda:self.change_direction_tab("film"),"film","quiet",
+                                 tip="用当前照片预览六款胶片")
+        film_row.addWidget(self.film_gallery)
         layout.addWidget(self.film_quick)
-        self.direction_area,content=box("directionBody",True,(2,2,2,2),6)
+        self.direction_area,content=box("directionBody",True,(2,0,2,0),4)
         layout.addWidget(self.direction_area)
         head,row=box("panelbar",gap=5)
         self.dir_status=label("人像风格","fileInfo")
@@ -253,6 +255,11 @@ class Directions:
         self.dir_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.dir_empty.setMinimumHeight(75)
         content.addWidget(self.dir_empty)
+        self.photo_actions,links=box("panelbar",True,gap=6)
+        links.addWidget(button("曝光与高光",lambda:self.focus_control("exposure"),"light","normal"))
+        links.addWidget(button("白平衡与色彩",lambda:self.focus_control("temperature"),"color","normal"))
+        links.addWidget(button("局部修饰",lambda:self.tabs.setCurrentIndex(6),"mask","normal"))
+        content.addWidget(self.photo_actions)
         self.tiles_area=QWidget()
         grid=QGridLayout(self.tiles_area)
         grid.setContentsMargins(0,0,0,0)
@@ -283,8 +290,9 @@ class Directions:
         self.contour_body=label("","noticeBody")
         self.contour_body.setWordWrap(True)
         for text in (self.contour_title,self.contour_body):
-            text.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
+            text.setMinimumWidth(120)
             note.addWidget(text)
+        note.addStretch()
         info.addLayout(note,1)
         notice.addWidget(top)
         self.try_outline=button("预览仅下颌方案",self.outline_only.click,"compare","normal",
@@ -296,9 +304,13 @@ class Directions:
         self.dir_description=label("","dirDescription")
         self.dir_description.setWordWrap(True)
         content.addWidget(self.dir_description)
-        self.balanced_strength=Adjustment("整体力度",0,100)
-        self.auto_shape=Adjustment("塑形力度",0,100)
-        self.auto_paint=Adjustment("妆容浓度",0,100)
+        # Keep strength and apply together, even with an open histogram,
+        # a group portrait, or the optional controls scrolled into view.
+        strengths,sliders=box("panelbar",True,gap=4)
+        self.direction_footer_layout.addWidget(strengths)
+        self.balanced_strength=Adjustment("整体力度",0,100,inline=True)
+        self.auto_shape=Adjustment("塑形力度",0,100,inline=True)
+        self.auto_paint=Adjustment("妆容浓度",0,100,inline=True)
         self._auto_timer=QTimer(self)
         self._auto_timer.setSingleShot(True)
         self._auto_timer.setInterval(235)
@@ -307,7 +319,7 @@ class Directions:
             control.reset_value=value
             control.set_value(value)
             control.changing.connect(self._auto_changed)
-            content.addWidget(control)
+            sliders.addWidget(control)
         self.auto_shape.setToolTip("0 保留比例。侧脸、遮挡或脸部尺寸不合适时将跳过自动塑形。")
         self.single_actions,row=box("panelbar",gap=7)
         self.only_reset=button("原始比例",self.neutral_direction,style="normal")
@@ -469,8 +481,7 @@ class Directions:
 
     def expand_options(self):
         self._auto_configure()
-        if self.more_options.isChecked():
-            QTimer.singleShot(0,lambda:self.tabs.widget(2).ensureWidgetVisible(self.auto_group,0,4))
+        self.tabs.widget(2).verticalScrollBar().setValue(0)
 
     def change_direction_tab(self,key):
         if self.locked() or key not in TABS:
@@ -485,6 +496,7 @@ class Directions:
         self.auto_shape.set_value(new_shape)
         self.auto_paint.set_value(new_paint)
         self.direction_tab=key
+        self._display_tools()
         self.dir_actions[key].setChecked(True)
         self.direction_area.setVisible(key in NAMES)
         self.film_quick.setVisible(key=="full")
@@ -675,14 +687,25 @@ class Directions:
         self.dir_bar.setVisible(self.tabs.currentIndex()==2)
         self.direction_footer.setVisible(self.tabs.currentIndex()==2 and tab in NAMES)
         self.auto_help.setText("仅修改当前面部的肤质、脸型和妆容。" if wants else DETAIL[intent])
-        self.dir_empty.setVisible(not available)
+        scope=full and self.more_options.isChecked()
+        from .theme import icon
+        caption="收起" if scope else "范围"
+        if self.more_options.text()!=caption:
+            self.more_options.setText(caption)
+            self.more_options.setIcon(icon("up" if scope else "chevron"))
+        if scope:
+            self.collection_bar.hide()
+        self.dir_empty.setVisible(not available and not scope)
+        self.photo_actions.setVisible(bool(full and self.doc and not face and not scope))
         self.dir_empty.setText("导入后自动定位人物" if not self.doc else
-                               "未定位可靠人脸，仍可调整全图光色" if not face else
+                               "本机人像分析不可用，可重新检测或继续手动调整。" if self.analysis_error and not face else
+                               "未定位到可靠人脸，可点击下方工具或使用自动调光。" if not face and full else
+                               "未定位到可靠人脸，可先重新检测。" if not face else
                                "已选择单独处理方案。切回自然上镜、商业精修、高调柔光或时尚大片即可搭配人像风格。")
-        self.tiles_area.setVisible(available)
-        self.dir_description.setVisible(available)
-        self.enlarge.setVisible(available)
-        self.recommend_button.setVisible(full and available)
+        self.tiles_area.setVisible(available and not scope)
+        self.dir_description.setVisible(available and not scope)
+        self.enlarge.setVisible(available and not scope)
+        self.recommend_button.setVisible(full and available and not scope)
         self.recommend_button.setChecked(self._follow_subject)
         self.keep_color.setVisible(face and full and studio and on)
         self.dir_reset.setVisible(self._auto_current())
@@ -713,16 +736,20 @@ class Directions:
         self.keep_color.setToolTip(
             "当前人物的方案默认保留原妆。其他人物仍按各自方案处理。" if neutral and not self._keep_group
             else "保留所选人物原妆。勾选「所有人物」时，合影中的每个人都不增加妆感。")
-        self.auto_makeup.setVisible(studio and (neutral or not self.keep_color.isChecked()))
+        self.auto_makeup.setVisible(face and studio and (neutral or not self.keep_color.isChecked()))
         self.auto_makeup.setEnabled(studio and on and face and (neutral or not self.keep_color.isChecked()))
+        self.just_person.setVisible(face)
         self.just_person.setEnabled(studio and face)
         self.balanced_button.setEnabled(self.balanced_strength.number.value()>0 and (wants or any(
             w.isChecked() and w.isEnabled() for k,w in self.auto_checks.items() if k!="all_people")))
         rollback=self._auto_current() and self._last_auto[4]==self._choices()
-        from .theme import icon
         self.balanced_button.setText("分项微调" if rollback else
+                                     "自动调光" if full and self.doc and not face else
                                      "应用推荐" if full and available and self._follow_subject else "一键精修")
-        self.balanced_button.setIcon(icon("tune" if rollback else "auto","#172143",18))
+        glyph="tune" if rollback else "auto"
+        if self.balanced_button.property("glyph")!=glyph:
+            self.balanced_button.setIcon(icon(glyph,"#172143",18))
+            self.balanced_button.setProperty("glyph",glyph)
         self.balanced_button.setAccessibleName(self.balanced_button.text())
         self.balanced_button.setToolTip("按肤质、五官、妆容等分组微调，拖动查看前后差别。" if rollback else
                                        "按当前设置分析原片，生成可修改的参数。")
@@ -769,7 +796,9 @@ class Directions:
             title="已应用" if active else "已组合" if binding else "人像风格"
         if self._mixed() and tab=="full" and active:
             title="已微调"
-        self.dir_status.setText(title)
+        if tab=="full" and self.doc and not self.portrait.get("face"):
+            title="全图调整"
+        self.dir_status.setText("精修范围" if tab=="full" and self.more_options.isChecked() else title)
         self._guard_display()
 
     @staticmethod

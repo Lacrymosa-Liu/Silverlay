@@ -673,6 +673,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         enabled=self.film_available and self.doc is not None
         if hasattr(self,"smart_film_strength"):
             self.smart_film_strength.setEnabled(enabled and self.params["film_enabled"])
+            self.film_off.setEnabled(bool(self.params["film_enabled"]))
         custom=self.params["film_enabled"] and preset is None
         stock_index=self.film_stock.findData(stock)
         stock_name=self.film_stock.itemText(stock_index).strip() if stock_index>=0 else stock
@@ -680,7 +681,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         for combo in (getattr(self,"home_film_presets",None),getattr(self,"smart_film_presets",None),getattr(self,"film_presets_combo",None)):
             if combo is not None:
                 combo.blockSignals(True)
-                combo.setItemText(0,label)
+                combo.setItemText(0,"胶片预设" if combo is self.home_film_presets and not custom else label)
                 combo.setCurrentIndex(max(0,combo.findData(preset)))
                 combo.setEnabled(enabled)
                 combo.blockSignals(False)
@@ -688,11 +689,14 @@ class Inspector(Directions,SpotTools,WhiteBalance):
     def _display_tools(self):
         i=self.tabs.currentIndex()
         self.dir_bar.setVisible(i==2)
-        self.person_bar.setVisible(i in (0,1,2,5))
+        self.person_bar.setVisible(i in (0,1,5) or (i==2 and self.direction_tab not in ("film","filter")))
         self.mode_title.setText({0:"皮肤精修",1:"头发调整",2:"智能精修",3:"光线与画质",4:"专业调色",
                                  5:"五官与形体",6:"局部修饰",7:"胶片冲印",8:"液化"}.get(i,""))
         self.mode_hint.setText({0:"肤质与肤色",1:"发丝与轮廓",2:"本机分析",3:"基础显影",4:"sRGB",5:"按人调整",
                                 6:"按原片定位",7:"本地处理",8:"笔画可撤销"}.get(i,""))
+        if i==2 and self.direction_tab in ("film","filter"):
+            self.mode_title.setText("胶片预设" if self.direction_tab=="film" else "创意滤镜")
+            self.mode_hint.setText("全图预览")
         if i!=6 and self.overlay_toggle.isChecked():
             self.overlay_toggle.setChecked(False)
             self.canvas.show_mask=self.mask_check.isChecked()
@@ -711,9 +715,14 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         state=self.portrait
         self.face_zoom_button.setEnabled(bool(self.doc and state.get("face")))
         self.face_zoom_button.setChecked(self.canvas.face_bookmark is not None)
-        self.apply_people.setVisible(len(self.faces)>1)
-        self.face_select.setVisible(len(self.faces)==1 and self.portrait.get("face") is None)
-        self.person_icons.setVisible(len(self.faces)>1)
+        count=len(self.faces)
+        # Keep the subject switcher on one row. Larger groups can select
+        # any detected face without pushing the rightmost avatars offscreen.
+        self.face_info.setVisible(not count or (count==1 and state.get("face") is not None))
+        self.apply_people.setVisible(count>1)
+        self.subject_select.setFixedWidth(106 if count>1 else 156)
+        self.face_select.setVisible(count>2 or (count==1 and state.get("face") is None))
+        self.person_icons.setVisible(count==2)
         key=(self.current_path,tuple(tuple(f.get("bbox",())) for f in self.faces))
         if self._person_key!=key and self.preview is not None:
             self._person_key=key
@@ -722,7 +731,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
                 if prev:
                     prev.deleteLater()
             self.person_buttons=[]
-            if len(self.faces)>1:
+            if len(self.faces)==2:
                 for i,face in enumerate(self.faces):
                     x,y,w,h=face["bbox"]
                     pw,ph=self.preview.width,self.preview.height
@@ -740,7 +749,8 @@ class Inspector(Directions,SpotTools,WhiteBalance):
             b.setChecked(i<len(self.faces) and match_face(state.get("face"),self.faces[i]))
         if self.faces:
             n=next((i+1 for i,f in enumerate(self.faces) if match_face(f,state.get("face"))),0)
-            self.face_info.setText(f"作用人物   {n} / {len(self.faces)}" if n else f"检测到 {len(self.faces)} 位人物")
+            self.face_info.setText(f"已定位 {count} 人" if count==1 else f"当前人物   {n} / {count}")
+            self.person_bar.setAccessibleName(self.face_info.text())
         elif self.doc:
             self.face_info.setText("模型不可用 · 可手动修饰" if self.analysis_error else "未定位人脸 · 可手动修饰")
         else:
