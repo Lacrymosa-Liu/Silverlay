@@ -388,3 +388,40 @@ def test_missing_sensitivity_needs_colour_noise_evidence_beyond_fine_texture():
     signal[..., 0] = .55
     assert auto_grade._chroma_noise(signal, valid, {"raw": True}) > .9
     assert auto_grade._chroma_noise(signal, valid, {"raw": False}) == 0.
+
+
+def test_previous_shadow_lift_reduces_fill_without_removing_the_selected_grade(monkeypatch):
+    rgb = np.full((170, 240, 3), [.77, .81, .86], "f4")
+    rgb[30:144, 40:155] = [.32, .20, .17]
+    guard = np.zeros(rgb.shape[:2], "f4")
+    guard[44:135, 56:139] = 1.
+    doc = document(rgb)
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: guard)
+    key = "auto_studio"
+    direction = auto_grade.DIRECTIONS[key]
+    fill = []
+    for lift in (0., .015, .035, .055, .085):
+        layer = rgb + lift
+        scene = auto_grade._measure(layer, None, guard, direction, {}, doc)
+        fill.append(scene.fill)
+    assert fill[0] > .95 and fill[-1] == 0.
+    assert np.all(np.diff(fill) <= 0.) and .2 < fill[2] < .75
+    # A brighter background alone should not consume the subject's fill.
+    changed = rgb.copy()
+    changed[guard == 0] += .04
+    assert auto_grade._measure(changed, None, guard, direction, {}, doc).fill > .95
+    light = {"shadows": 70.}
+    corrected = engine.render(doc, light)
+    result = engine.render(doc, {**light, **parameters(key)})
+    with monkeypatch.context() as temporary:
+        temporary.setattr(auto_grade, "_shade", lambda *args: 0.)
+        no_fill = engine.render(doc, {**light, **parameters(key)})
+    np.testing.assert_array_equal(result, no_fill)
+    # The cool Studio highlights are still visible after the lift.
+    change = (result - corrected)[0, 0]
+    assert change[2] - change[0] > 1. / 255.
+    with monkeypatch.context() as temporary:
+        shade = auto_grade._shade
+        temporary.setattr(auto_grade, "_shade", lambda *args: shade(*args[:3]))
+        stacked = engine.render(doc, {**light, **parameters(key)})
+    assert (stacked - result)[guard > 0].mean() > .02

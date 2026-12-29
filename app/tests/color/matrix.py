@@ -33,7 +33,7 @@ def arguments(*, charts=False):
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
                                               "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
-                                                          "adaptive", "film_meter", "finish"),
+                                                          "adaptive", "film_meter", "finish", "stack"),
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
@@ -69,11 +69,18 @@ def recipes(args, doc):
         assert len(keys) == 16
     else:
         keys = list(REFERENCE) if "reference" in args.sets else []
-    if "adaptive" in args.sets:
+    if "adaptive" in args.sets or "stack" in args.sets:
         adaptive = [key for key in styles.FILTER_STYLES if key.startswith("auto_")]
         if len(adaptive) < 6:
             raise ValueError("This checkout does not have the automatic styles")
-        keys.extend(adaptive)
+        if "stack" in args.sets:
+            patch = analysis.analyze_document(doc, intent="balance", strength=85, include_detail=True,
+                include_face=False, include_scene=False, include_hair=False)["patch"]
+            yield "balance_detail", patch
+            for key in adaptive:
+                yield "balance_" + key, {**patch, "filter_style": key, "filter_amount": args.amount}
+        if "adaptive" in args.sets:
+            keys.extend(adaptive)
     for key in keys:
         yield key, {"filter_style": key, "filter_amount": args.amount}
 

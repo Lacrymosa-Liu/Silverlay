@@ -84,7 +84,7 @@ def _protection(source):
         return None
 
 
-def _shade(rgb, valid, protection):
+def _shade(rgb, valid, protection, source=None):
     """Estimate fill from the gap between subject and ambient highlights.
 
     An upper quantile allows lit skin to veto a lift even with deep shadows
@@ -105,7 +105,16 @@ def _shade(rgb, valid, protection):
     background = float(np.percentile(rgb[ambient] @ _Y, 95))
     difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
     detail = _ramp(subject, .06, .19) * (1. - _ramp(subject, .34, .57))
-    return _ramp(support * difference * detail, .12, .95)
+    fill = _ramp(support * difference * detail, .12, .95)
+    if fill and source is not None:
+        # Balance, manual edits or a preceding treatment may already have
+        # opened these shadows. Compare the actual foreground change.
+        # Reducing in linear light first is conservative on bright edges.
+        base, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
+        if base.shape[:2] == valid.shape:
+            change = rgb[foreground] - engine.linear_to_srgb(base[foreground])
+            fill *= 1. - _ramp(np.median(change @ _Y), .008, .055)
+    return fill
 
 
 def _cast(linear, valid):

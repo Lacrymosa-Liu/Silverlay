@@ -162,7 +162,7 @@ def _chroma_noise(lab, valid, metadata):
     return sensitivity * _ramp(chroma, .003, .007) * _ramp(relative, .55, .85)
 
 
-def _measure(rgb, alpha, protection, direction, metadata):
+def _measure(rgb, alpha, protection, direction, metadata, source=None):
     small, coverage = _proxy(rgb, alpha, 320)
     size = small.shape[1::-1]
     valid = coverage >= .05 if coverage is not None else np.ones(small.shape[:2], bool)
@@ -171,7 +171,7 @@ def _measure(rgb, alpha, protection, direction, metadata):
     linear = engine.srgb_to_linear(small)
     lab = _lab(linear)
     noise = _chroma_noise(lab, valid, metadata)
-    fill = _shade(small, valid, protection) * (1. - .57 * noise)
+    fill = _shade(small, valid, protection, source) * (1. - .57 * noise)
     light, a, b = lab[valid].T
     low, median, upper, top = np.percentile(light, [5, 50, 83, 98])
     dark = 1. - _ramp(.74 * median + .26 * upper, .27, .53)
@@ -283,7 +283,7 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     if checkpoint:
         checkpoint()
     scene = _measure(rgb, source.alpha if source else None, guard, direction,
-                     source.metadata if source else {})
+                     source.metadata if source else {}, source)
     if scene is None:
         return rgb
     h, w = rgb.shape[:2]

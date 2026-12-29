@@ -576,3 +576,39 @@ and sunglasses. The backlit combination revealed excessive additive
 fill when applying Studio after Balance. Re-ran the 27 non-chart RAW
 previews and counted no new Balance peaks or blacks. 161 focused tests
 passed and one optional external portrait test was skipped.
+
+## Combined Balance, detail and a digital direction
+
+Use a foreground luminance **change** measured on a reduced view of
+the original and the actual input to the grade. A preceding lift, including
+manual shadows, gradually consumes the supplemental fill. A brighter
+background alone does not. This leaves the selected palette, structure
+and base curve in place. No extra recipe field carries hidden exposure.
+
+    python app/tests/color/matrix.py ../input ../stack-a --sets stack adaptive --split mobile --ids hp008 hp102 hp109
+    python app/tests/color/matrix.py ../input ../stack-b --sets stack adaptive --split daylight --ids hp009 hp049 hp056
+    python app/tests/color/interop.py ../input ../stack-live --id hp008 --depth 16 --edge 1600 --only base auto_studio balance_detail balance_auto_studio
+
+At 1100 px, compare Studio 80% applied after Balance 85 with detail
+enabled, identical starting exposure and unedited reference. Face
+median lightness differences are in CIE L*.
+
+| ID | Balance with detail | Combined at 3f0012c | Combined after |
+| --- | ---: | ---: | ---: |
+| hp008 | +5.43 | +13.51 | +8.00 |
+| hp009 | +8.01 | +16.89 | +10.00 |
+| hp049 | +6.61 | +14.97 | +8.72 |
+| hp056 | +0.56 | +3.22 | +3.22 |
+| hp109 | +4.98 | +7.89 | +7.89 |
+
+Inspected the profile view in hp102 separately. In all six photographs
+the 36 independently applied digital grades retained exact pixel hashes
+against 3f0012c. For a historical comparison use the new matrix script
+with the earlier checkout passed to `--app`. 154 grade, meter and
+RAW balance tests passed.
+
+At 1600 px the Qt desktop and actual stdio MCP delivered identical
+16-bit sRGB PNG pixels for the four commands above. On hp049 also
+checked Balance alone. All five cases matched. Reviewed the face crops,
+sunglasses, buildings and sky. Skin retains its original colour variation
+and some source noise. The previous wash over the foreground is reduced.
