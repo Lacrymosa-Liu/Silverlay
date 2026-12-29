@@ -131,6 +131,15 @@ def _lookup(linear: np.ndarray, table: np.ndarray) -> np.ndarray:
     return out
 
 
+def _band_mean(ordered, start, stop):
+    """Mean of a rank interval with fractional coverage at both ends."""
+    low, high = start * ordered.size, stop * ordered.size
+    first, end = int(low), int(np.ceil(high))
+    total = float(ordered[first:end].sum(dtype=np.float64))
+    total -= (low - first) * float(ordered[first]) + (end - high) * float(ordered[end - 1])
+    return total / (high - low)
+
+
 def exposure_ev(linear: np.ndarray) -> float:
     """Opt-in CPU metering before the stock/paper response and EV trim.
 
@@ -149,17 +158,32 @@ def exposure_ev(linear: np.ndarray) -> float:
     sx = (np.arange(w) + .5) * (2. / w) - 1
     sy = (np.arange(h) + .5) * (2. / h) - 1
     weight = 1 / (.3 + sx**2 + sy[:, None]**2)
-    low, median, high = np.percentile(lum, [8, 50, 97])
-    log_y = np.log2(np.maximum(1e-5, np.clip(lum, low, high)))
+    # A single rank can switch sides of a large gap in a night scene
+    # when a few pixels move. Integrate around each rank in stop space.
+    log_y = np.log2(np.maximum(1e-5, lum))
+    ordered = np.sort(log_y, axis=None)
+    low = _band_mean(ordered, .02, .14)
+    median = _band_mean(ordered, .35, .65)
+    high = _band_mean(ordered, .94, 1.)
+    np.clip(log_y, low, high, out=log_y)
     ev = .67 * (np.log2(.18) - np.average(log_y, weights=weight))
     if ev <= 0:
         # Keep white backgrounds high-key. Manual EV remains independent.
         return float(.55 * np.tanh(ev / .87))
     # Check individual channels. A bright red light can have low luminance.
-    broad, small_light = np.percentile(small.max(axis=2), [96, 99.8])
+    peak = np.maximum(0., small.max(axis=2))
+    broad = _band_mean(np.sort(peak, axis=None), .92, 1.)
+    # Small lights need more weight than their area alone would give.
+    # Taper only their influence towards the edge of the frame, where
+    # a slight reframe can exclude a lamp. Keep broad windows untapered.
+    distance = 1. - np.maximum(np.abs(sx), np.abs(sy)[:, None])
+    edge = np.minimum(1., distance / .24).astype(np.float32)
+    edge *= edge * (3. - 2. * edge)
+    power = np.square(peak * (.75 + .25 * edge), dtype=np.float64)
+    small_light = np.sqrt(_band_mean(np.sort(power, axis=None), .996, 1.))
     diffuse = max(0., np.log2(.91 / max(1e-5, broad)))
     specular = max(0., np.log2(1.06 / max(1e-5, small_light)))
-    separation = np.log2(max(1e-5, high) / max(1e-5, median))
+    separation = high - median
     limit = min(.08 + .57 * diffuse, .16 + .65 * specular,
                 1.6 - 1.22 * np.clip((separation - 2.) / 4., 0., 1.))
     return float(limit * np.tanh(ev / limit))

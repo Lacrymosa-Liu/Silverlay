@@ -36,3 +36,26 @@ pr63940 (.0879). The position of a bright window or reflection near an
 edge can materially change the available highlight budget. Compare the
 resulting images as well as the table. A completely unresponsive meter
 could score well on crop consistency and badly on actual exposure.
+
+## Fix for lights crossing a percentile boundary
+
+For opt-in CPU AE, integrate rank intervals in log luminance and measure
+the RMS peak over the brightest 0.4% with a gentle reduction near the
+edges. The broad-window check still sees the entire frame. Neither the
+default six profiles nor their print, grain or glow response changed.
+
+At shutdown 126 of the 137 input pairs had completed with identical
+linear hashes. On these same 126, maximum absolute shifts before and
+after at 0.5%, 1%, 2%, 4% were .0916 → .0165, .1176 → .0280,
+.1312 → .0552, .1916 → .1203 EV. The 2% p90 fell from .0245 to .0223.
+The median at 2% rose from .0046 to .0047 and at 4% from .0072 to
+.0100 EV. The largest uncropped change was .2086 EV on hp009.
+Both sweeps preserved all 2,520 positive steps each, minimum +.03355 EV.
+Treat this as a partial development comparison. No holdout run was made.
+
+Only mp057 completed the six-stock image comparison at 1024 px,
+as-shot WB and zero input EV before shutdown. The six unmetered images
+matched exactly. Metered exposure rose from +.215 to +.421 EV without
+new white peaks versus the earlier metered renders. The shadowed face
+remained dark. Twelve focused tests passed, including a light crossing
+0.2%, 3% and 50% area one pixel at a time and all six manual EV trims.
