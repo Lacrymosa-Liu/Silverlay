@@ -174,3 +174,47 @@ def test_source_guide_selects_only_the_clear_cheek_at_export_resolution():
     data = probe.cheek_relief(shape, face, stack, windows, crops, crops)
     assert data["cheek_left"]["similarity"] == 1.
     assert not data["cheek_right"]
+
+
+@pytest.mark.parametrize("angle", [0., .065, -.125])
+def test_rigid_motion_allows_rotation_but_still_reports_absolute_drift(angle):
+    y, x = np.indices((81, 281), np.float64)
+    centre = np.array([140., 40.])
+    target = np.stack([x, y], axis=-1)
+    c, s = np.cos(angle), np.sin(angle)
+    field = (target - centre - [3., -4.]) @ np.array([[c, s], [-s, c]]) + centre
+    # Marks on a non-square original must be compared in native pixels.
+    marks = [[.3, .4], [.4, .6], [.52, .26], [.61, .43], [.7, .33]]
+    result = bench.measure_rigid(marks, field / [280., 80.])
+    assert result["count"] == len(marks)
+    assert result["residual_px"] < .001
+    assert result["deformation"]["peak_px"] < .002
+    assert result["travel"]["peak_px"] >= 4.99
+    if angle == 0.:
+        assert result["travel"]["rms_px"] == 5.
+    field[..., 0] = (field[..., 0]-140.)/1.08 + 140.
+    distorted = bench.measure_rigid(marks, field / [280., 80.])
+    assert distorted["deformation"]["rms_px"] > 2.
+
+
+@pytest.mark.parametrize("sites", [[], [[.1, .1]]*3, [[0, 0], [1, 1], [0, 1.01]],
+                                   [[0, 0], [1, 1], [.3, np.nan]], [[.2], [.4], [.9]]])
+def test_reject_missing_duplicate_or_outside_object_coordinates(sites):
+    with pytest.raises(ValueError):
+        bench.measure_rigid(sites, np.zeros((6, 9, 2)))
+
+
+def test_rigid_sites_use_actual_export_even_if_detection_fails(tmp_path, monkeypatch):
+    src = tmp_path / "source.png"
+    Image.new("RGB", (102, 88), (161, 87, 65)).save(src)
+    digest = sha256(src.read_bytes()).hexdigest()
+    monkeypatch.setattr(bench.batch, "_detect", lambda doc: [])
+    monkeypatch.setattr(bench, "_zones", lambda doc, faces: ((60, 50), {}))
+    marks = [[.1, .3], [.4, .2], [.6, .2], [.9, .3]]
+    report = bench.compare(("sample", src, digest), tmp_path, ["auto"],
+                           edge=0, rigid_sites=marks)
+    item = report["directions"]["auto"]
+    assert item["rigid"]["travel"]["peak_px"] < .001
+    assert item["measured"] == []
+    with Image.open(tmp_path / "sample" / "rigid.png") as strip:
+        assert strip.size == (204, 88)

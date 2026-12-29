@@ -937,3 +937,42 @@ The historical pair kept its 0.77483 scale and changed width from
 +6.69 to +6.54%, with line peak 23.70 to below 0.001 px. All four
 normal-strength pairs had scale 1 before and after. These are paired
 measurements on three development scenes, not general guarantees.
+
+### Rigid objects close to the eyes
+
+For a single photographed object such as a pair of glasses, mark both
+rims, the bridge and visible temples in the unedited, oriented image.
+Use one JSON mapping from the source ID to a list of at least three
+distinct [x, y] pairs, normalized by width minus one and height minus
+one. Use the same annotations with both checkouts. Keep the file local.
+Do not derive sites from the edited mesh or combine separate objects.
+
+```sh
+python -m tests.portrait_benchmark SOURCES.json OUTPUT --split dev \
+  --ids sample --directions cover_normal cover_high --edge 0 \
+  --rigid-sites POINTS.json
+```
+
+This option measures facial features on the same field and adds a
+matched native crop centred on the mean of the marked points. For each
+direction, `rigid.travel` includes all absolute movement. The separate
+`rigid.deformation` metric subtracts the best translation and proper
+rotation in pixel space. Magnification, shear and local bending count
+as deformation. Both report RMS error and the peak with its source
+coordinates. RMS weights the marks equally, so dense sampling in one
+area changes its contribution. Check the inversion residual as well.
+The crop shows context and can be smaller than a whole pair of glasses.
+A detector miss can still yield zero movement. Review the face count
+and the measured eye, nose and jaw response alongside both errors.
+
+The 54 benchmark and boundary checks passed together, including
+non-square rotation with translation, anisotropic stretch, invalid
+marks and a native PNG with no detected face.
+
+On an independently marked red frame, the CLI and a separate native
+driver produced the same 1200 × 1800 RGB digest and four distance
+summaries on 34 points. With 723bebe at cover_high, absolute motion
+peaked at 3.92971 px with 1.81675 px RMS. Removing the rigid motion
+left 3.43332 px peak and 1.76552 px RMS. The inversion residual was
+0.00070 px. The fitted-frame error confirms a geometric change, even
+though the eyes themselves only grew by 4.60%.

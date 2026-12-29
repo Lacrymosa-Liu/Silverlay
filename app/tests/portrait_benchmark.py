@@ -172,12 +172,50 @@ def measure_field(face, field):
                 p95_px=round(float(np.percentile(np.linalg.norm(new-old, axis=1), 95)), 3))
 
 
+def _sites(points, width, height):
+    """Independent marks on a single rigid object in the original image."""
+    xy = np.asarray(points, np.float64)
+    if (xy.ndim != 2 or xy.shape[1] != 2 or not np.isfinite(xy).all()
+            or xy.min(initial=0.) < 0. or xy.max(initial=0.) > 1.
+            or len(np.unique(xy, axis=0)) < 3):
+        raise ValueError("Mark at least three distinct normalized source positions")
+    return xy * [width-1, height-1]
+
+
+def measure_rigid(points, field):
+    """Separate absolute travel from shape error on a rim, rail or accessory."""
+    source = _sites(points, field.shape[1], field.shape[0])
+    target, residual = _forward(field, source)
+    a = source - source.mean(axis=0)
+    b = target - target.mean(axis=0)
+    u, _, vt = np.linalg.svd(a.T @ b)
+    # The best rigid fit permits rotation and translation, never reflection,
+    # scale or shear. Report drift as well so a translated frame still fails.
+    if np.linalg.det(u @ vt) < 0:
+        u[:, -1] *= -1
+    distortion = np.linalg.norm(a @ u @ vt - b, axis=1)
+    travel = np.linalg.norm(target-source, axis=1)
+
+    def summary(samples):
+        i = int(samples.argmax())
+        return dict(peak_px=round(float(samples[i]), 5),
+                    rms_px=round(float(np.sqrt(np.mean(samples**2))), 5),
+                    peak_site_px=source[i].round(2).tolist())
+
+    return dict(count=len(source), travel=summary(travel), deformation=summary(distortion),
+                residual_px=round(residual, 5))
+
+
+def _field(doc, params, state):
+    project = projection.projector(doc, params, state)
+    return projection.sampling_grid(doc.width, doc.height, project)
+
+
 def measured(doc, params, state, faces):
     """Send coordinates through the same projector used by the preview canvas."""
     if not faces:
         return []
-    project = projection.projector(doc, params, state)
-    field = projection.sampling_grid(doc.width, doc.height, project)
+    field = _field(doc, params, state)
     return [measure_field(face, field) for face in faces]
 
 
@@ -231,7 +269,7 @@ def _render(doc, params, state, native, directory):
 
 
 def compare(case, output, directions, edge=1500, keep=False, measure=False,
-            isolate_shape=False, isolate_surface=False, subject=None):
+            isolate_shape=False, isolate_surface=False, subject=None, rigid_sites=None):
     if isolate_surface:
         if isolate_shape:
             raise ValueError("Choose a single isolation mode")
@@ -257,8 +295,16 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
                   guide_size=list(size), native_export=not edge, isolate_shape=isolate_shape, isolate_surface=isolate_surface, directions={})
     original = _render(target, {}, None, not edge, folder)
     guide = _guide(original, size)
-    windows = (portrait_surface_probe.cheek_windows(original.shape[:2], faces[0])
-               if isolate_surface and faces else {})
+    cheeks = (portrait_surface_probe.cheek_windows(original.shape[:2], faces[0])
+              if isolate_surface and faces else {})
+    windows = dict(cheeks)
+
+    if rigid_sites is not None:
+        xy = _sites(rigid_sites, target.width, target.height)
+        extent = np.minimum([610, 310], [target.width, target.height])
+        limit = np.array([target.width, target.height]) - extent
+        x, y = np.clip(np.rint(xy.mean(axis=0)).astype(int) - extent // 2, 0, limit)
+        windows["rigid"] = (slice(y, y+extent[1]), slice(x, x+extent[0]))
 
     def samples_of(frame):
         parts = _samples(frame, faces)
@@ -292,8 +338,13 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
             entry["surface"] = portrait_surface_probe.observe(
                 guide, after, stack, state["face"], [row["face"] for row in state.get("people", [])])
             entry["surface"]["cheek_relief"] = portrait_surface_probe.cheek_relief(
-                rgb.shape[:2], state["face"], stack, windows, samples[0], samples[-1])
-        if measure:
+                rgb.shape[:2], state["face"], stack, cheeks, samples[0], samples[-1])
+        if rigid_sites is not None:
+            field = _field(target, params, state)
+            entry["rigid"] = measure_rigid(rigid_sites, field)
+            entry["measured"] = [measure_field(face, field) for face in faces]
+            del field
+        elif measure:
             entry["measured"] = measured(target, params, state, faces)
         report["directions"][direction] = entry
         del rgb
@@ -319,6 +370,8 @@ def main():
                         help="fix the treatment while comparing strengths")
     parser.add_argument("--keep", action="store_true", help="also keep all unscaled renderings")
     parser.add_argument("--measure", action="store_true", help="measure the actual rendered coordinate map")
+    parser.add_argument("--rigid-sites", type=Path,
+                        help="JSON of normalized points by source ID on one fixed object per image")
     isolate = parser.add_mutually_exclusive_group()
     isolate.add_argument("--isolate-shape", action="store_true", help="render only the proposed face geometry")
     isolate.add_argument("--isolate-surface", action="store_true", help="primary face only, no warp or body edit")
@@ -334,11 +387,19 @@ def main():
         parser.error("no photos in split or repeated directions")
     for direction in args.directions:
         options(direction)
+    sites = {}
+    if args.rigid_sites:
+        sites = json.loads(args.rigid_sites.read_text(encoding="utf-8"))
+        for name, _, _ in selected:
+            if not isinstance(sites, dict) or name not in sites:
+                parser.error(f"missing rigid points for {name}")
+            _sites(sites[name], 2, 2)
     args.output.mkdir(parents=True, exist_ok=True)
     try:
         for case in selected:
             result = compare(case, args.output, args.directions, args.edge, args.keep,
-                             args.measure, args.isolate_shape, args.isolate_surface, args.subject)
+                             args.measure, args.isolate_shape, args.isolate_surface, args.subject,
+                             sites.get(case[0]))
             print(result["id"], result["faces"], result["size"], flush=True)
     finally:
         portrait.close_models()
