@@ -112,8 +112,16 @@ def detail_fields(face, values, width: int, height: int):
     def value(key):
         return values.get(key, 0.) / 100.
 
-    nose_center = (pts[168] + pts[4]) * .5
-    nose_radius = (fw * .218, fh * .212)
+    # Size and lateral position should move the nasal base as well as
+    # the bridge. Anchor the centre to the observed alae, then stop the
+    # support before the upper lip to keep expression controls separate.
+    span = np.linalg.norm(pts[327] - pts[98])
+    alae = (pts[98] + pts[327]) * .5 if .075 * fw < span < .45 * fw else pts[4]
+    nose_center = pts[168] * .24 + alae * .76
+    eye_gap = min((nose_center - pts[i]) @ down for i in (133, 362))
+    lip_gap = (pts[0] - nose_center) @ down
+    depth = np.clip(min(eye_gap, lip_gap), .090 * fh, .235 * fh)
+    nose_radius = (np.clip(1.14 * span, .2 * fw, .34 * fw), depth)
     if value("nose_size"):
         scale = 1. + .105 * value("nose_size")
         add(nose_center, nose_radius, "scale", (scale, scale), .61)

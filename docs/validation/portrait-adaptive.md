@@ -103,3 +103,19 @@ a localized correction to the shared `geometry._face_fields` nose operator
 as well as the detailed `face_shape` operator. Preserve the parameter names,
 ranges, neutral values, side trims, transform order and file schema. Existing
 nonzero nose adjustments will render with the recalibrated footprint.
+
+### Nasal controls
+
+At 900 px output edge, eight real development photos were probed at −85,
+−55, +45 and +85, with the source beside them. Centering width at landmarks
+98 and 327, and using eye and upper lip clearance for size and length,
+changed the +85 width response to +10.166% through +10.239%. The width
+control's measured effect on eye width, eye spacing and lip height rounded
+to 0.000% in all eight. Nose size at +85 changed alar width by +8.186% to
++8.905% and lip height by at most 0.054%. A turned head did show about 1%
+mid-cheek movement where the nose nearly meets the visible profile.
+The focused geometry, liquify, fitting and studio tests passed 331 cases.
+
+The same probes found a second coupling. At +85 jaw width, mouth width
+also changed +8.484% to +8.518%. The next change is limited to the
+jaw-width operator and the existing per-side dispatch in `face_shape`.

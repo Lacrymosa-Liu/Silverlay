@@ -126,14 +126,22 @@ def _face_fields(face: dict | None, values: dict[str, float], width: int, height
             angle = -sign * math.radians(6) * values["eye_tilt"] / 100
             add(eye_center, eye_radii, "rotate", (angle, 0), .68)
 
-    nose_center = (points[168] + points[4]) * .5
-    nose_width = max(float(np.linalg.norm(points[98] - points[327])), face_width * .13)
-    nose_radii = (max(nose_width * 1.15, face_width * .17), face_height * .20)
+    nose_width = float(np.linalg.norm(points[98] - points[327]))
+    nose_radius = np.clip(nose_width * 1.15, face_width * .17, face_width * .34)
     if values["nose_width"]:
-        add(nose_center, nose_radii, "scale", (1 + values["nose_width"] * .0012, 1), .58)
+        # Width belongs at the two alar edges. A bridge-to-tip midpoint
+        # can put both alae outside the falloff even in a frontal view.
+        alae = (points[98] + points[327]) * .5
+        if not .075 * face_width < nose_width < .45 * face_width:
+            alae = points[4]
+        lip_gap = float((points[0] - alae) @ vertical)
+        radius = np.clip(lip_gap, face_height * .074, face_height * .152)
+        add(alae, (nose_radius, radius), "scale", (1 + values["nose_width"] * .0012, 1), .58)
     if values["nose_length"]:
         shift = vertical * face_height * .025 * values["nose_length"] / 100
-        add(points[4], (nose_radii[0], face_height * .16), "translate", tuple(shift), .45)
+        lip_gap = (points[0] - points[4]) @ vertical
+        radius = np.clip(lip_gap, face_height * .07, face_height * .16)
+        add(points[4], (nose_radius, radius), "translate", tuple(shift), .45)
     if values["mouth_width"] or values["lip_size"]:
         mouth_center = (points[61] + points[291]) * .5
         mouth_width = max(float(np.linalg.norm(points[61] - points[291])), face_width * .2)
