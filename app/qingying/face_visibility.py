@@ -77,6 +77,29 @@ def adapt(stats, measured):
         stats["shape_ok"] = False
 
 
+def exposed_eye(proxy, face, stats):
+    """Only a strong unilateral covering can justify a one-sided proposal."""
+    from . import engine, eye_makeup
+
+    if (stats.get("hand_unavailable") or stats.get("yaw_proxy", 1.) >= .53
+            or stats.get("roll_proxy", 1.) >= .42 or stats.get("occlusion_hint", 1.) >= .08):
+        return ""
+    for index, (side, other) in enumerate((("left", "right"), ("right", "left"))):
+        if (not stats.get("covered_" + other + "_eye")
+                or stats.get("support_" + other + "_eye", 1.) > .38
+                or stats.get("covered_" + side + "_eye", True)
+                or stats.get("support_" + side + "_eye", 0.) < .78
+                or stats.get("hand_eye_" + side, 1.) > .12):
+            continue
+        p = np.asarray(face["landmarks"], np.float32) * np.float32([proxy.width-1, proxy.height-1])
+        if p.shape != (478, 2) or not np.isfinite(p).all():
+            break
+        rgb = np.clip(engine.linear_to_srgb(proxy.rgb), 0., 1.)
+        if eye_makeup.exposed_eye_clear(rgb, p, index):
+            return side
+    return ""
+
+
 def visible_fit(face, width, height, form, stats, amount, policy=None):
     """Offer strictly local controls when a whole-face fit is unsafe.
 
@@ -129,7 +152,16 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     lips_safe = (clear("lips") and stats.get("hand_lips", 0.) < .22
                  and .22 < observed[17] < .57 and .042 < observed[18] < .20
                  and stats.get("smile_gap", 1.) < .27)
-    if not (eye_safe or nose_safe or lips_safe):
+    side = stats.get("exposed_eye") if not eye_safe else None
+    if side in ("left", "right"):
+        # Calibrate to the visible eye alone. The opposite lid and corners
+        # may be entirely inferred from a fringe or a hand.
+        a, b, upper, lower = _SITES[side + "_eye"][:4]
+        observed[12] = np.linalg.norm(p[b] - p[a]) / fw
+        observed[13] = (y[lower] - y[upper]) / fw
+    else:
+        side = None
+    if not (eye_safe or side or nose_safe or lips_safe):
         return unavailable
 
     # These controls have constant scale around the observed centre. They
@@ -140,21 +172,22 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     target, _ = fit_face._goal(observed, fh/fw, form, stats, gain,
                                (jaw, .56+.44*eye, .55+.45*nose, .46+.54*expression, lift))
     patch = {}
-    zones = []
 
     def scale(i):
         return (target[i] - observed[i]) / max(.01, observed[i])
 
     if eye_safe:
         patch["eye_size"] = min(.082*gain, .67*scale(12)+.33*scale(13)) / .002
-        zones.append("双眼")
+    elif side:
+        # Isotropic scale about the photographed centre. Never drag the
+        # other eyelid, change spacing or apply a paired cosmetic treatment.
+        step = .66 * (.67*scale(12) + .33*scale(13))
+        patch["eye_size_" + side] = min(.048 * gain, step) / .002
     if nose_safe:
         patch["nose_width"] = max(-.066*gain, scale(15)) / .0012
-        zones.append("鼻翼")
     if lips_safe:
         patch["lip_size"] = scale(18) / .002
         patch["mouth_width"] = scale(17) / .0015
-        zones.append("唇形")
 
     if not amount:
         # A dedicated shape pass at zero resets only the enabled controls.
@@ -163,5 +196,32 @@ def visible_fit(face, width, height, form, stats, amount, policy=None):
     patch = {k: round(float(v), 1) for k, v in patch.items()}
     if not any(patch.values()):
         return unavailable
-    return patch, {"applied": True, "partial": True, "reason": "仅调整可见的" + "、".join(zones),
+    return patch, {"applied": True, "partial": True, "reason": _partial_reason(patch),
                    "predicted_delta_pct": fit_face.predicted(face, width, height, {}, patch)}
+
+
+def _partial_reason(patch):
+    parts = (("eye_size", "双眼"), ("eye_size_left", "画面左眼"), ("eye_size_right", "画面右眼"),
+             ("nose_width", "鼻翼"), ("lip_size", "唇形"))
+    zones = [name for key, name in parts if key in patch]
+    return "仅调整可见的" + "、".join(zones) if zones else "保留比例"
+
+
+def keep_eye_trim(report, key):
+    """Describe exactly the subset applied, including in analysis-only mode."""
+    patch = {k: v for k, v in report["patch"].items() if k != key}
+    fit = dict(report["fit"])
+    reason = fit["reason"]
+    fit["reason"] = _partial_reason(patch)
+    fit["applied"] = any(patch.get(k) for k in ("nose_width", "mouth_width", "lip_size"))
+    if fit["applied"]:
+        fit["predicted_delta_pct"] = {k: v for k, v in fit["predicted_delta_pct"].items()
+                                      if k not in ("eyes", "lid")}
+    else:
+        fit.pop("predicted_delta_pct", None)
+    warnings = [text for text in report["warnings"] if not text.startswith(reason)]
+    warnings.append(fit["reason"] + "，沿用已有单眼微调")
+    kept = dict(report, patch=patch, fit=fit, warnings=warnings)
+    if not fit["applied"] and report.get("direction"):
+        kept["direction"] = dict(report["direction"], face_preset="none")
+    return kept

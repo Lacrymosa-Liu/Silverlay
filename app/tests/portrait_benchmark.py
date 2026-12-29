@@ -151,7 +151,21 @@ def measure_field(face, field):
     # Report only usable apertures and spans, never the mesh itself.
     ratios = {k: round(float((b-a)*100/a), 3)
               for k, a, b in zip(fit_face._NAMES[:19], before, after) if a >= 2.}
-    return dict(delta_pct=ratios, iris_strain_pct=_iris_strain(old, new), residual_px=round(residual, 5),
+    sides = {}
+    for side, (a, b, upper, lower) in (("left", (33, 133, 159, 145)),
+                                       ("right", (362, 263, 386, 374))):
+        sample = {}
+        for key, i, j in (("width", a, b), ("lid", upper, lower)):
+            span = np.linalg.norm(old[j] - old[i])
+            if span >= 2.:
+                sample[key + "_pct"] = round(float((np.linalg.norm(new[j] - new[i])/span - 1)*100), 3)
+        ids = [a, b, upper, lower]
+        delta = new[ids] - old[ids]
+        sample["peak_px"] = round(float(np.max(np.linalg.norm(delta, axis=1))), 4)
+        sample["center_px"] = round(float(np.linalg.norm(delta[:2].mean(axis=0))), 4)
+        sides[side] = sample
+    return dict(delta_pct=ratios, eye_sides=sides, iris_strain_pct=_iris_strain(old, new),
+                residual_px=round(residual, 5),
                 p95_px=round(float(np.percentile(np.linalg.norm(new-old, axis=1), 95)), 3))
 
 
@@ -188,7 +202,11 @@ def _samples(rgb, faces):
         eye = (points[a] + points[b]) / 2
         cheek = eye * .49 + points[corner] * .51
         mouth = (points[61] + points[291]) / 2
-        for key, center in (("eye", eye), ("cheek", cheek), ("nose", points[4]), ("mouth", mouth)):
+        # A larger reported eye can be entirely behind hair or a hand.
+        # Retain both viewer-side crops alongside the historical comparison.
+        for key, center in (("eye", eye), ("cheek", cheek), ("nose", points[4]), ("mouth", mouth),
+                            ("eye_left", (points[33] + points[133]) / 2),
+                            ("eye_right", (points[362] + points[263]) / 2)):
             width, height = min(280, w), min(152, h)
             u, v = np.clip(np.rint(center).astype(int) - [width // 2, height // 2],
                            0, [w - width, h - height])

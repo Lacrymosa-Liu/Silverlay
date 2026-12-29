@@ -158,6 +158,33 @@ def _paired_frame_risk(rgb, points, *, allow_rimless=True):
     return _rimless_risk(tile, distance) if allow_rimless else 0.
 
 
+def exposed_eye_clear(rgb, points, index):
+    """Independent geometry check on an exposed eye beside a known covering.
+
+    Keep the original paired cosmetic decision intact. A local pass must
+    satisfy the bridge check even if the opposite rim looked fully blocked.
+    """
+    center, across, down, width = _basis(points, index)
+    span = float(np.linalg.norm(points[234] - points[454]))
+    upper, lower = _LIDS[index]
+    if width < 18. or not .13 * span < width < .285 * span:
+        return False
+    opening = float((points[lower] - points[upper]) @ down) / width
+    if not .18 < opening < .55:
+        return False
+    ring = points[468 + index * 5:473 + index * 5]
+    if len(ring) != 5:
+        return False
+    offset = (ring[0] - center) / width
+    radii = np.linalg.norm(ring[1:] - ring[0], axis=1) / width
+    if (abs(offset @ across) > .265 or abs(offset @ down) > .18
+            or radii.min() < .115 or radii.max() > .30
+            or radii.min() < .65 * radii.max()):
+        return False
+    return (_frame_risk(rgb, center, across, down, width) < .24
+            and _paired_frame_risk(rgb, points) < .30)
+
+
 def eye_safety(rgb, face):
     """Per-eye 0..1 visibility, obstruction risk and an automatic shape veto.
 

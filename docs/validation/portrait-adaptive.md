@@ -670,3 +670,42 @@ sleeves. A parallel band also crossed a region of ambiguous coat and
 doorway in an archival photograph. The small frame is a development
 check. Run the same test with `--modes combined --edge 0` for final
 delivery sizes. The 23 boundary tests passed on CPU.
+
+### One covered eye
+
+Keep the paired makeup veto, but evaluate a single visible eye separately.
+Require direct evidence for the opposite covering, a clear visible side,
+hand and frame checks, an open lid and a plausible iris entirely measured
+on that side. Reuse the existing viewer-left or viewer-right eye size trim.
+This is a small isotropic change around the observed centre. It needs no
+new recipe keys. A full auto pass preserves a pre-existing nonzero trim.
+A dedicated shape pass can replace it or reset it at zero. A stored flat
+recipe cannot distinguish a previous automatic trim from a manual one.
+
+```sh
+python -m tests.portrait_benchmark /private/occlusion.json /private/eye --split dev --edge 1280 --directions cover_low cover_normal cover_high --isolate-shape --measure --keep
+```
+
+Compare both viewer-side eye strips, even when the wider eye is covered.
+The output adds per-side corner span, lid span, peak travel and centre
+travel. Look for motion of fingers, fringe or frames as well as change in
+the visible eye. For a close-up and a distant face the same percentage
+can correspond to very different travel in pixels.
+
+An exploratory set of 14 additional photographs and four earlier
+development cases yielded 15 detections. Ten had a unilateral covering.
+Eight passed this check. A sharply averted gaze and reflective glasses
+were held. At 98 the exposed span increased 2.06–4.68% across the eight.
+The covered eye corners and lids stayed stationary. Compared with the
+unwarped source, a disc of radius 0.58 eye widths about the hidden centre
+was byte-identical in those eight isolated trials. Inspected both eyes
+at 25, 74 and 98 including pink hair, a hand and a draped textile.
+The three missed faces (full cover, mask and hand) remain unresolved.
+This selected series does not estimate detection rates.
+
+The Qt offscreen entry probe on the 824 × 969 pink-fringe source showed
++1.20%, +3.54% and +4.68% on the exposed eye, zero hidden-eye travel and
+zero estimated iris strain. Settled previews matched direct rendering,
+the PNG replay matched at all four states and the normal stdio recipe
+matched the editor. The larger portrait selection passed 230 tests, with
+19 single-eye cases rerun after adjusting retained-trim reporting.

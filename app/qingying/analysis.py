@@ -338,7 +338,11 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     if (stats and portrait_request and form!="none" and strength and scope!="makeup"
             and ((shape and stats["shape_ok"]) or check_partial)):
         from .fit_face import outline
-        from .face_visibility import visible_fit
+        from .face_visibility import exposed_eye,visible_fit
+        if check_partial:
+            side=exposed_eye(proxy,face,stats)
+            if side:
+                stats["exposed_eye"]=side
         solve=outline if scope=="outline" else visible_fit
         context={**stats,"fit_direction":selected}
         fitted,fit_summary=solve(face,proxy.width,proxy.height,form,context,shape,profile.morph)
@@ -584,8 +588,18 @@ def respect_pins(params,report):
     """
     patch=report["patch"]
     skip=set()
-    if params.get("face_key") and report.get("scope")=="full":
-        skip.add("face_key")
+    if report.get("scope")=="full":
+        if params.get("face_key"):
+            skip.add("face_key")
+        # Trims used to belong exclusively to the photographer. Preserve a
+        # prior choice on full auto. A dedicated shape pass can set/reset it.
+        side=report.get("measurements",{}).get("exposed_eye")
+        if side in ("left","right"):
+            key="eye_size_"+side
+            if key in patch and params.get(key) and params[key]!=patch[key]:
+                from .face_visibility import keep_eye_trim
+                report=keep_eye_trim(report,key)
+                patch=report["patch"]
     if params.get("lip_color")=="original" and report.get("scope")!="makeup":
         skip.update(("lip_tint","lip_color","lip_saturation","lip_brighten","lip_lines"))
     if skip.intersection(patch):
