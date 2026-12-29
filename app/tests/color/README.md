@@ -1040,3 +1040,28 @@ there were 204 new black and 4 new peak pixels in mp026, and 1 and 2
 in hp102. Replaying the patch with sharpness off or checking Balance
 alone gave 0 and 0 on both. Studio itself added no endpoint to the
 sharpened result. The detail pass is outside this change.
+
+### Available light, silhouettes and direct sun
+
+    python app/tests/color/matrix.py ../input ../day --split midday --input-ev 0 --edge 720 --sets balance adaptive
+    python app/tests/color/native_balance.py ../input ../day-native --split midday
+
+The 20 additional development DNGs are first unmerged frames from
+distinct bursts in the same Google 20171106 dataset, CC BY-SA 4.0.
+Their prefixes exclude the mobile_check and shade_check groups. The
+split includes two people against blue sky (dp007), a lakeside
+silhouette (dp008), direct light on stone (dp035, dp187), mixed
+indoor light (dp061, dp089, dp092), two views of the same valley
+eleven minutes apart (dp105, dp106), strong backlight (dp086, dp087,
+dp107), a shaded restaurant and much brighter street (dp124, dp125),
+a flare (dp146), colour reflected by parasols (dp147) and hard light
+from one side (dp158). Capture times need not correspond to local noon.
+The supplied previews in the dataset gallery are not comparison targets.
+
+At 130df3d, all 160 previews rendered and the 20 native Balance pairs
+(242,214,080 pixels) contained zero added peaks or blacks at both depths.
+The 15 pairwise mean differences for six directions at 80% ranged from
+5.44 to 19.53 RGB levels across the set. Visual review showed the limits
+of this aggregate. The shaded faces in dp086 and dp087 remained hard
+to read in all six grades. The restaurant portrait in dp124 stayed too
+dark. Studio and Silver on dp158 differed by only 1.96 levels on average.
