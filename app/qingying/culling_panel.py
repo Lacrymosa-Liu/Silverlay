@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayou
                                QVBoxLayout, QWidget)
 
 from . import catalog, culling, engine, theme
-from .dialogs import choice
+from .dialogs import choice, dialog_height
 from .gallery import Thumbnails
 from .shell import button, hline, label
 
@@ -138,8 +138,10 @@ class CullingPanel(QDialog):
         super().__init__(owner)
         self.owner = owner
         self.setWindowTitle("智能选片")
-        self.resize(min(1060,owner.width()-32), min(616,owner.height()-56))
-        self.setMinimumSize(938, 516)
+        height = dialog_height(owner)
+        compact = height < 575
+        self.resize(min(1060,owner.width()-32), height if compact else min(616,owner.height()-56))
+        self.setMinimumSize(858, min(height, 516))
         self.busy = False
         self.stop_event = threading.Event()
         self.report = None
@@ -158,8 +160,11 @@ class CullingPanel(QDialog):
         self.thumbs.changed.connect(self._thumbnail)
         self.progress.connect(self._progress, Qt.ConnectionType.QueuedConnection)
         body = QVBoxLayout(self)
-        body.setContentsMargins(20,16,20,14)
-        body.setSpacing(9)
+        if compact:
+            body.setContentsMargins(15,9,15,8)
+        else:
+            body.setContentsMargins(20,16,20,14)
+        body.setSpacing(5 if compact else 9)
         head = QHBoxLayout()
         head.addWidget(label("智能选片","largeTitle"))
         head.addStretch()
@@ -239,11 +244,11 @@ class CullingPanel(QDialog):
         side = QWidget()
         side.setFixedWidth(264)
         fields = QVBoxLayout(side)
-        fields.setSpacing(8)
+        fields.setSpacing(4 if compact else 8)
         fields.setContentsMargins(0,0,0,0)
         self.preview = label("")
         self.preview.setStyleSheet("background:#121315;border-radius:4px;")
-        self.preview.setFixedSize(264,192)
+        self.preview.setFixedSize(264, max(96, min(192, height-324)))
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         fields.addWidget(self.preview)
         self.filename = label("","accent")

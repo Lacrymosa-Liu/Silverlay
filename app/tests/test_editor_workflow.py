@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 
@@ -46,7 +46,11 @@ def studio(app, tmp_path, monkeypatch):
         settle(window)
         window._reset_workspace()
         window.close()
+        for pool in (window.pool, window.thumbnail_pool, window.thumbs.pool, window.recovery_pool):
+            assert pool.waitForDone(30_000)
         app.processEvents()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
         assert not errors
 
 
@@ -868,7 +872,6 @@ def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, 
 def test_closing_culling_during_source_decode_does_not_join_the_worker(studio, tmp_path, monkeypatch):
     from threading import Event
 
-    from PySide6.QtCore import QCoreApplication, QEvent
     from shiboken6 import isValid
 
     from qingying import engine
@@ -910,3 +913,44 @@ def test_closing_culling_during_source_decode_does_not_join_the_worker(studio, t
     w.thumbs.get(path)
     wait_for(app, lambda: w.thumbs.get(path) is not None)
     assert not w.thumbs.errors and w.current_path == path
+
+
+def test_secondary_windows_fit_a_doubled_1080p_display(studio, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QRect
+    from qingying.culling_panel import CullingPanel
+    from qingying.dialogs import QueueWindow, ToolSearch
+    from qingying.frame_dialog import FrameDialog
+    from qingying.history_panel import History
+    from qingying.preset_library import PresetLibrary
+    from qingying.proof_dialog import BookPanel, ReplyPanel
+    from qingying.xmp_panel import TransferPanel
+
+    w = studio
+    w.resize(960, 452)
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    monkeypatch.setattr(w, "screen", lambda: SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 960, 500)))
+    signature = w.signature()
+    empty_reply = SimpleNamespace(title="客户选片", id="12345678", count=1, rows=[])
+    for make in (lambda: FrameDialog(w, w.preview.rgb, w.preview.alpha),
+                 lambda: ToolSearch(w, []), lambda: History(w), lambda: CullingPanel(w),
+                 lambda: PresetLibrary(w), lambda: TransferPanel(w), lambda: BookPanel(w),
+                 lambda: ReplyPanel(w, empty_reply), lambda: QueueWindow(w, "交付")):
+        dialog = make()
+        try:
+            if isinstance(dialog, TransferPanel):
+                dialog.scan()
+            dialog.show()
+            QTest.qWait(70)
+            assert dialog.height() <= 452 and dialog.width() <= 960, (dialog.windowTitle(), dialog.size())
+            for name in ("ok", "close_button", "dismiss", "current", "ratio", "query"):
+                widget = getattr(dialog, name, None)
+                if hasattr(widget, "isVisible") and widget.isVisible():
+                    fully_visible(widget)
+        finally:
+            dialog.reject()
+            if hasattr(dialog, "shutdown"):
+                dialog.shutdown()
+    assert w.signature() == signature and w.history_index == 0

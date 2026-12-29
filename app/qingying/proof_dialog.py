@@ -10,13 +10,13 @@ from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QDialog,QFileDialog,Q
         QHBoxLayout,QHeaderView,QLineEdit,QMenu,QMessageBox,QProgressBar,QTableWidget,QTableWidgetItem)
 
 from . import proofbook
-from .dialogs import Panel,choice
+from .dialogs import Panel,choice,dialog_height
 from .shell import button,label,hline
 
 
 class BookPanel(Panel):
     def __init__(self,owner):
-        super().__init__(owner,"客户选片册","生成单个离线网页，客户可以浏览、挑片、写备注，下载选片结果后交回工作室。",526)
+        super().__init__(owner,"客户选片册","生成单个离线网页，客户可以浏览、挑片、写备注，下载选片结果后交回工作室。",526,scrollable=True)
         self.body.addWidget(hline())
         scope=[("selection","已选照片",owner.selected_paths()),
                ("visible","图库当前可见",owner.shown),
@@ -163,7 +163,7 @@ class ReplyPanel(Panel):
     def __init__(self,owner,report):
         super().__init__(owner,"核对客户选择",f"{report.title}    /    {report.id[:8]}    ·    共 {report.count} 张，客户选择 {len(report.rows)} 张",740)
         self.report=report
-        self.resize(min(966,max(760,owner.width()-64)),min(670,max(520,owner.height()-82)))
+        self.resize(min(966,max(760,owner.width()-64)),min(670,dialog_height(owner),max(520,owner.height()-82)))
         self.table=QTableWidget(len(report.rows),5)
         self.table.setAccessibleName("选片核对结果")
         self.table.setHorizontalHeaderLabels(["选中","编号","项目照片","核对结果","客户备注"])

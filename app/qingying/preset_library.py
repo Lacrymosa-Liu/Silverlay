@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QHBoxLayou
 
 from . import display_color, engine, sync, theme
 from .canvas import rgb_image
-from .dialogs import choice
+from .dialogs import choice, dialog_height
 from .shell import button, hline, label
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -198,11 +198,14 @@ class PresetLibrary(QDialog):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._begin_preview)
         self.setWindowTitle("Silverlay  ·  个人预设库")
-        self.setMinimumSize(925,510)
-        self.resize(min(1110,owner.width()-28),min(632,owner.height()-52))
+        height = dialog_height(owner)
+        compact = height < 570
+        self.setMinimumSize(854, 402 if compact else 510)
+        self.resize(min(1110,owner.width()-28),height if compact else min(632,owner.height()-52))
         body = QVBoxLayout(self)
-        body.setContentsMargins(18,16,18,14)
-        body.setSpacing(10)
+        edge = 9 if compact else 15
+        body.setContentsMargins(18,edge,18,edge)
+        body.setSpacing(6 if compact else 10)
         top = QHBoxLayout()
         top.addWidget(label("个人预设库","largeTitle"))
         self.count = label("","count")

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView,QButtonGroup,QCheckBox,QFileDia
     QHBoxLayout,QHeaderView,QMessageBox,QSizePolicy,QTableView)
 
 from . import catalog,xmp
-from .dialogs import Panel,choice
+from .dialogs import Panel,choice,dialog_height
 from .proof_dialog import ProofTask
 from .shell import button,label,SourceCaption
 
@@ -178,14 +178,18 @@ class Changes(QAbstractTableModel):
 class TransferPanel(Panel):
     def __init__(self,owner):
         super().__init__(owner,"XMP 星级与色标","仅交换相机 RAW 旁的独立选片标记。原片像素、显影参数与项目备注保持不变。",795)
-        screen=self.screen().availableGeometry()
-        self.resize(min(screen.width()-36,956),min(618,screen.height()-66))
+        screen=owner.screen().availableGeometry()
+        height=dialog_height(owner)
+        compact=height<565
+        self.resize(min(screen.width()-36,956),min(618,height))
         self.folder=None
         self.write=False
         self.complete=False
         self.setObjectName("xmpPanel")
         self.action_result=None
-        self.body.setSpacing(10)
+        if compact:
+            self.body.setContentsMargins(16,9,16,9)
+        self.body.setSpacing(5 if compact else 10)
         mode=QHBoxLayout()
         self.body.addLayout(mode)
         buttons=QButtonGroup(self)
@@ -244,7 +248,7 @@ class TransferPanel(Panel):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setMinimumHeight(136)
+        self.table.setMinimumHeight(86 if compact else 136)
         self.table.clicked.connect(self.toggle_row)
         self.body.addWidget(self.table,1)
         choice_row=QHBoxLayout()
