@@ -204,8 +204,7 @@ def _join(lines, gray, domain, max_gap):
     nx, ny = (ty[b]-ty[a])*1.7, (tx[a]-tx[b])*1.7
 
     def sample(off):
-        return cv2.remap(gray, x0+nx[:, None]*off, y0+ny[:, None]*off,
-                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return _read(gray, x0+nx[:, None]*off, y0+ny[:, None]*off)
 
     support = sign[a, None]*(.5*(sample(1.)+sample(-1.))-sample(0.))
     valid &= (d < 6.5) | ((support.mean(1) > 1.15) & ((support > 1.).mean(1) > .39))
@@ -260,11 +259,31 @@ def _smooth(vectors, sigma):
                             borderType=cv2.BORDER_REPLICATE)[:, 0]
 
 
+def _read(image, x, y):
+    """Bilinear samples, including very wide and shallow review boxes."""
+    h, w = image.shape[:2]
+    if max(h, w, *x.shape) < 32767:
+        return cv2.remap(image, np.ascontiguousarray(x), np.ascontiguousarray(y),
+                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    # Both OpenCV's input and sampling grid have a signed-short size limit.
+    x, y = np.clip(x, 0., w-1.), np.clip(y, 0., h-1.)
+    x0, y0 = x.astype(np.int32), y.astype(np.int32)
+    x1, y1 = np.minimum(x0+1, w-1), np.minimum(y0+1, h-1)
+    tx, ty = (x-x0).astype(np.float32), (y-y0).astype(np.float32)
+    if image.ndim == 3:
+        tx, ty = tx[..., None], ty[..., None]
+    a = image[y0, x0]*(1.-tx)+image[y0, x1]*tx
+    b = image[y1, x0]*(1.-tx)+image[y1, x1]*tx
+    return a*(1.-ty)+b*ty
+
+
 def sample(image, points, normal, offsets):
     """Rectify a narrow strip following the local normal of a curve."""
     z = np.asarray(offsets, dtype=np.float32)
     coords = points[:, None, :] + normal[:, None, :]*z[None, :, None]
-    return cv2.remap(image, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    if max(*image.shape[:2], *coords.shape[:2]) < 32767:
+        return cv2.remap(image, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return _read(image, coords[..., 0], coords[..., 1])
 
 
 @dataclass(frozen=True)
