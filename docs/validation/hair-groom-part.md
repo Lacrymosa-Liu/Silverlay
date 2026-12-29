@@ -204,3 +204,54 @@ face when repeating this comparison.
 The 43 grooming, studio and lustre cases passed, including separated
 left and right locks, full-frame versus tiled rendering, alpha protection
 and simultaneous lustre and grooming.
+
+## Solo silk and real entry points
+
+At 8729ae6, run `--edge 0 --looks silk50,silk`. The implicit original and
+these two renders use 0, 50 and 100 for silk with every other edit off.
+Two private comparison sheets use the full frame with a 448 × 225 px
+native detail below each panel. Matching crop origins (x, y) follow.
+
+| Case | Origin | Detail |
+| --- | --- | --- |
+| dev18/006 | 194, 62 | Black hair in warm light |
+| dev18/002 | 347, 25 | Backlit short hair, fine crossings still visible |
+| native4/002 | 1092, 262 | Loose curls |
+| dev18/005 | 111, 112 | Red fringe with existing broad specular band |
+| dev18/010 | 0, 119 | Shadowed tight curls, little full-frame difference |
+| dev18/001 | 221, 0 | Short hair in daylight |
+| dev29/007 | 2620, 2558 | Straight dark hair with little contrast |
+| native4/003 | 2275, 2430 | Loose locks, remaining crossings |
+
+For a real single-person Qt and stdio round trip, with pytest available,
+run once per file from `app`. The output must be private and new. The
+check isolates the catalogue and uses the normal local CPU path.
+
+```sh
+QT_QPA_PLATFORM=offscreen python -m tests.hair_groom_entry /path/to/photo.jpg \
+    --look strong --out ../../private-groom-entry
+```
+
+The check imports and detects the source, opens the hair tabs, types the
+available settings into the numeric controls, undoes and redoes, saves and
+reopens the edit, operates the PNG export panel and compares the desktop
+canvas with MCP through an independent `mcp_main.py` subprocess. The file
+chooser is substituted. The editor, workers and export panel are real.
+A separate MCP recipe and the Qt recipe must both reload. Preview is sRGB
+with maximum edge 1800 px. Export is sRGB PNG8 at native dimensions.
+
+| Case | Strength | Part available | Export size |
+| --- | --- | --- | --- |
+| dev18/001 | Strong | No | 1024 × 770 |
+| dev18/005 | Medium | No | 683 × 1024 |
+| native4/001 | Strong | Yes | 1832 × 2038 |
+| native4/002 | Strong | No | 2060 × 2668 |
+| native4/003 | Medium | Yes | 3254 × 4556 |
+
+All five matched exactly in decoded RGB8 for original preview, edited preview,
+desktop recipe reopened in MCP and full-size export. Source SHA-256 stayed
+fixed. This does not exercise Windows, GPU or monitor colour management.
+
+For unattended matrix runs, `--record-rejections` records invalid inputs by
+source digest and error, preserving the case index. Colour import policy stays
+intact. Detection and rendering errors still fail the run.

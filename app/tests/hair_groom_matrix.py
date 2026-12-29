@@ -28,6 +28,7 @@ LOOKS = {
 
 
 DEFAULT_LOOKS = tuple(LOOKS)
+LOOKS["silk50"] = {"hair_silk": 50}
 for strength in (35, 65, 100):
     LOOKS[f"part{strength}"] = {"hair_part_fill": strength}
 
@@ -49,8 +50,16 @@ def _save(rgb, path):
     return hashlib.sha256(pixels).hexdigest()
 
 
-def measure(path, destination, edge, looks):
-    source = engine.load_document(path)
+def measure(path, destination, edge, looks, *, record_rejections=False):
+    try:
+        source = engine.load_document(path)
+    except ValueError as exc:
+        # Preserve the source and case ordering for files the editor rejects
+        # (e.g. a gray JPEG with an incompatible RGB profile). Render and
+        # detection errors below still fail the run.
+        if not record_rejections:
+            raise
+        return {"source_sha256": engine.hash_file(path), "import_error": str(exc)}
     doc = engine.prepare_preview(source, edge) if edge else source
     result = {"source_sha256": source.source_hash, "size": [doc.width, doc.height]}
     faces = batch._detect(source)
@@ -93,8 +102,10 @@ def main():
     parser.add_argument("photos", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--edge", type=int, default=1280, help="0 for native, otherwise longest preview edge")
+    parser.add_argument("--record-rejections", action="store_true",
+                        help="Log input validation failures in result.json and continue")
     parser.add_argument("--looks", type=lambda v: v.split(","), default=DEFAULT_LOOKS,
-                        help="Comma-separated controls, optionally part35, part65, part100")
+                        help="Comma-separated controls, optionally silk50, part35, part65, part100")
     args = parser.parse_args()
     if not set(args.looks) <= set(LOOKS):
         parser.error("Choose comma-separated looks from " + ", ".join(LOOKS))
@@ -109,9 +120,11 @@ def main():
         for i, path in enumerate(args.photos, 1):
             destination = args.out / f"{i:03}"
             destination.mkdir()
-            result = measure(path, destination, args.edge, args.looks)
+            result = measure(path, destination, args.edge, args.looks,
+                             record_rejections=args.record_rejections)
             (destination / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-            print(destination.name, result["source_sha256"][:12], result.get("part", "no_face"), flush=True)
+            status = "import_error" if "import_error" in result else result.get("part", "no_face")
+            print(destination.name, result["source_sha256"][:12], status, flush=True)
     finally:
         portrait.close_models()
 
