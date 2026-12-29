@@ -208,7 +208,15 @@ class Boundary:
             if scene.lines is not None:
                 # If a distant face was labelled background, a textured
                 # cheek cannot become a wall anchor across the entire mesh.
-                stops = np.maximum(scene.lines, outline + .017 * span)
+                stops = scene.lines
+                if scene.backdrop is not None:
+                    # Behind a pinned strip, distance to the nearest stop
+                    # can increase again. On the background side subtract
+                    # distance to the subject. Across a diagonal these two
+                    # slopes can add. Budget about 4/3 for the combined
+                    # slope before the .4 travel taper and final fold test.
+                    stops = np.minimum(stops, (2./3.) * (stops + scene.backdrop))
+                stops = np.maximum(stops, outline + .017 * span)
                 np.minimum(clearance, stops, out=clearance)
             if scene.covering is not None:
                 # Hair over an eye, a hand or a face covering can be well

@@ -1,6 +1,7 @@
 """Protect photographed structures without flattening unrelated face edits."""
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
@@ -9,7 +10,7 @@ import pytest
 
 from qingying import geometry, portrait_boundary as boundary, projection, segmentation
 from tests.portrait_benchmark import measure_field
-from tests.portrait_boundary_probe import line_metrics, silhouette_metrics, _limits
+from tests.portrait_boundary_probe import line_metrics, silhouette_metrics, _background, _limits, _windows
 from tests.test_studio_portrait import _face
 from tests.test_personal_fit import mesh
 
@@ -71,6 +72,61 @@ def test_absolute_line_error_detects_pure_translation():
     result = line_metrics(translated, [[.4, .2], [.4, .7]])
     assert result["normal_px"] == pytest.approx(3., abs=.001)
     assert result["bend_rms_px"] < .001
+
+
+def test_peak_crops_use_source_positions_and_keep_mixed_wall_sites_in_report():
+    y, x = np.mgrid[:385, :513].astype(np.float32)
+    field = np.dstack((x/512, y/384, 0.*x))
+    stack = np.zeros((385, 513, 6), np.uint8)
+    empty = _background(field, stack)
+    assert empty["peak_site_px"] is None and empty["interior_peak_px"] is None
+    stack[:, 170:, 0] = 220
+    field[208, 171, 0] += 3./512
+    field[210, 310, 0] += 1./512
+    measured = _background(field, stack)
+    assert measured["peak_site_px"] == [171, 208]
+    assert measured["peak_px"] == 3 and measured["over_half_px"] == 2
+    assert measured["interior_peak_px"] == 1 and measured["interior_over_half_px"] == 1
+    sites = {"worst": measured["peak_site_px"], "empty": None, "corner": [512, 0]}
+    tiles = _windows(field, sites)
+    assert set(tiles) == {"worst", "corner"}
+    np.testing.assert_array_equal(tiles["worst"][115, 150], field[208, 171])
+    np.testing.assert_array_equal(tiles["corner"][0, -1], field[0, -1])
+
+
+@pytest.mark.parametrize("angle, gap", [(0, 2), (24, 12), (48, 6), (-36, 6)])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_face_motion_cannot_restart_behind_a_sloping_stop_or_throttle_eyes(angle, gap, legacy):
+    size = 345
+    face, stack, guide = _fixture(size)
+    y, x = np.mgrid[:size, :size].astype(np.float32)
+    theta = np.deg2rad(angle)
+    normal = x*np.cos(theta) + y*np.sin(theta)
+    line = normal - normal[stack[..., 3] > 150].max() - gap
+    to_stop = np.maximum(0., np.abs(line)-1.).astype(np.float32)
+    # Model the same edge in both arms. Remove only the second boundary.
+    scene = replace(boundary._scene(stack, guide), lines=to_stop)
+    controls = (dict(face_width=-100, eye_size=43, nose_width=-58, face_length=28) if legacy else
+                dict(face_width=-68, jaw_width=-36, eye_width=25, nose_width=-58, cheekbone_width=-20))
+    reference, trial = {}, {}
+    with _limits(face, controls, reference):
+        before = _grid(face, controls, boundary.Boundary(replace(scene, backdrop=None), (face,)), size)
+    with _limits(face, controls, trial):
+        after = _grid(face, controls, boundary.Boundary(scene, (face,)), size)
+
+    def beyond(field):
+        travel = np.hypot(field[..., 0]*(size-1)-x, field[..., 1]*(size-1)-y)
+        return travel[line > 3].max()
+
+    assert beyond(after) < .01
+    if gap == 2:
+        assert beyond(before) > .5
+    assert trial["global_scale"] >= reference["global_scale"] - .0001
+    for zone in ("eyes", "nose", "lips"):
+        np.testing.assert_allclose(trial["before_after_cap_px"][zone],
+                                   reference["before_after_cap_px"][zone], atol=.01)
+    a, b = (measure_field(face, p)["delta_pct"] for p in (before, after))
+    assert b["jaw"] < -2.5 and b["jaw"] == pytest.approx(a["jaw"], abs=.5)
 
 
 def test_motion_is_continuous_and_monotone_at_narrow_semantic_boundary():

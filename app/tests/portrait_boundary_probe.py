@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -40,7 +41,8 @@ def line_metrics(field, line):
     drift = moved - points
     _, _, axes = np.linalg.svd(moved-moved.mean(axis=0), full_matrices=False)
     deviation = (moved-moved.mean(axis=0)) @ axes[-1]
-    return dict(peak_px=_round(np.linalg.norm(drift, axis=1).max()),
+    travel = np.linalg.norm(drift, axis=1)
+    return dict(peak_px=_round(travel.max()), peak_site_px=list(map(_round, points[travel.argmax()])),
                 normal_px=_round(np.abs(drift @ normal).max()),
                 bend_rms_px=_round(np.mean(deviation**2)**.5),
                 bend_peak_px=_round(np.abs(deviation).max()), residual_px=_round(residual))
@@ -121,12 +123,20 @@ def _background(field, stack):
     """Motion at all confident scene samples, including those near the silhouette."""
     h, w = stack.shape[:2]
     size = np.array([field.shape[1]-1, field.shape[0]-1])
-    y, x = np.nonzero(stack[..., 0] >= 210)
+    confident = stack[..., 0] >= 210
+    y, x = np.nonzero(confident)
     sites = np.rint(np.column_stack((x, y)) * size / [w-1, h-1]).astype(int)
     delta = field[sites[:, 1], sites[:, 0], :2] * size - sites
     travel = np.linalg.norm(delta, axis=1)
+    # Keep all samples above, including mixed pixels near a jaw. Report the
+    # subset at least one segmentation cell inside confident background too.
+    distance = cv2.distanceTransform(np.uint8(confident), cv2.DIST_L2, 5)
+    clear = distance[y, x] - .5 >= max(w, h)/256.
     return dict(samples=len(travel), over_half_px=int((travel > .5).sum()),
-                peak_px=_round(travel.max(initial=0)), sum_px=_round(travel.sum()))
+                peak_px=_round(travel.max(initial=0)), sum_px=_round(travel.sum()),
+                peak_site_px=sites[travel.argmax()].tolist() if len(travel) else None,
+                interior_samples=int(clear.sum()), interior_over_half_px=int((travel[clear] > .5).sum()),
+                interior_peak_px=_round(travel[clear].max()) if clear.any() else None)
 
 
 def _probe(target, faces, params, state, stack, lines, traces=()):
@@ -148,16 +158,31 @@ def _probe(target, faces, params, state, stack, lines, traces=()):
     return report
 
 
+def _windows(rgb, centers):
+    h, w = rgb.shape[:2]
+    parts = {}
+    for key, center in centers.items():
+        if center is None:
+            continue
+        x, y = np.clip(np.rint(center).astype(int) - [150, 115], 0,
+                       [max(0, w-300), max(0, h-230)])
+        parts[key] = rgb[y:y+230, x:x+300].copy()
+    return parts
+
+
 def _strips(rgb, lines, faces):
     parts = bench._samples(rgb, faces[:1])
     parts = {k: v for k, v in parts.items() if k in ("face0", "frame")}
     h, w = rgb.shape[:2]
-    for i, line in enumerate(lines):
-        center = line.mean(axis=0) * [w-1, h-1]
-        x, y = np.clip(np.rint(center).astype(int) - [150, 115], 0,
-                       [max(0, w-300), max(0, h-230)])
-        parts[f"line{i}"] = rgb[y:y+230, x:x+300].copy()
+    parts.update(_windows(rgb, {f"line{i}": line.mean(axis=0) * [w-1, h-1]
+                                for i, line in enumerate(lines)}))
     return parts
+
+
+def _arm(name):
+    if name == "unconstrained":
+        return patch.object(portrait_boundary, "for_document", return_value=None)
+    return nullcontext()
 
 
 def compare(case, marking, output, edge, modes):
@@ -179,7 +204,8 @@ def compare(case, marking, output, edge, modes):
     folder = output / name
     folder.mkdir(parents=True, exist_ok=False)
     traces = marking.get("silhouettes", ())
-    original = _strips(bench._render(target, {}, None, not edge, folder), lines, faces)
+    source = bench._render(target, {}, None, not edge, folder)
+    original = _strips(source, lines, faces)
     body = {k: _BODY[k] for k in marking.get("body", ()) if k in _BODY}
     report = dict(id=name, sha256=digest, size=[target.width, target.height],
                   kind=marking["kind"], native_export=not edge, probes={})
@@ -191,15 +217,23 @@ def compare(case, marking, output, edge, modes):
             params = {k: round(v*gain) for k, v in base.items()}
             key = f"{mode}_{level}"
             row = dict(controls=params)
-            samples = [original]
-            for arm in ("unconstrained", "protected"):
-                bypass = patch.object(portrait_boundary, "for_document", return_value=None)
-                with bypass if arm == "unconstrained" else nullcontext():
+            arms = ("unconstrained", "protected")
+            centers = {}
+            for arm in arms:
+                with _arm(arm):
                     row[arm] = _probe(target, faces, params, state, stack, lines, traces)
+                worst = max(row[arm]["lines"], key=lambda m: m["peak_px"])
+                centers[f"{arm}_segment"] = worst["peak_site_px"]
+                centers[f"{arm}_background"] = row[arm]["background"]["peak_site_px"]
+            # A segment midpoint can be far from the moving endpoint. Use
+            # both arms' worst sites, keeping all three crops registered.
+            samples = [original | _windows(source, centers)]
+            for arm in arms:
+                with _arm(arm):
                     rgb = bench._render(target, params, state, not edge, folder)
-                    samples.append(_strips(rgb, lines, faces))
+                    samples.append(_strips(rgb, lines, faces) | _windows(rgb, centers))
                     del rgb
-            for part in original:
+            for part in samples[0]:
                 matrix = np.concatenate([s[part] for s in samples], axis=1)
                 Image.fromarray(matrix).save(folder / f"{key}_{part}.png")
             report["probes"][key] = row

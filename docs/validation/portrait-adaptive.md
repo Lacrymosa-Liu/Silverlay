@@ -856,3 +856,45 @@ silhouettes the median of high edge medians was only 0.048 px. The
 white shoulder had 3.39 px median travel and its exterior peak fell
 from 12.21 to 0.40 px. Residuals on a striped wall behind an ear and
 at a jaw against a bright window need separate investigation.
+
+### Keeping a fixed strip fixed beyond the cheek
+
+On a 2307 × 2668 portrait a fine striped wall moved in a sliver behind
+a stationary jaw. The room available for a face field grew again on the
+far side of a detected anchor. Subtract the exterior distance to the
+subject from the distance to the anchor. Keep the mesh floor and the
+original stop as an upper bound outside the floor. The combined distance
+can change twice as fast as either input. The factor of two thirds
+leaves headroom before the .4 travel taper. The final fold check remains
+authoritative for any actual source and field.
+
+The new probe keeps the overall background measure. It also reports
+the subset at least one 256-grid cell inside confident background, with
+no numeric peak if this subset is empty. For each arm save the worst
+measured background site and worst marked segment point in source
+coordinates. Each of these windows contains source, unconstrained
+and protected pixels at identical locations. The earlier midpoint
+windows remain available. An absolute displacement of a straight line
+is still counted even if its fitted bend residual is zero.
+
+Measured 8 slopes × 4 gaps × 3 parameter sets in a 345 × 345 controlled
+field. Simply subtracting the exterior distance dropped the same-path
+global scale from 1 to 0.878 on a 48 degree case, losing 0.80 points of
+nose correction. A more gradual transition preserved each of the 96
+previous cap values, eye widths and nose widths, to recorded precision.
+The largest change in jaw width was 0.447 points. Travel more than three
+pixels beyond the line fell from a maximum of 1.352 px to below 0.001 px.
+The 32 boundary tests passed, including scene and brush interactions,
+historical recipes and a subset of these diagonal cases.
+
+The striped wall repeat used identical combined controls and the same
+native export path as at 2ba67d8. At normal and high, counts over 0.5 px
+fell from 338 and 346 to 5 each among 285119 samples. Peaks dropped from
+3.049 and 3.180 to 0.825 and 0.854 px. Inspected the residuals near the
+jaw. They lie in the transition band. Across 278470 interior samples
+the maximum was 0.0001 px in each arm with protection. Full-scene
+eye / nose / jaw width changes were unchanged at +6.54 / −4.66 / −2.38%
+and +9.95 / −6.93 / −2.67%. High corner travel was 6.12 to 6.47 px both
+before and after the final cap. The smaller observed movement at the
+joint between stubble and a bright window can be part of the actual
+jaw, so it remains included in the all-background measure.
