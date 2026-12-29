@@ -571,3 +571,47 @@ needed seven calls each when already out of time. The 38 tests in
 `test_portrait_detection_budget.py`, `test_portrait.py` and
 `test_portrait_guardrails.py` passed. The change does not resolve extreme
 occlusion or guarantee a fixed wall time on slow hardware.
+
+### Desktop and full-size entry probe at 01b9776
+
+Run each photograph in a fresh process with a fresh output directory. This
+opens a copy in the actual Qt main window, indexes the settled preview by
+revision and reads the tagged PNG saved by the export panel. Keep both
+the test directory and the Qt profile under it private.
+
+```sh
+QT_QPA_PLATFORM=offscreen python -m tests.portrait_entry_probe /private/manifest.json /private/gui CASE --split dev --portrait-only --manual --rpc low normal high
+```
+
+The regular portrait-only cover recipe kept strength 92 and makeup 100.
+Click auto once and vary *only* the shape slider, then undo, redo and set
+manual nose width to −70. The probe records the visible whole-step
+controls and actual recipe, screenshots, the preview image, native exports,
+RGB hashes, landmark span estimates and aligned crops. Each strip runs
+from original through 25, 74 and 98, then the optional manual setting.
+The eye, nose, cheek and mouth crops have no scaling.
+
+|Source|Preview|Eye width at 25 / 74 / 98 (%)|Nose width (%)|Jaw width (%)|Manual nose (%)|
+|---|---|---|---|---|---:|
+|961 × 1440|961 × 1440|1.83 / 5.47 / 7.29|−0.93 / −3.35 / −4.55|−0.58 / −1.03 / −1.16|−9.46|
+|2560 × 2221|1800 × 1562|1.51 / 4.36 / 5.75|−0.85 / −3.34 / −4.56|−0.87 / −2.17 / −2.83|−9.25|
+
+Across ten states, preview RGB was identical to a separate render of the
+same snapshot. The displayed controls rounded by at most half a step.
+Forward spans from the projector at preview and full size differed by
+at most 0.001 percentage points. The recorded canvas map when present
+was within 0.005 points of the full-size projector. These are estimates
+from the renderer's maps. They do not re-detect the edited faces.
+A separate stdio process repeated all three automatic settings on the
+first photo and 74 on the second. Each decoded RGB export matched its Qt
+counterpart exactly. Inspected the window, face, eye and mouth strips
+including the pink fringe, shimmer and lipstick on the larger image.
+This checks the Linux offscreen Qt path. It does not test native screen
+colour management, a packaged build or GPU rendering.
+
+The full-size surface-only repeat on 20 development sources also finished.
+Relative to b899d9a the 11 usable hair cores went from 8 with changes above
+two levels (4209 guide samples) to zero. Body cores went from 2 of 3
+(369 samples) to zero. Fine/middle median ratios were 0.941/0.936 and
+0.945/0.940 respectively. These counts use semantic cores, so isolated
+strands and misclassified regions still require visual inspection.
