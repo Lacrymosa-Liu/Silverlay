@@ -268,6 +268,27 @@ def _blemish_candidates(lab: np.ndarray, skin: np.ndarray, scale: float) -> np.n
     return np.minimum(selected,1.)*skin
 
 
+def _protect_reflections(lab, original, skin, strength):
+    """Share highlight headroom between shine and diffuse skin edits.
+
+    Flattening an already clipped reflection below its shoulder leaves a
+    grey island. Compress the whole Lab correction smoothly, keeping the
+    direction of local colour recovery and room for higher slider values.
+    """
+    light = original[..., 0]
+    bright = (skin > 0.) & (light > 86.) & (lab[..., 0] < light)
+    if not np.any(bright):
+        return
+    from .skin_guard import ramp
+    before = original[bright]
+    change = lab[bright] - before
+    light, a, b = before.T
+    white = ramp(light, 86., 97.) * (1. - ramp(np.hypot(a, b), 6., 22.))
+    room = .95 + 2.3 * strength + .38 * (100. - light)
+    over = 1. - room / np.hypot(room, change[:, 0])
+    lab[bright] -= change * (white * over)[:, None]
+
+
 def apply_features(rgb_display: np.ndarray, mask: np.ndarray | None,
                    face: dict[str, Any] | None, params: dict[str, Any], *,
                    detail_mask: np.ndarray | None = None, include_tone: bool = False) -> np.ndarray:
@@ -434,6 +455,8 @@ def apply_features(rgb_display: np.ndarray, mask: np.ndarray | None,
     if enhanced:
         fine_skin = skin if detail_mask is None else detail_mask[y0:y1, x0:x1]
         precision.finish_lab(lab, skin, params, local_points, face_scale, alter, fine_skin)
+        if protected and (strengths["skin_shine"] or params.get("skin_even")):
+            _protect_reflections(lab, original_lab, skin, strengths["skin_shine"])
     if points is not None and any(strengths[key] for key in FACE_KEYS):
         left_right = precision.side_weights(shape, local_points, trims)
         def amount(key):

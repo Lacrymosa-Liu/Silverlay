@@ -1203,3 +1203,22 @@ These results predate the two surface changes below.
 ```sh
 python -m tests.portrait_entry_probe MANIFEST OUTPUT do05 --split dev --portrait-only --subject adaptive --all-people --manual --rpc normal
 ```
+
+### Keep clipped reflections above the surrounding skin
+
+Version 3 with precision skin edits now rolls off the combined Lab change
+on darkened, bright, near-neutral skin before local makeup and final tone.
+This avoids a grey spot when evenness and shine stack. The shoulder stays
+active at zero shine when evenness is enabled so turning up the shine
+control does not brighten the reflection at low strengths. No reconstruction
+of detail lost to clipping is implied. Versions 1 and 2 retain their paths.
+
+On the AM21 full-size 2448 × 3264 surface-only PNG, the fixed 280 × 152
+nose crop had 3,411 source pixels with L* ≥ 96 and chroma < 12. Their
+median L* was 98.83 on input, 89.45 previously and 96.02 with the fix.
+Median L* from the inner core to the adjacent outer rim now decreases
+from 96.97 to 91.55. The crop's L* < 80 pixels were unchanged from the
+previous export. This is an isolated surface comparison, not a new blind
+score. Six of seven scheduled full-size files completed before closeout.
+The highlight, skin quality, skin frequency, portrait finish and selected
+reflection regression tests passed (51 tests).
