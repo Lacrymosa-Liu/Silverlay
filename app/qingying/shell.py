@@ -370,6 +370,11 @@ def build(o):
     row.addStretch()
     o.mode_hint=label("","hint")
     row.addWidget(o.mode_hint)
+    o.density_button=button("紧凑",o._adjustment_density,style="quiet",check=True,
+                            tip="紧凑排列参数，关闭后使用长滑杆。按住 Shift 拖动可微调。")
+    o.density_button.setChecked(True)
+    o.density_button.setFixedSize(47,26)
+    row.addWidget(o.density_button)
     o.histogram_button=tool("tune",o.toggle_histogram,"RGB 直方图",True)
     row.addWidget(o.histogram_button)
     ins.addWidget(head)

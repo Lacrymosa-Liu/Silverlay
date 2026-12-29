@@ -584,3 +584,78 @@ def test_a_late_portrait_preview_is_discarded_while_the_last_value_commits(studi
     assert not published and not w.preview_marker.text() and w.canvas.interaction is None
     assert w.direction_tab == "film" and w.params["exposure"] == .63
     assert w.history_index == 2 and w.canvas.edit_ready and w.export_button.isEnabled()
+
+
+def test_compact_controls_preserve_scroll_focus_precision_and_history(studio, tmp_path):
+    from PySide6.QtCore import QPoint
+    from qingying.ui import Adjustment
+
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    assert w.density_button.isHidden()
+    click(w.nav_buttons[3])
+    panel = w.tabs.currentWidget()
+    QTest.qWait(60)
+    track = w.controls["exposure"]
+    assert w.density_button.isChecked() and track.compact and track.slider.width() >= 100
+    assert track.label.width() >= track.label.fontMetrics().horizontalAdvance(track.label.text())
+    assert panel.horizontalScrollBar().maximum() == 0
+    initial = w.signature()
+    track.number.setFocus()
+    track.number.selectAll()
+    QTest.keyClicks(track.number, "-0.25")
+    QTest.keyClick(track.number, Qt.Key.Key_Return)
+    settle(w)
+    assert w.params["exposure"] == -.25 and w.history_index == 1
+    vertical = panel.verticalScrollBar()
+    short, width = vertical.maximum(), track.slider.width()
+    vertical.setValue(short//2)
+    QTest.qWait(30)
+    visible = [a for a in panel.findChildren(Adjustment) if a.isVisible() and not a.visibleRegion().isEmpty()]
+    y = lambda a: a.mapTo(panel.viewport(), QPoint()).y()
+    first = min(visible, key=y)
+    offset = y(first)
+    click(w.density_button)
+    QTest.qWait(60)
+    assert not track.compact and track.slider.width() > width+80
+    assert vertical.maximum() > short and abs(y(first)-offset) < 5
+    assert track.number.value() == -.25 and w.history_index == 1
+    click(w.nav_buttons[0])
+    assert not w.controls["skin_smooth"].compact
+    click(w.density_button)
+    assert w.controls["skin_smooth"].compact
+    click(w.nav_buttons[3])
+    assert track.compact
+    click(w.undo_button)
+    settle(w)
+    assert w.signature() == initial and w.history_index == 0
+    click(w.nav_buttons[2])
+    assert w.density_button.isHidden() and not w.smart_film_strength.compact
+
+
+def test_paired_trims_and_long_names_remain_accessible_at_both_densities(studio, tmp_path):
+    from qingying.ui import Adjustment
+
+    w = studio
+    source = tmp_path / "portrait.png"
+    assert welcome.read_examples()["original"].save(str(source))
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    click(w.nav_buttons[5])
+    key, button = next((k, b) for k, b in w.trim_buttons.items() if b.isVisible())
+    click(button)
+    panel = w.tabs.currentWidget()
+    for _ in range(3):
+        QTest.qWait(50)
+        trim = w.controls[key]
+        assert trim.isVisible() and not trim.compact
+        assert panel.horizontalScrollBar().maximum() == 0
+        for control in panel.findChildren(Adjustment):
+            if control.isVisible():
+                assert control.slider.width() > 75
+                assert control.label.width()+1 >= control.label.fontMetrics().horizontalAdvance(control.label.text())
+        click(w.density_button)
+    assert w.history_index == 0

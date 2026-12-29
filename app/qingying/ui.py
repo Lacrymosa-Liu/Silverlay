@@ -11,7 +11,7 @@ from pathlib import Path
 from collections import OrderedDict
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
@@ -146,6 +146,8 @@ class Adjustment(QWidget):
     def __init__(self, title, low=-100, high=100, step=1, parent=None, *, inline=False):
         super().__init__(parent)
         self.factor = 1 / step
+        self.inline=inline
+        self.compact=False
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 2, 0, 2); outer.setSpacing(0)
         self.reset_value=0. if low<=0<=high else low
         row = QHBoxLayout(); self.header=row; row.setSpacing(2)
@@ -181,6 +183,33 @@ class Adjustment(QWidget):
         self.slider.actionTriggered.connect(lambda _: QTimer.singleShot(0, self._keyboard_commit))
         self.number.valueChanged.connect(self._spin)
         self.number.editingFinished.connect(self.committed)
+
+    def set_compact(self,enabled):
+        """Reflow the existing track. Keep narrow trims and long labels intact."""
+        parent=self.parentWidget()
+        if self.inline or self.compact==enabled or (parent and parent.objectName()=="sideTrim"):
+            return
+        outer,row=self.layout(),self.header
+        if enabled:
+            width=76
+            if self.label.fontMetrics().horizontalAdvance(self.label.text())>width:
+                return
+            self._wide_label=self.label.maximumWidth()
+            row.takeAt(1)  # The stretch between the name and numeric controls.
+            outer.removeWidget(self.slider)
+            row.insertWidget(1,self.slider,1)
+            self.label.setFixedWidth(width)
+        else:
+            row.removeWidget(self.slider)
+            row.insertStretch(1)
+            outer.addWidget(self.slider)
+            self.label.setMinimumWidth(0)
+            self.label.setMaximumWidth(self._wide_label)
+        self.compact=enabled
+        row.setSpacing(4 if enabled else 2)
+        self.slider.setFixedHeight(25 if enabled else 17)
+        margin=1 if enabled else 2
+        outer.setContentsMargins(0,margin,0,margin)
 
     def reset_default(self):
         self.set_value(self.reset_value)
@@ -518,10 +547,37 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                    16:"把不想被带歪的地方涂红（比如门框、手臂旁的背景），推拉时它不会动。",
                    17:"擦掉多涂的保护区。"}
 
+    def _adjustment_density(self):
+        panel=self.tabs.currentWidget()
+        if self.tabs.currentIndex()==2 or panel is None:
+            return
+        enabled=self.density_button.isChecked()
+        if panel.property("compact")==enabled:
+            return
+        panel.setProperty("compact",enabled)
+        controls=panel.findChildren(Adjustment)
+        bar=panel.verticalScrollBar()
+        anchor=None
+        if bar.value():
+            visible=[c for c in controls if c.isVisible() and c.visibleRegion().boundingRect().height()]
+            anchor=min(visible,key=lambda c:c.mapTo(panel.viewport(),QPoint()).y(),default=None)
+        if anchor:
+            offset=anchor.mapTo(panel.viewport(),QPoint()).y()
+            def preserve_position(*_):
+                if panel==self.tabs.currentWidget() and anchor.isVisible() and panel.property("compact")==enabled:
+                    bar.setValue(anchor.mapTo(panel.widget(),QPoint()).y()-offset)
+            # Nested cards finish laying out several events after a click.
+            # A zero-delay timer still sees the old widget positions.
+            bar.rangeChanged.connect(preserve_position,Qt.ConnectionType.SingleShotConnection)
+        for c in controls:
+            c.set_compact(enabled)
+
     def _tab_changed(self,index):
         if self._drag_session is not None:
             self._stop_drag()
         self.set_focus_view(False)
+        self.density_button.setVisible(index!=2)
+        self._adjustment_density()
         for i,button in self.nav_buttons.items():button.setChecked(i==index)
         title,hint=self.MODE_TEXT.get(index,("",""));self.mode_title.setText(title);self.mode_hint.setText(hint)
         if index!=1 and self.canvas.tool in ("hairline","hair_cleanup","hair_fill","hair_restore"):
