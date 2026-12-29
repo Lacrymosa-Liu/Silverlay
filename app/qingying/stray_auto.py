@@ -252,6 +252,52 @@ def _pack(line, radius):
     return np.column_stack((line.points, line.normal, values, fade)).astype(np.float32)
 
 
+def _stop_at_lock(gray, distance, span, points):
+    """Fade a trace before it enters a tuft that the matte missed.
+
+    The two ends can be equally close to the head. Test each separately,
+    retaining the middle and ignoring isolated changes at crossings.
+    """
+    n = len(points)
+    if n < 12:
+        return
+    x, y = np.rint(points[[0, -1], :2]).astype(int).T
+    near = distance[y, x] < max(9., .057*span)
+    if not near.any():
+        return
+    r = float(points[0, 5])
+    power = float(points[0, 4])
+    samples = stray_lines.sample(gray, points[:, :2], points[:, 2:4]*r,
+                                 [-3.25, -2.75, -2.25, -1.65, -1.34, -1., -.78,
+                                  0., .78, 1., 1.34, 1.65, 2.25, 2.75, 3.25])
+    sides = np.stack((samples[:, 6::-1], samples[:, 8:]), axis=2)
+    banks = np.median(sides[:, :4], axis=1)
+    # A textured or strongly graded backdrop can have the same drift as
+    # a lock. Only use this extra stop if the reference level is stable.
+    base = np.median(banks)
+    if np.median(abs(banks-base)) >= 3.:
+        return
+    far = np.median(sides[:, 4:], axis=1)
+    skew = abs(banks[:, 0]-banks[:, 1])
+    jump = abs(far-banks).max(1)
+    noise = abs(sides[:, :4]-banks[:, None]).mean(axis=(1, 2))
+    peak = points[:, 6]*(banks.mean(1)-samples[:, 7])
+    # Both banks may drift together into a veil of defocused hairs.
+    # Drift alone can also occur on a good tip in front of a pale lock.
+    veil = np.min(points[:, 6:7]*(base-banks), axis=1) > max(4., .24*power)
+    abrupt = (noise > max(3., .17*power)) | (peak > max(29., 1.8*power))
+    barrier = (skew > max(15., .72*power)) | ((jump > max(17., .8*power)) & (abrupt | veil))
+    blocked = barrier | (veil & ((noise > 1.2) | (jump > 10.)))
+    length = min(n//3, round(max(4*r, .15*span)))
+    for at_root, step in zip(near, (1, -1)):
+        if not at_root or barrier[::step][:7].sum() < 3:
+            continue
+        exposed = np.convolve(~blocked[::step][:length+6], np.ones(6), mode='valid')
+        clear = np.flatnonzero(exposed >= 5)
+        start = int(clear[0]) if len(clear) else length
+        points[::step, 7] *= _ramp(np.arange(n), start, start+max(4., 1.6*r))
+
+
 def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=None):
     # Restrict the *seed search* in extensive noisy regions. The tint of
     # the background or hair never determines permissible polarity.
@@ -299,6 +345,8 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=
             radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
             tips.append(_pack(line, radius))
     # Only the original anchors qualify otherwise detached segments.
+    for path in accepted+tips:
+        _stop_at_lock(gray, distance, span, path)
     return np.concatenate(accepted+tips)
 
 
