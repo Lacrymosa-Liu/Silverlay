@@ -49,7 +49,10 @@ def options(direction):
                 include_detail=False)
     levels = {"low": 25, "normal": 74, "high": 98}
     mode, _, level = direction.partition("_")
-    if mode in ("cover", "natural") and level in levels:
+    if mode == "linked" and level in ("25", "50", "74", "100"):
+        opts.update(intent="cover", strength=int(level), shape=int(level),
+                    makeup="defined", makeup_strength=int(level))
+    elif mode in ("cover", "natural") and level in levels:
         # Desktop defaults with only the shape slider varied, and local
         # portrait options applied to all detected faces in a group.
         opts.update(intent=mode, strength=92, shape=levels[level], makeup="defined", makeup_strength=100)
@@ -228,7 +231,7 @@ def _render(doc, params, state, native, directory):
 
 
 def compare(case, output, directions, edge=1500, keep=False, measure=False,
-            isolate_shape=False, isolate_surface=False):
+            isolate_shape=False, isolate_surface=False, subject=None):
     if isolate_surface:
         if isolate_shape:
             raise ValueError("Choose a single isolation mode")
@@ -238,6 +241,9 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
             import portrait_surface_probe
     name, path, digest = case
     settings = {direction: options(direction) for direction in directions}
+    if subject is not None:
+        for opts in settings.values():
+            opts["subject"] = subject
     doc = engine.load_document(path)
     if doc.source_hash != digest:
         raise ValueError(f"Source changed for {name}")
@@ -251,7 +257,15 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
                   guide_size=list(size), native_export=not edge, isolate_shape=isolate_shape, isolate_surface=isolate_surface, directions={})
     original = _render(target, {}, None, not edge, folder)
     guide = _guide(original, size)
-    samples = [_samples(original, faces)]
+    windows = (portrait_surface_probe.cheek_windows(original.shape[:2], faces[0])
+               if isolate_surface and faces else {})
+
+    def samples_of(frame):
+        parts = _samples(frame, faces)
+        parts.update({key: frame[rect].copy() for key, rect in windows.items()})
+        return parts
+
+    samples = [samples_of(original)]
     if keep:
         Image.fromarray(original).save(folder / "original.png")
     del original
@@ -262,7 +276,7 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
         if isolate_surface:
             params, state = portrait_surface_probe.active_surface(params, state)
         rgb = _render(target, params, state, not edge, folder)
-        samples.append(_samples(rgb, faces))
+        samples.append(samples_of(rgb))
         if keep:
             # 'original' is also a treatment identifier.
             label = "treatment-original" if direction == "original" else direction
@@ -277,6 +291,8 @@ def compare(case, output, directions, edge=1500, keep=False, measure=False,
             stack, _ = segmentation._semantic(proxy)
             entry["surface"] = portrait_surface_probe.observe(
                 guide, after, stack, state["face"], [row["face"] for row in state.get("people", [])])
+            entry["surface"]["cheek_relief"] = portrait_surface_probe.cheek_relief(
+                rgb.shape[:2], state["face"], stack, windows, samples[0], samples[-1])
         if measure:
             entry["measured"] = measured(target, params, state, faces)
         report["directions"][direction] = entry
@@ -299,6 +315,8 @@ def main():
     parser.add_argument("--edge", type=int, default=1500, help="0 for full-size PNG export and readback")
     parser.add_argument("--directions", nargs="+", default=["moderate", "auto", "surface"])
     parser.add_argument("--ids", nargs="+")
+    parser.add_argument("--subject", choices=list(dict(treatments.CHOICES)),
+                        help="fix the treatment while comparing strengths")
     parser.add_argument("--keep", action="store_true", help="also keep all unscaled renderings")
     parser.add_argument("--measure", action="store_true", help="measure the actual rendered coordinate map")
     isolate = parser.add_mutually_exclusive_group()
@@ -320,7 +338,7 @@ def main():
     try:
         for case in selected:
             result = compare(case, args.output, args.directions, args.edge, args.keep,
-                             args.measure, args.isolate_shape, args.isolate_surface)
+                             args.measure, args.isolate_shape, args.isolate_surface, args.subject)
             print(result["id"], result["faces"], result["size"], flush=True)
     finally:
         portrait.close_models()

@@ -124,3 +124,53 @@ def test_surface_observations_isolate_primary_sitter_and_covered_features():
     assert covered["changed"] == covered["pixels"] > 0 and covered["peak"] == 9
     assert report["areas"]["face"]["changed"] == 0
     assert report["bands"]["fine_ratio"] is None
+
+
+@pytest.mark.parametrize("level", [25, 50, 74, 100])
+def test_review_strength_is_distinct_from_dragging_only_shape(level):
+    opts = bench.options("linked_" + str(level))
+    assert opts["intent"] == "cover"
+    assert opts["shape"] == opts["strength"] == opts["makeup_strength"] == level
+    assert bench.options("cover_normal")["strength"] == 92
+    assert bench.options("cover_normal")["shape"] == 74
+
+
+def test_native_cheek_measure_distinguishes_inverted_detail_and_handles_empty_patches():
+    from tests.portrait_surface_probe import _relief
+
+    y, x = np.indices((264, 368), np.float32)
+    wave = 16.*np.sin(.9*x)*np.sin(.75*y)
+    ref = np.repeat(np.rint(120.+wave)[..., None], 3, axis=2).astype(np.uint8)
+    valid = np.ones(x.shape, bool)
+    same = _relief(ref, ref.copy(), valid, 460.)
+    assert same["samples"] > 4000 and same["ratio"] == same["similarity"] == 1.
+    reversed_relief = _relief(ref, 240-ref, valid, 460.)
+    assert .97 < reversed_relief["ratio"] < 1.03
+    assert reversed_relief["similarity"] < -.97
+    shifted = _relief(ref, np.roll(ref, 7, axis=0), valid, 460.)
+    assert shifted["similarity"] < .65
+    uniform = np.full_like(ref, 120)
+    assert _relief(uniform, ref, valid, 460.).keys() == {"samples"}
+    assert not _relief(ref, ref, valid & False, 460.)
+    assert not _relief(ref, ref, valid, 80.)
+
+
+def test_source_guide_selects_only_the_clear_cheek_at_export_resolution():
+    from tests import portrait_surface_probe as probe
+    from tests.test_visible_portrait import _face, _mask
+
+    face = _face()
+    shape = (1751, 1883)
+    windows = probe.cheek_windows(shape, face)
+    assert set(windows) == {"cheek_left", "cheek_right"}
+    rng = np.random.default_rng(54)
+    frame = rng.integers(85, 170, (*shape, 3), dtype=np.uint8)
+    crops = {key: frame[rect] for key, rect in windows.items()}
+    assert all(p.shape == (266, 390, 3) for p in crops.values())
+    stack = np.zeros_like(_mask("lower"))
+    middle = stack.shape[1]//2
+    stack[:, :middle, 3] = 245
+    stack[:, middle:, 1] = 242
+    data = probe.cheek_relief(shape, face, stack, windows, crops, crops)
+    assert data["cheek_left"]["similarity"] == 1.
+    assert not data["cheek_right"]

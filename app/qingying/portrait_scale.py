@@ -152,6 +152,26 @@ def bounded_edit(rgb, face, mask, texture, params, checkpoint, *, repair=False):
     return destination
 
 
+def _preserve_pores(change, visible, span, detail):
+    """Keep low-contrast pore clusters from becoming tonal corrections.
+
+    The base of the guided filter still contains relief across several
+    pixels. Reduce only the narrow part of its proposed correction, using
+    the same post-repair skin support. Never reverse or amplify a change.
+    No original spot pixels are sampled here.
+    """
+    if detail <= 45. or span <= 96.:
+        return change
+    strength = .83 * float(ramp(detail, 45., 89.) * ramp(span, 96., 264.))
+    low = skin_blur(change, visible, max(.75, .0065*span))
+    band = change - low
+    # A strong local outlier can be a blemish or a specular edge. Retain
+    # the intended correction in that case, even at maximum detail.
+    keep = strength * (1. - ramp(np.abs(band), .011, .035))
+    part = np.clip(band, np.minimum(change, 0.), np.maximum(change, 0.))
+    return change - part * keep
+
+
 def skin_layers(rgb, tone, texture, face, params, checkpoint):
     """Correct medium-scale unevenness; treat native grain separately."""
     frame = _frame(rgb, face, tone)
@@ -179,12 +199,13 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
         radius = max(2, round(span * ratio * .018))
         base = skin_blur(small, selected, sigma)
         change = np.clip(guided_change(base, selected, radius, .0028), -.084, .084)
+        change = _preserve_pores(change, selected, span*ratio, params["skin_detail"])
         checkpoint()
         if ratio < 1.:
             change = cv2.resize(change, (w, h), interpolation=cv2.INTER_LINEAR)
             base = cv2.resize(base, (w, h), interpolation=cv2.INTER_LINEAR)
-        # Skin detail governs microcontrast only; leave the low frequency
-        # exposure layer and already clipped highlights alone.
+        # Handle sub-pore detail separately from the broader correction.
+        # Leave the exposure layer and clipped highlights alone.
         keep = (1. - params["skin_detail"] * .01) * .68
     output = rgb.copy()
     result = output[rect]

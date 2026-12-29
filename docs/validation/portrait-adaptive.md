@@ -700,7 +700,7 @@ The covered eye corners and lids stayed stationary. Compared with the
 unwarped source, a disc of radius 0.58 eye widths about the hidden centre
 was byte-identical in those eight isolated trials. Inspected both eyes
 at 25, 74 and 98 including pink hair, a hand and a draped textile.
-The three missed faces (full cover, mask and hand) remain unresolved.
+The three missed faces (two dense hair covers and a hand) remain unresolved.
 This selected series does not estimate detection rates.
 
 The Qt offscreen entry probe on the 824 × 969 pink-fringe source showed
@@ -709,3 +709,54 @@ zero estimated iris strain. Settled previews matched direct rendering,
 the PNG replay matched at all four states and the normal stdio recipe
 matched the editor. The larger portrait selection passed 230 tests, with
 19 single-eye cases rerun after adjusting retained-trim reporting.
+
+### Checking native skin relief
+
+Two high-strength examples showed a flat patch beside the nose or
+under the cheek highlight. Texture present across several pixels was
+still in the base of the guided filter. Its local correction could
+remove it even with the detail control set above 80. For precise v3
+skin smoothing, separate the narrow component of the proposed tonal
+correction using the visible post-repair skin support. A high detail
+setting can now attenuate that component. Clamp the change between its
+previous value and zero at every working pixel. Preserve outlier
+corrections and the old response at low detail or unresolved scale.
+The signed texture control remains independent.
+
+The comparison tool now accepts a fixed subject and linked preset
+strengths, for example from the app directory
+
+```sh
+python -m tests.portrait_benchmark /private/sources.json /private/skin-a --split dev --edge 0 --ids CASE --subject m_pop --directions linked_50 linked_100 --isolate-surface
+```
+
+Linked levels change portrait, makeup and shape together before isolating
+the requested pass. Continue to use the cover levels for a shape-only
+slider test. The surface run excludes geometric movement. It writes
+both original-scale cheek windows (up to 390 × 266), then measures
+a luminance band between 0.18% and 0.5% of face width on the same
+source-selected skin. The ratio compares mean absolute contrast. The
+cosine similarity checks that texture retains its location and sign.
+Low signal or insufficient skin yields no ratio. A small face or a
+covered cheek is not counted as a perfect match. Check the saved crops
+as a guide can include moustache or exclude real skin.
+
+Instrumented full-size renders of the two high-strength cases kept the
+same analysis, masks and post-repair pixels. In an inner cheek region
+with high texture support and moderate middle-band residuals, the
+contrast ratio immediately after the portrait pass went from 0.763 to
+0.844 on a 1394 × 1792 moustached portrait and from 0.868 to 0.929
+on a 2560 × 2221 bright makeup portrait. Inspected the source, repair,
+control and candidate eye, nose or cheek crops. These are local stage
+diagnostics before geometric resampling. The separate PNG probe uses
+a wider semantic region. For the first case at 100 it measured 0.864
+and 0.868 on the left and right cheeks, with similarities of 0.961 and
+0.965. At 50 the two ratios were 0.917 and 0.920. The portrait and
+benchmark selection passed 284 CPU tests.
+
+The independent full-resolution isolated-eye checks also reached
+4790 × 3193 on a close-up. Four of the six additional high occlusion
+cases enabled a single side. The largest exposed corner travel was
+4.3031 px, with at most 0.0001 px at the hidden eye probes. The other
+two held both eyes. Reviewed the individual eye strips including the
+reflection in a green iris, dark fringe and theatrical makeup.

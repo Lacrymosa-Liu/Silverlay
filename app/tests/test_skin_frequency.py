@@ -121,3 +121,51 @@ def test_native_smoothing_skips_excluded_donors_even_when_reduced(size):
         np.testing.assert_array_equal(a[~active],b[~active])
     np.testing.assert_allclose(results[0][active], results[1][active], atol=2.e-5)
     assert np.max(np.abs(results[0]-inputs[0])) > .001
+
+
+def test_pore_protection_can_only_attenuate_a_correction_on_visible_skin():
+    y, x = np.indices((164, 302), np.float32)
+    visible = ((x > 19) & (y > 35)).astype(np.float32)
+    change = .012*np.sin(x*.65)*np.cos(y*.5)
+    change[72, 123] = -.078
+    change[77, 211] = .073
+    change[75:93, 141:143] = 0.
+    before = change.copy()
+    corrected = portrait_scale._preserve_pores(change, visible, 610., 90.)
+    np.testing.assert_array_equal(before, change)
+    assert np.all(corrected * change >= 0.)
+    assert np.all(np.abs(corrected) <= np.abs(change))
+    assert corrected[72, 123] == change[72, 123]
+    assert corrected[77, 211] == change[77, 211]
+    assert np.mean(np.abs(corrected[45:, 30:])) < .4*np.mean(np.abs(change[45:, 30:]))
+    for span, detail in ((95., 100.), (610., 40.)):
+        np.testing.assert_array_equal(portrait_scale._preserve_pores(change, visible, span, detail), change)
+    change[visible == 0] = .083
+    other = portrait_scale._preserve_pores(change, visible, 610., 90.)
+    np.testing.assert_array_equal(corrected[visible > 0], other[visible > 0])
+
+
+def test_high_detail_spares_pore_clusters_while_still_evening_broad_tone():
+    # Fourier components repeat whole cycles in the measurement window.
+    y, x = np.indices((512, 640), np.float32)
+    pores = np.cos(x*(2*np.pi/8.))*np.cos(y*(2*np.pi/12.))
+    tone = np.cos(y*(2*np.pi/48.))
+    source = (.52 + .013*pores + .025*tone).astype(np.float32)
+    image = np.repeat(source[..., None], 3, axis=2)
+    mask = np.ones_like(source)
+    center = np.s_[64:448, 64:576]
+
+    def render(amount, detail):
+        settings = dict(skin_smooth=amount, skin_detail=detail, skin_brighten=0.)
+        out = portrait_scale.skin_layers(image, mask, mask, None, settings, lambda:None)
+        return out[center][..., 1]
+
+    def amplitude(im, field):
+        return np.sum(im*field[center]) / np.sum(source[center]*field[center])
+
+    low, high = render(68., 25.), render(68., 92.)
+    assert amplitude(high, pores) > amplitude(low, pores) + .20
+    assert .72 < amplitude(high, pores) <= 1.001
+    assert .45 < amplitude(high, tone) < .86
+    assert amplitude(high, tone) < amplitude(render(28., 92.), tone) < 1.
+    np.testing.assert_array_equal(render(0., 92.), source[center])

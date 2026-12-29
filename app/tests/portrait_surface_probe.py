@@ -91,3 +91,64 @@ def observe(before, after, stack, face, neighbours):
     delta = cv2.absdiff(before, after)
     return dict(bands=_complexion(before, after, skin, span),
                 areas={k: _changes(delta, mask) for k, mask in zones.items()})
+
+
+def cheek_windows(shape, face):
+    """Fix both windows on the source. Their wider context stays unscaled."""
+    h, w = shape
+    dx, dy = min(w, 390), min(h, 266)
+    p = np.asarray(face["landmarks"]) * [w-1, h-1]
+    windows = {}
+    for side, i, j, corner in (("left", 33, 133, 61), ("right", 362, 263, 291)):
+        center = (p[i]+p[j])*.245 + p[corner]*.51
+        x, y = np.clip(np.rint(center).astype(int) - [dx//2, dy//2], 0, [w-dx, h-dy])
+        windows["cheek_" + side] = np.s_[y:y+dy, x:x+dx]
+    return windows
+
+
+def _relief(source, output, skin, span):
+    """Measure signed correspondence as well as energy in a pore-sized band."""
+    radius = .005*span
+    border = max(4, int(np.ceil(3.*radius)))
+    if span < 165. or min(skin.shape) <= 2*border:
+        return {}
+    keep = skin.copy()
+    keep[:border] = keep[-border:] = False
+    keep[:, :border] = keep[:, -border:] = False
+    if keep.sum() < 180:
+        return {}
+
+    def band(rgb):
+        light = cv2.cvtColor(rgb.astype(np.float32)/255., cv2.COLOR_RGB2Lab)[..., 0]
+        small = cv2.GaussianBlur(light, (0, 0), max(.60, .0018*span))
+        middle = cv2.GaussianBlur(light, (0, 0), radius)
+        return small-middle
+
+    old = band(source)
+    # Use the same coordinates in both versions and leave stronger edges out.
+    keep &= np.abs(old) <= np.percentile(np.abs(old[keep]), 94.)
+    a, b = old[keep], band(output)[keep]
+    result = dict(samples=int(a.size))
+    if np.mean(np.abs(a)) > .08:
+        result["ratio"] = round(float(np.mean(np.abs(b))/np.mean(np.abs(a))), 4)
+        norm = float(np.linalg.norm(a) * np.linalg.norm(b))
+        if norm > 1e-6:
+            result["similarity"] = round(float(np.clip(a @ b / norm, -1., 1.)), 4)
+    return result
+
+
+def cheek_relief(shape, face, stack, windows, source, output):
+    """Score aligned native pixels, using only the source guide for selection."""
+    h, w = shape
+    gh, gw = stack.shape[:2]
+    skin = ((stack[..., 3] > 187) &
+            (portrait.make_skin_mask((gh, gw), face, precise=True) > .7))
+    pts = np.asarray(face["landmarks"]) * [w-1, h-1]
+    span = float(np.linalg.norm(pts[234]-pts[454]))
+    result = {}
+    for key, (ys, xs) in windows.items():
+        # Pixel centres in the export and the fixed analysis proxy.
+        y = np.minimum(gh-1, ((np.arange(ys.start, ys.stop)+.5)*gh/h).astype(int))
+        x = np.minimum(gw-1, ((np.arange(xs.start, xs.stop)+.5)*gw/w).astype(int))
+        result[key] = _relief(source[key], output[key], skin[np.ix_(y, x)], span)
+    return result
