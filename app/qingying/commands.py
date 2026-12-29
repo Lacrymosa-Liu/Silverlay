@@ -193,12 +193,13 @@ class Commands:
             return
         scoped=self._fit_scope()
         tall=self.height()>=1000
+        tiny=self.height()<452
         columns=2 if tall and not scoped else 3
         height=min(176,(self.height()-590)//3) if columns==2 else min(120,max(74,(self.height()-548)//2))
         if self.height()<650:
             # The controls below the presets share the scrolling panel at
             # this height. Reserve the two selector rows and both tile rows.
-            height=max(42,min(69,(self.height()-362)//2))
+            height=max(40,min(69,(self.height()-362)//2))
         grid=self.tiles_area.layout()
         if columns!=self._tile_columns:
             # Reposition existing controls. Keep focus, checked state and
@@ -210,12 +211,18 @@ class Commands:
             grid.addWidget(self.contour_help,0,0,6//columns,columns)
             grid.setColumnStretch(2,int(columns==3))
             self._tile_columns=columns
-        if getattr(self,"_tall_inspector",None)!=tall:
-            self._tall_inspector=tall
-            grid.setVerticalSpacing(8 if tall else 4)
+        if getattr(self,"_inspector_size",None)!=(tiny,tall):
+            self._inspector_size=tiny,tall
+            # A 420 px client area needs the space between sections for
+            # the second row of portraits. Keep slider and text sizes intact.
+            side=self.sidebar.layout()
+            side.setContentsMargins(12,2 if tiny else 6,9,3 if tiny else 7)
+            side.setSpacing(2 if tiny else 4)
+            gap=8 if tall else 2 if tiny else 4
+            grid.setVerticalSpacing(gap)
             grid.setHorizontalSpacing(9 if tall else 5)
-            self.direction_area.layout().setSpacing(8 if tall else 4)
-            self.direction_footer_layout.setSpacing(8 if tall else 5)
+            self.direction_area.layout().setSpacing(gap)
+            self.direction_footer_layout.setSpacing(gap if tall or tiny else 5)
         for tile in self.tiles:
             if tile.tile_height!=height:
                 tile.tile_height=height
