@@ -45,7 +45,7 @@ def application(argv=None):
     acceleration=QLabel()
     status.addPermanentWidget(acceleration)
     window.gpu_toggle=QCheckBox("GPU")
-    window.gpu_toggle.setToolTip("可选 OpenCL 加速适用的调色、纹理和 LUT 操作。推理与其他步骤仍在本机执行。")
+    window.gpu_toggle.setToolTip("OpenCL 加速调色、纹理、LUT、面部光影和部分发丝处理。首次使用可能需要编译，不支持的步骤由 CPU 处理。")
     window.gpu_toggle.setChecked(gpu.enabled())
 
     def update_label():

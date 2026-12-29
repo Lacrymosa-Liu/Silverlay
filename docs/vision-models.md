@@ -31,3 +31,16 @@ python docs/validation/probe_modnet.py --model WEIGHTS --photos QA_DIR --out RES
 ```
 
 On five licensed 2:3 development photos, dynamic ONNX Runtime CPU returned finite, bounded alpha for all five. Median forward time across 15 calls was 402 ms in the initial two-thread run, excluding decode, preprocessing, resize back to the source, graph loading and warmup. The dynamic ONNX failed to load in OpenCV 4.12.0 at Concat_283. In a separate fixed-shape comparison the two paths agreed closely on these photos but differed by up to 1.0 on constant controls. Two overlapping people still share one foreground. Keep this candidate out of automatic edits and the runtime distribution. A numeric compatibility check does not establish better retouching.
+
+
+## Edge inspection on development portraits
+
+The second pass compared Silverlay's existing conservative global hair weight with its pixelwise minimum against the MODNet foreground alpha. This is a test of the legacy global finish only. It does not measure the instance-aware silk or flyaway reconstruction.
+
+At 1024 × 1536, with global smoothing at 90, the number of pixels changing by more than 1/255 in any channel between those two versions was 28, 193, 0, 0 and 371 on images 02, 03, 07, 09 and 15 respectively. Three-by-three spot checks used 512 × 768 coordinates from the upper left.
+
+- On 02 the alpha was .563 on a fine curved strand at (415,421) and .006 on adjacent background at (424,421). The legacy hair weight was zero at both locations. A minimum cannot recover that strand.
+- On 03 the hair weight at (479,430) fell from .828 to .191 on a visible dark curl. With hair depth at 85 the local edit fell from 10.54 to 2.41 RGB codes.
+- On 15 a windblown lock had .861 alpha at (401,505), but the weight at its end (393,565) fell from .163 to zero after applying the cap.
+
+These are selected examples without ground-truth alpha. Keep the foreground estimate out of the automatic path. A future candidate generator could test local line contrast and continuity separately. See [development photo credits](validation/shared-vision.md#development-photo-credits).

@@ -806,6 +806,149 @@ def test_a_late_portrait_preview_is_discarded_while_the_last_value_commits(studi
     assert w.history_index == 2 and w.canvas.edit_ready and w.export_button.isEnabled()
 
 
+@pytest.mark.parametrize("failure", [False, True])
+def test_analysis_preempts_a_render_and_still_finishes_the_confirmed_edit(studio, tmp_path, monkeypatch, failure):
+    from threading import Event
+    from qingying import batch, ui
+    from tests.test_library_review import wait_for
+
+    w = studio
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    errors, steps = [], []
+    w.error = errors.append
+    release, entered = Event(), Event()
+    render = ui.render_with_alpha
+
+    def delayed(doc, params, *args, **kwargs):
+        if doc is w.preview or doc is w.doc:
+            steps.append(params["exposure"])
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(8)
+                if kwargs["cancel_check"]():
+                    steps.append("cancelled")
+                    raise ui.RenderCancelled()
+        return render(doc, params, *args, **kwargs)
+
+    def analyze(doc, params, state, faces, **options):
+        steps.append("analysis")
+        if failure:
+            raise ValueError("analysis unavailable")
+        patch = {"exposure": .92}
+        return {**params, **patch}, state, {"patch": patch}
+
+    monkeypatch.setattr(ui, "render_with_alpha", delayed)
+    monkeypatch.setattr(batch, "auto_pair", analyze)
+    w.params["exposure"] = .25
+    w.request_render()
+    try:
+        wait_for(QApplication.instance(), entered.is_set)
+        w.apply_auto()
+        assert w.locked() and w.jobs[0][0] == "analysis"
+    finally:
+        release.set()
+    settle(w)
+    expected = .25 if failure else .92
+    assert steps == [.25, "cancelled", "analysis", expected]
+    assert errors == (["analysis unavailable"] if failure else [])
+    assert w.display_revision == w.revision and w.canvas.edit_ready
+    assert w.params["exposure"] == w.canvas.precise_origin[1]["exposure"] == expected
+
+
+@pytest.mark.parametrize("fail_proof", [False, True])
+def test_automatic_proof_is_display_only_and_always_refines(studio, tmp_path, monkeypatch, fail_proof):
+    import numpy as np
+    from qingying import batch, ui
+
+    w = studio
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    path = tmp_path / "large.png"
+    Image.new("RGB", (1920, 1080), (72, 107, 120)).save(path)
+    w.open_paths([str(path)])
+    settle(w)
+    original = w.canvas.source_after
+    steps, displayed = [], []
+
+    def analyze(doc, params, state, faces, **options):
+        return {**params, "exposure": .8}, state, {"patch": {"hair_silk": 65.}}
+
+    def render(doc, params, **kwargs):
+        steps.append(doc.width)
+        if doc.width == 704 and fail_proof:
+            raise MemoryError("optional proof unavailable")
+        return np.full((doc.height, doc.width, 3), .42, np.float32), None
+
+    def show(patch):
+        if patch is not None:
+            displayed.append((patch.image.width(), w.canvas.source_after is original,
+                              w.canvas.edit_ready))
+        feedback(patch)
+
+    feedback = w.canvas.set_feedback
+    monkeypatch.setattr(w.canvas, "set_feedback", show)
+    monkeypatch.setattr(batch, "auto_pair", analyze)
+    monkeypatch.setattr(ui, "render_with_alpha", render)
+    w.apply_auto()
+    settle(w)
+    assert steps == [704, 1800]
+    assert displayed == ([] if fail_proof else [(704, True, False)])
+    assert w.canvas.interaction is None and w.canvas.edit_ready
+    assert w.display_revision == w.revision and w.canvas.source_after.width() == 1800
+    assert w.canvas.precise_origin[3] is w.preview
+
+
+def test_direction_tiles_yield_to_main_preview_and_resume_afterwards(studio, tmp_path, monkeypatch):
+    from threading import Event
+    from qingying import batch, direction_ui, engine
+    from tests.test_library_review import wait_for
+
+    w = studio
+    app = QApplication.instance()
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    # Isolate the direction worker from face detection and card layout.
+    monkeypatch.setattr(w, "_directions_visible", lambda: True)
+    monkeypatch.setattr(w, "_apply_direction_cache", lambda: None)
+    w._dir_context = "probe"
+    w._dir_dirty = False
+    w._dir_baseline = ({}, {"face": {"bbox": [.25, .25, .5, .5]}})
+    key = (w._dir_context, 0)
+    w._dir_requests = [(key, {})]
+    w.thumbnails_active = True
+    started, release = Event(), Event()
+    steps = []
+
+    def example(doc, source, cache, baseline, faces, options, profile, cancel, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(8)
+            if cancel():
+                steps.append("cancelled")
+                raise engine.RenderCancelled()
+        steps.append("finished")
+        return ("tile", None)
+
+    monkeypatch.setattr(direction_ui, "_example", example)
+    w._start_directions()
+    try:
+        wait_for(app, started.is_set)
+        # Keep the same tile generation. Only main work should preempt it.
+        w.needs_render = True
+        release.set()
+        wait_for(app, lambda: w._dir_job is None)
+        assert steps == ["cancelled"] and key not in w._dir_errors
+        w._start_directions()
+        assert w._dir_job is None and w._dir_timer.isActive()
+    finally:
+        release.set()
+        w.needs_render = False
+    wait_for(app, lambda: key in w._dir_cache)
+    assert steps == ["cancelled", "finished"] and w._dir_cache[key] == ("tile", None)
+
+
 def test_compact_controls_preserve_scroll_focus_precision_and_history(studio, tmp_path):
     from PySide6.QtCore import QPoint
     from qingying.ui import Adjustment

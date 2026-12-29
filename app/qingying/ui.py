@@ -330,6 +330,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.native_cache_hits=0
         self.geometry_preview_cache=OrderedDict()
         self.display_revision = -1; self.last_edit_time = 0.
+        self._proof_revision = None
         self.params = default_params()
         self.portrait = validate_portrait_state(None)
         self.faces=[];self.card_lists={}
@@ -885,11 +886,14 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         if self.thumbnails_active and self.doc is not None and not self.thumbnail_closing:
             self.thumbnail_timer.start(8 if self.direction_tab=="film" else 40)
 
+    def _preview_busy(self):
+        # Both thumbnail workers can read these flags without touching Qt widgets.
+        return (self._drag_session is not None or self.active_job is not None
+                or bool(self.jobs) or self.needs_render)
+
     def _thumbnail_cancelled(self,generation):
-        # Worker reads Python state only; no QWidget calls from the render thread.
         return (generation!=self.thumbnail_generation or not self.thumbnails_active or self.thumbnail_closing
-                or self._drag_session is not None
-                or self.active_job is not None or bool(self.jobs) or self.needs_render)
+                or self._preview_busy())
 
     def _start_thumbnail(self):
         if (not self.thumbnails_active or self.thumbnail_closing or self.doc is None or
@@ -1514,6 +1518,10 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def request_render(self):
         self._preview_state("正在更新预览")
+        if (self.canvas.interaction is not None
+                and self.canvas.interaction is getattr(self,"_shown_proof",None)):
+            self.canvas.set_feedback(None)
+        self._shown_proof=None
         self.revision+=1; self.needs_render=True
         self.canvas.edit_ready=False
         self.last_edit_time=time.monotonic()
@@ -1657,9 +1665,56 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         return coords,QImage(overlay) if overlay is not None else None,QImage(guide) if guide is not None else None
 
     def queue_job(self,kind,fn,callback,status):
+        if kind=="analysis" and self.active_job is not None and self.active_job[0].kind=="render":
+            # Yield the serial worker at its next cancellation checkpoint. Keep a
+            # render pending even if analysis fails and restores the previous edit.
+            self.revision+=1
+            self.needs_render=True
         self.jobs.append((kind,fn,callback,status))
         if kind!="render":self._set_exclusive(True)
         self._start_next()
+
+    def _portrait_proof(self,revision,owner,params,state):
+        """Show a fit-only proof while the canonical render remains pending.
+
+        The overlay never owns a mask, a histogram, a sampling target or a
+        cache entry. The normal preview always replaces it, even after a
+        failed proof. Avoid spending a second pass on small portraits.
+        """
+        draft=self.fast_preview
+        canvas=self.canvas
+        if (draft is None or draft is owner or owner.width*owner.height<1_300_000
+                or canvas.after is None or canvas.zoom_scale is not None
+                or canvas.face_bookmark is not None or self.mask_check.isChecked()
+                or draft.alpha is not None or canvas.frame!=state.get("frame")
+                or self._drag_session is not None):
+            return
+        from .live_preview import Patch
+        area=(0,0,canvas.after.width(),canvas.after.height())
+        profile,clipping=self.display_profile,self.clipping
+        def cancelled():
+            return (self._disposed or self.revision!=revision or self.preview is not owner
+                    or self._want_native or bool(self.jobs))
+        def work():
+            try:
+                if cancelled():return
+                # A transient document must not enter the id-keyed mask cache.
+                # prepare_preview preserves the original analysis reference.
+                proof=engine.prepare_preview(draft,704)
+                rgb,alpha=render_with_alpha(proof,params,portrait_state=state,cancel_check=cancelled)
+                if cancelled() or alpha is not None:return
+                return Patch(display_color.preview_image(rgb_image(rgb),profile,clipping),area)
+            except (OSError,ValueError,RuntimeError,MemoryError):
+                # Let the authoritative pass diagnose any rendering errors.
+                return
+        def show(patch):
+            if (patch is not None and not cancelled() and canvas.zoom_scale is None
+                    and self._drag_session is None and self.display_profile is profile
+                    and self.clipping==clipping):
+                self._shown_proof=patch
+                canvas.set_feedback(patch)
+                self._preview_state("快速预览 · 正在细化")
+        return work,show,"正在生成快速预览…"
 
     def _start_next(self):
         if self.active_job is not None or self._disposed:return
@@ -1679,6 +1734,13 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                     return
             self._want_native=self.canvas.uses_full_resolution
             full=self._want_native
+            if self._proof_revision==revision and not full:
+                self._proof_revision=None
+                proof=self._portrait_proof(revision,owner,params,state)
+                if proof is not None:
+                    self.needs_render=True
+                    self._start_worker("render",*proof)
+                    return
             doc=self.doc if full else self.preview
             tier="full" if full else "preview"
             force=self.mask_check.isChecked()
@@ -1772,6 +1834,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                 self._shown_profile=(profile.key,clipping)
                 self.canvas.source_before,self.canvas.source_after=before,after
                 self.canvas.precise_origin=(owner,params,state,doc)
+                self._shown_proof=None
                 self.canvas.set_images(*screen,size,overlay,source_map,hair_guide)
                 if self.canvas.face_bookmark is not None and rid==self.revision:
                     selected_face=state.get("face")

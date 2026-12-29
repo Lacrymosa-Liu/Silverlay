@@ -1270,6 +1270,8 @@ class Directions:
             self._sync_controls()
             self.commit()
             self.request_render()
+            if choices["scope"]=="full" and report.get("patch",{}).get("hair_silk"):
+                self._proof_revision=self.revision
         self.queue_job("analysis",work,done,"正在计算精修参数…")
 
     def _directions_visible(self):
@@ -1350,7 +1352,8 @@ class Directions:
     def _start_directions(self):
         if self._dir_job is not None or not self._directions_visible():
             return
-        if self.locked() or self._auto_timer.isActive() or self._drag_session is not None:
+        if (self._preview_busy() or self._auto_timer.isActive()
+                or self.timer.isActive() or self.refine_timer.isActive()):
             self._dir_timer.start(120)
             return
         if self._dir_dirty or self._dir_context is None:
@@ -1373,7 +1376,8 @@ class Directions:
         _,_,proxy,cache=self._dir_buffer
         def cancelled():
             return (session!=self._dir_generation or master is not self.preview or
-                    self._disposed or self.thumbnail_closing or not self.thumbnails_active)
+                    self._disposed or self.thumbnail_closing or not self.thumbnails_active
+                    or self._preview_busy())
         def work():
             if cancelled():
                 raise engine.RenderCancelled()
