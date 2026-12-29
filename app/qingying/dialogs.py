@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt,QSize,Signal
 from PySide6.QtGui import QColor,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QFileDialog,QFormLayout,
                               QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,
-                              QListWidgetItem,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
+                              QListWidgetItem,QMenu,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
                               QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
 
 from . import batch,sync
@@ -485,9 +485,14 @@ class AutoPanel(Panel):
 
 
 class ExportPanel(Panel):
+    SHORTCUTS=(("原尺寸 JPEG",".jpg",95,None),("预览 2048 px",".jpg",90,2048),
+               ("16 位 TIFF",".tif",None,None))
+
     def __init__(self,owner):
         from . import export_resume
-        super().__init__(owner,"导出照片","",568)
+        from .delivery_ui import DeliveryPreview
+        from .ui import ScrollSlider
+        super().__init__(owner,"导出照片","",856)
         self.body.setSpacing(8)
         self.body.setContentsMargins(20,15,20,15)
         self.ledger=export_resume.Scope.current(owner)
@@ -512,7 +517,7 @@ class ExportPanel(Panel):
         if selection:
             targets.append((selection,f"已选  ·  {len(selection)} 张"))
         if current and editing:
-            targets.append(([current],"当前照片  ·  "+Path(current).name))
+            targets.append(([current],"当前照片  ·  1 张"))
         if owner.shown:
             targets.append((list(owner.shown),f"筛选结果  ·  {len(owner.shown)} 张"))
         elif not targets:
@@ -520,7 +525,7 @@ class ExportPanel(Panel):
             # Empty filters require an explicit change of scope.
             targets.append(([],"筛选结果为空，请选择导出范围"))
         if current and not editing and current in owner.shown:
-            targets.append(([current],"主图  ·  "+Path(current).name))
+            targets.append(([current],"主图  ·  1 张"))
         keep=[p for p in paths if owner.records[p]["flag"]=="keep"]
         if keep:
             targets.append((keep,f"所有留用  ·  {len(keep)} 张"))
@@ -543,7 +548,13 @@ class ExportPanel(Panel):
         self.template=QLineEdit(last.template if last else "{name}_Silverlay")
         self.template.setObjectName("field")
         self.template.setToolTip("{name} 原名    {num} 三位序号    {rating} 星级")
+        self.variables=button("插入变量",style="normal",tip="在光标处插入文件名变量")
+        menu=QMenu(self.variables)
+        for token,caption in (("{name}","原文件名"),("{num}","序号"),("{rating}","星级")):
+            menu.addAction(caption+"    "+token,lambda _=False,t=token:self.insert_token(t))
+        self.variables.setMenu(menu)
         self.sample=label("","accent")
+        self.sample.setWordWrap(True)
         self.format=choice([(".jpg","JPEG   ·   8 bit"),(".png","PNG   ·   无损"),(".tif","TIFF   ·   交付母版")])
         self.depth=choice([(8,"8 bit"),(16,"16 bit")])
         self.profile=choice([("srgb","sRGB"),("displayp3","Display P3"),("adobergb","Adobe RGB (1998)")])
@@ -551,11 +562,21 @@ class ExportPanel(Panel):
         self.quality.setRange(1,100)
         self.quality.setValue(last.quality if last else 95)
         self.quality.setSuffix(" %")
+        self.quality_slider=ScrollSlider(Qt.Orientation.Horizontal)
+        self.quality_slider.setRange(1,100)
+        self.quality_slider.setValue(self.quality.value())
+        self.quality_slider.setAccessibleName("JPEG 质量")
+        self.quality_slider.setToolTip("JPEG 质量   ·   按住 Shift 微调")
+        self.quality_slider.valueChanged.connect(self.quality.setValue)
+        self.quality.valueChanged.connect(self.quality_slider.setValue)
         self.resize_check=QCheckBox("限制长边")
         self.resize_px=QSpinBox()
         self.resize_px.setRange(64,40000)
         self.resize_px.setValue(last.max_edge if last and last.max_edge else 2048)
         self.resize_px.setSuffix(" px")
+        for spin in (self.resize_px,self.quality):
+            spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
         self.resize_check.toggled.connect(self.resize_px.setEnabled)
         self.resize_check.setChecked(bool(last and last.max_edge))
         self.resize_px.setEnabled(self.resize_check.isChecked())
@@ -575,8 +596,14 @@ class ExportPanel(Panel):
             self.profile.setCurrentIndex(max(0,self.profile.findData(last.profile)))
             self.policy.setCurrentIndex(max(0,self.policy.findData(last.collision)))
             self.sidecar.setChecked(last.sidecar)
+        main=QHBoxLayout()
+        main.setSpacing(18)
+        self.body.addLayout(main,1)
         form=QFormLayout()
-        form.setHorizontalSpacing(22)
+        main.addLayout(form,1)
+        self.preview=DeliveryPreview(self)
+        main.addWidget(self.preview)
+        form.setHorizontalSpacing(13)
         form.setVerticalSpacing(8)
         if self.tickets:
             delivery=QHBoxLayout()
@@ -589,15 +616,33 @@ class ExportPanel(Panel):
             form.addRow("同拍文件",self.pair_policy)
             self.pair_policy.currentIndexChanged.connect(self.update_example)
         form.addRow("输出目录",dir_row)
-        form.addRow("文件命名",self.template)
+        template=QHBoxLayout()
+        template.setSpacing(7)
+        template.addWidget(self.template,1)
+        template.addWidget(self.variables)
+        form.addRow("文件命名",template)
         form.addRow("",self.sample)
-        form.addRow("格式",self.format)
-        depth=QHBoxLayout()
-        depth.setSpacing(10)
-        depth.addWidget(self.depth)
-        depth.addWidget(label("JPEG 质量"))
-        depth.addWidget(self.quality)
-        form.addRow("输出位深",depth)
+        self.shortcuts=[]
+        presets=QHBoxLayout()
+        for i,(name,_,quality,edge) in enumerate(self.SHORTCUTS):
+            tip=(f"JPEG 质量 {quality}%" if quality else "TIFF 16 位") + ("，限制长边 2048 px" if edge else "，原尺寸")
+            b=button(name,lambda i=i:self.shortcut(i),style="seg",check=True,tip=tip+"，保留所选 ICC 配置和命名")
+            b.setAutoDefault(False)
+            presets.addWidget(b,1)
+            self.shortcuts.append(b)
+        form.addRow("常用规格",presets)
+        encoding=QHBoxLayout()
+        encoding.setSpacing(9)
+        encoding.addWidget(self.format,1)
+        self.encoding_label=label("","count")
+        encoding.addWidget(self.encoding_label)
+        encoding.addWidget(self.depth)
+        encoding.addWidget(self.quality_slider,1)
+        encoding.addWidget(self.quality)
+        self.depth.setFixedWidth(117)
+        self.quality.setFixedWidth(68)
+        self.resize_px.setFixedWidth(106)
+        form.addRow("格式",encoding)
         form.addRow("ICC 配置",self.profile)
         form.addRow("尺寸",sizes)
         form.addRow("遇到重名",self.policy)
@@ -607,7 +652,13 @@ class ExportPanel(Panel):
         privacy.addWidget(self.sidecar)
         privacy.addStretch()
         form.addRow("",privacy)
-        self.body.addLayout(form)
+        for control,title in ((self.scope,"导出范围"),(self.template,"文件命名"),(self.directory,"输出目录"),
+                              (self.quality,"JPEG 质量"),(self.depth,"输出位深"),(self.resize_px,"长边限制"),
+                              (self.format,"输出格式"),(self.profile,"ICC 配置"),(self.policy,"重名处理")):
+            control.setAccessibleName(title)
+        self.private_note=label("配方含原片路径和人物关键点。交付给他人时，请确认是否需要一并提供。","deliveryWarning")
+        self.private_note.setWordWrap(True)
+        self.body.addWidget(self.private_note)
         self.notice=label("","count")
         self.notice.setWordWrap(True)
         self.body.addWidget(self.notice)
@@ -619,7 +670,7 @@ class ExportPanel(Panel):
         self.scope.currentIndexChanged.connect(self.update_example)
         self.anonymous.toggled.connect(self._privacy)
         self.recent.currentIndexChanged.connect(self.restore_delivery)
-        for changed in (self.directory.editingFinished,self.quality.valueChanged,
+        for changed in (self.directory.textChanged,self.quality.valueChanged,
                         self.depth.currentIndexChanged,self.profile.currentIndexChanged,
                         self.resize_check.toggled,self.resize_px.valueChanged,self.sidecar.toggled):
             changed.connect(self.update_example)
@@ -715,7 +766,28 @@ class ExportPanel(Panel):
         self.sidecar.setChecked(False if enabled else self._sidecar_before)
         self.template.setText("{num}" if enabled else self._template_before)
         self.template.setEnabled(not enabled)
+        self.variables.setEnabled(not enabled)
         self.sidecar.setEnabled(not enabled)
+        self.update_example()
+
+    def insert_token(self,token):
+        if self.template.isEnabled():
+            self.template.insert(token)
+            self.template.setFocus()
+
+    def shortcut(self,index):
+        _,ext,quality,edge=self.SHORTCUTS[index]
+        self._restoring=True
+        try:
+            self.format.setCurrentIndex(self.format.findData(ext))
+            self.depth.setCurrentIndex(1 if ext==".tif" else 0)
+            if quality:
+                self.quality.setValue(quality)
+            self.resize_check.setChecked(bool(edge))
+            if edge:
+                self.resize_px.setValue(edge)
+        finally:
+            self._restoring=False
         self.update_example()
 
     def browse(self):
@@ -735,6 +807,10 @@ class ExportPanel(Panel):
         self.depth.setCurrentIndex(1 if ext==".tif" else 0)
         self.depth.setEnabled(ext!=".jpg")
         self.quality.setEnabled(ext==".jpg")
+        self.depth.setVisible(ext!=".jpg")
+        self.quality.setVisible(ext==".jpg")
+        self.quality_slider.setVisible(ext==".jpg")
+        self.encoding_label.setText("质量" if ext==".jpg" else "位深")
         self.update_example()
 
     def target_paths(self):
@@ -749,6 +825,14 @@ class ExportPanel(Panel):
         ticket=self.ticket()
         targets=self.target_paths()
         paths=ticket.selected(targets) if ticket else targets
+        key=(self.scope.currentIndex(),self.pair_policy.currentIndex() if self.pair_policy else -1,
+             ticket.identifier if ticket else None)
+        path=self.preview.select(paths,key)
+        self.private_note.setVisible(self.sidecar.isChecked())
+        for b,(_,ext,quality,edge) in zip(self.shortcuts,self.SHORTCUTS):
+            b.setChecked(self.format.currentData()==ext and
+                         (self.quality.value()==quality if quality else self.depth.currentData()==16) and
+                         (self.resize_px.value() if self.resize_check.isChecked() else None)==edge)
         self.ok.setText(f"核验并继续 {len(paths)} 张" if ticket else f"导出 {len(paths)} 张")
         if ticket:
             self.notice.setText(f"原计划 {len(ticket.numbers)} 张，本次范围重合 {len(paths)} 张。校验通过的成片沿用，"
@@ -764,23 +848,34 @@ class ExportPanel(Panel):
             self.notice.setText("只用序号命名，不附带配方、原片 EXIF 或地理位置。照片中可见的文字和人脸仍保留。"
                                 "目标目录与校验记录保存在本机。")
         else:
-            self.notice.setText("JPEG 透明区域合成白底，不写原片 EXIF 与地理位置。"
+            self.notice.setText(("JPEG 透明区域合成白底。" if self.format.currentData()==".jpg" else "")+
+                                "不写原片 EXIF 与地理位置。"
                                 +("本机续导记录不可用。" if self.resume_error else
                                   "交付目录、输出设置和校验摘要仅在本机记录，可在下次导出时续导。"))
         self.ok.setEnabled(bool(paths))
+        self.ok.setAccessibleName(self.ok.text())
         self.sample.setToolTip("")
         if not paths:
             self.sample.setText("当前范围与原交付计划没有重合照片" if ticket else "当前筛选没有照片")
             return
         try:
-            path=paths[0]
-            item=batch.Item.from_pair(path,rating=self.owner.records[path]["rating"],
-                                      number=ticket.number_for(path) if ticket else 1)
-            name=self.settings().filename(item)
+            options=self.settings()
+            # Filename expansion needs only the path, rating and delivery
+            # number. Never reopen a source on each keystroke.
+            item=batch.Item(path,"",{}, {},rating=self.owner.records[path]["rating"],
+                            number=ticket.number_for(path) if ticket else self.preview.index+1)
+            self.preview.describe(item,options,self.profile.currentText())
+            try:
+                name=options.filename(item)
+            except ValueError:
+                # An invalid name for just one file must not make a batch
+                # impossible to submit depending on the preview index.
+                if len(paths)==1 or not any(k in options.template for k in ("{name}","{num}","{rating}")):
+                    raise
+                self.sample.setText("本张文件名无效，将记录失败。请调整命名。")
+                return
             skipped=len(self.scope.currentData())-len(targets)
             extra=f"   ·   去重 {skipped} 张" if skipped else ""
-            key=(self.scope.currentIndex(),self.pair_policy.currentIndex() if self.pair_policy else -1,
-                 ticket.identifier if ticket else None)
             if key not in self._same_stems:
                 from .pairing import candidates
                 self._same_stems[key]=len(paths)>1 and bool(candidates(paths))
@@ -789,12 +884,20 @@ class ExportPanel(Panel):
             self.sample.setToolTip(name+extra)
             metrics=self.sample.fontMetrics()
             shown=metrics.elidedText(name,Qt.TextElideMode.ElideMiddle,
-                                     max(90,385-metrics.horizontalAdvance(extra)))
-            self.sample.setText("示例  "+shown+extra)
-        except (ValueError,IndexError):
-            self.sample.setText("可用变量   {name}    {num}    {rating}")
+                                     max(70,348-metrics.horizontalAdvance(extra)))
+            self.sample.setText("成片  "+shown+extra)
+            if len(paths)>1 and not any(k in options.template for k in ("{name}","{num}")):
+                self.preview.status.setText("可能重名，建议插入原名或序号")
+        except ValueError as error:
+            self.preview.clear_details()
+            self.sample.setText(str(error))
+            self.sample.setToolTip(str(error))
+            self.ok.setEnabled(False)
 
     def validate(self):
+        self.update_example()
+        if not self.ok.isEnabled():
+            return
         if not self.delivery_paths():
             return
         if (self.pair_policy is not None and not self.owner.pairs.check_export(

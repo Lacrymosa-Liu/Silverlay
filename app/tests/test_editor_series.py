@@ -187,3 +187,97 @@ def test_batch_history_does_not_cross_a_removed_photo_or_an_export(app, studio, 
     settle(app, w)
     assert not w.batch_dialog.edits and not w.batch_dialog.undo_batch.isVisible()
     assert not errors
+
+
+def test_export_preview_tracks_scope_numbering_dimensions_and_settings(app, studio, paths, tmp_path):
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    try:
+        preview = d.preview
+        wait_for(app, lambda: not preview.photo.pixmap().isNull())
+        assert preview.path == paths[0] and not preview.previous.isEnabled()
+        assert "96 × 64" in preview.size_label.text() and "4 张" in d.ok.text()
+        assert d.quality_slider.isVisible() and d.depth.isHidden()
+        d.template.setText("交付-{name}")
+        d.template.setCursorPosition(3)
+        d.variables.menu().actions()[1].trigger()
+        assert d.template.text() == "交付-{num}{name}" and "交付-001sample-0.jpg" in d.sample.text()
+        click(app, preview.next)
+        assert preview.path == paths[1] and "2 / 4" in preview.position.text()
+        assert "002sample-1.jpg" in d.sample.text() and w.current_path == paths[0]
+        assert d.delivery_paths() == paths
+        d.profile.setCurrentIndex(d.profile.findData("displayp3"))
+        click(app, d.shortcuts[2])
+        assert d.settings().ext == ".tif" and d.settings().depth == 16
+        assert d.settings().profile == "displayp3" and d.depth.isVisible() and d.quality.isHidden()
+        assert "16 bit" in preview.output.text() and "Display P3" in preview.output.text()
+        click(app, d.shortcuts[1])
+        assert d.settings().max_edge == 2048 and d.settings().quality == 90
+        assert d.quality_slider.value() == 90 and d.settings().profile == "displayp3"
+        assert "002sample-1.jpg" in d.sample.text()
+        d.quality_slider.setValue(84)
+        assert d.quality.value() == d.settings().quality == 84
+        assert not any(b.isChecked() for b in d.shortcuts)
+        d.scope.setCurrentIndex(1)
+        app.processEvents()
+        assert preview.path == paths[0] and preview.next.isHidden()
+        assert "96 × 64" in preview.size_label.text()
+        d.resize_px.setValue(64)
+        assert "64 × 43" in preview.size_label.text()
+        click(app, d.shortcuts[0])
+        assert d.quality_slider.value() == 95 and d.settings().max_edge is None
+        assert "96 × 64" in preview.size_label.text()
+        d.template.setText("../outside")
+        assert not d.ok.isEnabled() and "文件名" in d.sample.text()
+        assert not preview.name.text() and not preview.name.toolTip()
+        d.template.setText("{num}")
+        d.directory.setText("relative")
+        assert not d.ok.isEnabled() and "绝对路径" in d.sample.text()
+        d.directory.setText(str(tmp_path / "out"))
+        assert d.ok.isEnabled() and "001.jpg" in d.sample.text()
+        assert not (tmp_path / "out").exists()
+    finally:
+        d.close()
+    assert not errors
+
+
+def test_export_names_do_not_expand_the_dialog_or_survive_anonymous_mode(app, studio, paths):
+    from pathlib import Path
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    original = Path(paths[0])
+    paths[0] = str(original.rename(original.with_name("按客户姓名排序"*10 + "-0042.png")))
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    try:
+        wait_for(app, lambda: not d.preview.photo.pixmap().isNull())
+        assert d.width() <= 1000 and d.height() <= 650
+        assert "客户姓名" in d.preview.name.toolTip() and "客户姓名" in d.sample.toolTip()
+        click(app, d.sidecar)
+        assert d.private_note.isVisible() and "原片路径" in d.private_note.text()
+        before = d.template.text()
+        click(app, d.anonymous)
+        assert not d.private_note.isVisible() and not d.variables.isEnabled()
+        assert not d.settings().sidecar and not d.sidecar.isEnabled()
+        assert d.settings().template == "{num}" and "001.jpg" in d.sample.text()
+        assert all("客户姓名" not in d.scope.itemText(i) for i in range(d.scope.count()))
+        assert all("客户姓名" not in text for widget in (d.preview.name, d.sample)
+                   for text in (widget.text(), widget.toolTip()))
+        click(app, d.preview.next)
+        assert d.preview.name.text() == "照片 002" and "002.jpg" in d.sample.text()
+        assert "sample" not in d.preview.name.toolTip()
+        click(app, d.anonymous)
+        assert d.private_note.isVisible() and d.settings().sidecar and d.template.text() == before
+        d.template.setText("固定名称")
+        assert "重名" in d.preview.status.text()
+        d.template.setText("CON")
+        assert not d.ok.isEnabled()
+    finally:
+        d.close()
+    assert not errors
