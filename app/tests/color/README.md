@@ -425,3 +425,33 @@ these files and strength 85, without further edits, not a general guarantee
 of zero clipping. 78 tests passed. On this Linux CPU, the median time for
 `_pinpoints` alone on w1 over ten warm calls was 0.76 ms at 733×1100,
 2.20 ms at 1200×1800 and 14.49 ms at 2944×4416.
+
+## Bounded digital grading work
+
+The digital tile budget is now shared between at most three workers, one
+of which is the caller. Guides and semantic confidence are sampled once.
+Only the caller checks cancellation. The next band is scheduled after the
+previous band finishes. Images below 600,000 pixels keep one worker.
+
+Timing the isolated `auto_grade.apply` on w1, at 80% with the ungraded
+render as input, using OpenCV with one thread on this Linux host. Alternate
+`_PARALLELISM` = 1, 3, 2 and 2, 3, 1. Discard one warm-up in each
+configuration. Check the complete float32 SHA-256 every time. Report
+median wall seconds of five calls per setting, or three for 4416 px.
+
+| Edge | Studio 1 → 3 | Air 1 → 3 |
+| --- | ---: | ---: |
+| 1100 | 0.169 → 0.108 | 0.169 → 0.115 |
+| 1800 | 0.368 → 0.234 | 0.315 → 0.223 |
+| 4416 | 2.270 → 1.484 | 2.081 → 1.279 |
+
+The float bytes matched at every size and worker count. Total CPU time
+increased, e.g. 2.25 → 3.15 CPU seconds for the last Studio case. These
+are individual grading calls without file decoding, UI, encoding, or
+other simultaneous jobs. 117 tests passed for digital grades, existing
+styles and thumbnails.
+
+Re-running the 22 development, four RAW, five scene and six sensor cases
+and checking `audit.py ../single ../parallel --same adaptive` matched
+all 222 8-bit sRGB grade outputs to 733a80d. Also checked paired crops
+of the flash portrait, grey beard and blue window light visually.

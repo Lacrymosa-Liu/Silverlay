@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
+from threading import get_ident
 from types import SimpleNamespace
 
 import cv2
@@ -158,10 +159,14 @@ def test_large_exports_are_seamless_when_tiled_and_can_be_interrupted(monkeypatc
     monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 1_000_000)
     expected = engine.render(doc, parameters(key))
     monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 9580)
+    monkeypatch.setattr(auto_grade, "_PARALLEL_PIXELS", 0)
+    monkeypatch.setattr(auto_grade, "_PARALLELISM", 3)
     actual = engine.render(doc, parameters(key))
     np.testing.assert_array_equal(actual, expected)
     calls = []
+    caller = get_ident()
     def check():
+        assert get_ident() == caller
         calls.append(True)
         if len(calls) == 4:
             raise engine.RenderCancelled()

@@ -58,12 +58,15 @@ def audit(args):
             if group == "legacy":
                 names = [k for k, v in old.items() if v["patch"].get("filter_style") == k
                          and not k.startswith("auto_")]
+            elif group == "adaptive":
+                names = [k for k, v in old.items() if v["patch"].get("filter_style") == k
+                         and k.startswith("auto_")]
             elif group == "finish":
                 names = [k for k in old if k.endswith(("_clean", "_grain", "_halo", "_paper"))]
             else:
                 names = [k for k, v in old.items() if v["patch"].get("film_enabled")
                          and not k.endswith(("_ae", "_clean", "_grain", "_halo", "_paper"))]
-            assert len(names) == {"legacy": 16, "film": 6, "finish": 24}[group], (key, group)
+            assert len(names) == {"legacy": 16, "film": 6, "finish": 24, "adaptive": 6}[group], (key, group)
             for name in names:
                 for field in ("patch", "pixels_sha256"):
                     assert old[name][field] == new[name][field], (key, name, field)
@@ -79,7 +82,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
-    parser.add_argument("--same", nargs="+", choices=["legacy", "film", "finish"], default=[])
+    parser.add_argument("--same", nargs="+", choices=["legacy", "film", "finish", "adaptive"], default=[])
     parser.add_argument("--flat", action="store_true")
     options = parser.parse_args()
     if not options.same and not options.flat:

@@ -6,7 +6,9 @@ No camera gains, segmentation maps or measured offsets travel with a preset.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import os
 
 import cv2
 import numpy as np
@@ -25,6 +27,8 @@ _LAB = np.array([[.2104542553, .7936177850, -.0040720468],
 _RGB = np.linalg.inv(_LMS)
 _ROOT = np.linalg.inv(_LAB)
 _TILE_PIXELS = 160_000
+_PARALLEL_PIXELS = 600_000
+_PARALLELISM = min(3, max(1, (os.cpu_count() or 1) - 1))
 
 
 @dataclass(frozen=True)
@@ -308,15 +312,34 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     if scene is None:
         return rgb
     h, w = rgb.shape[:2]
-    rows = min(32766, max(1, _TILE_PIXELS // w))
+    # Divide the same working set between strips, including the caller.
+    workers = _PARALLELISM if h * w >= _PARALLEL_PIXELS else 1
+    rows = min(32766, max(1, _TILE_PIXELS // (workers * w)))
     result = np.empty(rgb.shape, np.float32)
     mask = _sample_rows(guard, h, w)
     structure = _sample_rows(scene.structure, h, w)
-    for start in range(0, h, rows):
-        if checkpoint:
-            checkpoint()
+
+    def process(start):
         section = slice(start, start + rows)
         block = rgb[section]
         graded = _tile(block, mask(section), direction, scene, structure(section))
         result[section] = block + (graded - block) * (amount * .01)
+
+    if workers == 1:
+        for top in range(0, h, rows):
+            if checkpoint:
+                checkpoint()
+            process(top)
+    else:
+        # Share read-only guides, write disjoint rows. Keep cancellation on
+        # the calling thread and never queue more than the current band.
+        with ThreadPoolExecutor(max_workers=workers - 1, thread_name_prefix="grade") as pool:
+            for top in range(0, h, workers * rows):
+                if checkpoint:
+                    checkpoint()
+                band = range(top + rows, min(h, top + workers * rows), rows)
+                active = [pool.submit(process, offset) for offset in band]
+                process(top)
+                for future in active:
+                    future.result()
     return np.clip(result, 0., 1., out=result)
