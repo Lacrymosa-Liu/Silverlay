@@ -9,6 +9,7 @@ Use --live to record actual canvas updates while dragging. Event times measure
 new images handed to Qt, not hardware refresh or display FPS.
 Use --trial-stock gold_200 to time the selected stock from the welcome screen,
 verify all six proofs and undo the trial before the standard editing workflow.
+Use --proof to compare two film renders at working size, apply and undo one.
 Use --work-area 1920x1000 --scale 1.75 for a simulated 1080p desktop with
 80 physical pixels reserved for a taskbar. Only this offscreen process changes.
 """
@@ -35,7 +36,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series, live, trial_stock=None):
+def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series, live,
+           trial_stock=None, proof=False):
     from qingying import film_presets, style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
@@ -260,8 +262,6 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         assert window.signature() == initial and window._auto_current() and track.value() == amount
 
     def check_batch(name, mode):
-        from qingying import film_presets
-
         queue = window.batch_dialog
         assert window._batch_mode == mode and window.signature() == after
         assert {row.item.path for row in queue.rows} == set(files[1:])
@@ -320,6 +320,33 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
             image = item.data(style_cards.IMAGE).convertToFormat(QImage.Format.Format_RGBA8888)
             pixels[item.data(Qt.ItemDataRole.UserRole)] = hashlib.sha256(image.constBits()).hexdigest()
         return {"ms": times, "rgba": pixels}
+
+    def check_proofs(dialog):
+        from qingying import display_color, engine
+        from qingying.canvas import rgb_image
+
+        def ready():
+            wait_for(lambda: dialog._errors or dialog._shown == (dialog.reference.currentData(), dialog.stock))
+            assert not dialog._errors
+
+        ready()
+        assert not dialog.apply.isEnabled()
+        grid = dialog.grid
+        assert all(grid.viewport().rect().contains(grid.visualItemRect(grid.item(i))) for i in range(6))
+        dialog.reference.setCurrentIndex(dialog.reference.findData("night_500t"))
+        pos = grid.visualItemRect(grid.item(2)).center()
+        QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        ready()
+        assert dialog.stock == "gold_200" and dialog.apply.isEnabled()
+        capture("05-proof", dialog)
+        if dialog.detail.isVisible():
+            click(dialog.detail)
+        for key, img in zip(dialog._shown, (dialog.canvas.before, dialog.canvas.after), strict=True):
+            params = window._params_for_style("film", key)
+            exact = rgb_image(*engine.render_with_alpha(window.preview, params, portrait_state=window.portrait))
+            assert img == display_color.preview_image(exact, window.display_profile)
+        assert window.signature() == after
+        report["proof"] = list(dialog._shown)
 
     window.resize(*size)
     window.show()
@@ -396,6 +423,14 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
     after = window.signature()
     assert before != after
     capture("05-film")
+    if proof:
+        from qingying.film_review import FilmReview
+        index = window.history_index
+        modal(window.film_review, FilmReview, "05-proof-detail", prepare=check_proofs, accept=lambda d: d.apply)
+        assert window.history_index == index+1 and film_presets.selected(window.params) == "gold_200"
+        click(window.undo_button)
+        settle()
+        assert window.signature() == after
     if live:
         inspect_drag(window.smart_film_strength, "05-film-drag")
     if benchmark:
@@ -458,6 +493,7 @@ def main():
     parser.add_argument("--scale", type=float, help="Qt scale factor, used with --work-area")
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
     parser.add_argument("--trial-stock", help="Import through a film choice, e.g. gold_200")
+    parser.add_argument("--proof", action="store_true", help="Compare two film prints in a large split view")
     parser.add_argument("--live", action="store_true", help="Inspect timed portrait and film gestures")
     parser.add_argument("--portrait-history", action="store_true",
                         help="Exercise strength, mix and history dialogs on the first detected portrait")
@@ -496,7 +532,7 @@ def main():
             # Match main.py, including room for the native title bar.
             width, height = min(width, area.width()), min(height, area.height()-48)
         review(app, window, files, dest, (width, height), report, args.benchmark,
-               args.portrait_history, args.apply_series, args.live, args.trial_stock)
+               args.portrait_history, args.apply_series, args.live, args.trial_stock, args.proof)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:

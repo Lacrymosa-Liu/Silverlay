@@ -682,6 +682,7 @@ class Inspector(Directions,SpotTools,WhiteBalance):
         if hasattr(self,"smart_film_strength"):
             self.smart_film_strength.setEnabled(enabled and self.params["film_enabled"])
             self.film_off.setEnabled(bool(self.params["film_enabled"]))
+            self.film_review.setEnabled(enabled)
             self.film_contact.setEnabled(enabled)
         custom=self.params["film_enabled"] and preset is None
         stock_index=self.film_stock.findData(stock)

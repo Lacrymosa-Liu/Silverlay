@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QListWidget,QStyle,QStyledItemDelegate,QFrame
 IMAGE=Qt.ItemDataRole.UserRole+2
 MONITOR=IMAGE+1
 APPLIED=MONITOR+1
+TRIAL=APPLIED+1
 
 
 class _Cell(QStyledItemDelegate):
@@ -21,11 +22,12 @@ class _Cell(QStyledItemDelegate):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         r=QRectF(o.rect).adjusted(2.5,2.5,-2.5,-2.5)
         checked=bool(index.data(APPLIED))
+        trial=bool(index.data(TRIAL))
         focus=bool(o.state&QStyle.StateFlag.State_HasFocus)
         hot=bool(o.state&QStyle.StateFlag.State_MouseOver) or focus
-        if checked or hot:
-            p.setPen(QPen(QColor("#a8b9ff" if checked else "#8f9bbe"),1.7 if checked or focus else 1.))
-            p.setBrush(QColor("#303a57" if checked else "#2b2e36"))
+        if checked or hot or trial:
+            p.setPen(QPen(QColor("#a8b9ff" if checked or trial else "#8f9bbe"),1.7 if checked or trial or focus else 1.))
+            p.setBrush(QColor("#303a57" if checked or trial else "#2b2e36"))
             p.drawRoundedRect(r,4,4)
         photo=r.adjusted(2.,2.,-2.,-23.)
         path=QPainterPath()
@@ -46,9 +48,9 @@ class _Cell(QStyledItemDelegate):
         p.restore()
         f=QFont(o.font)
         f.setPixelSize(13 if r.width()>130 else 12)
-        f.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Normal)
+        f.setWeight(QFont.Weight.DemiBold if checked or trial else QFont.Weight.Normal)
         p.setFont(f)
-        p.setPen(QColor("#f4f5ff" if checked else "#d7d9df"))
+        p.setPen(QColor("#f4f5ff" if checked or trial else "#d7d9df"))
         title=p.fontMetrics().elidedText(index.data(),Qt.TextElideMode.ElideRight,int(r.width()-6))
         p.drawText(QRectF(r.left(),r.bottom()-22,r.width(),21),Qt.AlignmentFlag.AlignCenter,title)
         if checked:

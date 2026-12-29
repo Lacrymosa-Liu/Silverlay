@@ -400,8 +400,11 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.extra_controls=getattr(self,"extra_controls",[])+[("film_amount",self.smart_film_strength)]
         film_page.addWidget(self.smart_film_strength)
         actions,row=shell.box("panelbar",gap=6)
+        self.film_review=shell.button("放大试片",self._review_film,"compare","normal",
+                                      "放大比较两款胶片，确认后才应用")
+        row.addWidget(self.film_review,1)
         self.film_details=shell.button("冲印参数",self._show_film_details,"tune","normal")
-        row.addWidget(self.film_details,2)
+        row.addWidget(self.film_details,1)
         self.film_off=shell.button("关闭胶片",lambda:self._choice_param("film_enabled",False),style="normal")
         row.addWidget(self.film_off,1)
         film_page.addWidget(actions)
@@ -947,6 +950,20 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             if len(self.thumbnail_errors)>104:self.thumbnail_errors.pop(next(iter(self.thumbnail_errors)))
         if generation==self.thumbnail_generation and self.thumbnails_active:self._apply_thumbnail_cache()
         self._schedule_thumbnails()
+
+    def _review_film(self):
+        if not self.doc or not self.film_available or self.locked() or self._drag_session is not None:
+            return
+        from .film_review import FilmReview
+        dialog=FilmReview(self)
+        try:
+            if dialog.exec():
+                if dialog.matches(self):
+                    self._apply_film_preset(dialog.stock)
+                else:
+                    self.statusBar().showMessage("照片、调整或屏幕配置已变化，请重新试片。",5500)
+        finally:
+            dialog.deleteLater()
 
     def _show_film_details(self):
         self.tabs.setCurrentIndex(7)

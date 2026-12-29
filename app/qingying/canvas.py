@@ -92,6 +92,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         self.zoom_scale = None
         self.offset = QPointF()
         self.compare = False
+        self.comparison_labels = ("原图", "调整后")
         self.original = False
         self.show_mask = False
         self.split = .5
@@ -625,13 +626,13 @@ class PhotoCanvas(GradientHandles,QWidget):
         if self.show_hair_guide and self.hair_guide is not None and not self.original and not self.compare:
             p.drawImage(rect, self.hair_guide)
         if self.original:
-            self._compare_label(p, max(12,rect.left()-78), "原图")
+            self._compare_label(p, max(12,rect.left()-78), self.comparison_labels[0])
             return
         if self.compare:
             if x >= 80:
-                self._compare_label(p, max(12,rect.left()-78), "原图")
+                self._compare_label(p, max(12,rect.left()-78), self.comparison_labels[0])
             if x <= self.width()-80:
-                self._compare_label(p, min(self.width()-78,rect.right()+12), "调整后")
+                self._compare_label(p, min(self.width()-78,rect.right()+12), self.comparison_labels[1])
         if self.pixel_pending and not self.original:
             p.fillRect(QRectF(16,self.height()-40,160,25),QColor(16,17,24,200))
             p.setPen(QColor("#DCE4FF"))
