@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 import math
+import struct
 from pathlib import Path
 
 import cv2
@@ -92,7 +93,7 @@ def _gains(matrix, kelvin):
     return ratios
 
 
-def calibration(raw):
+def calibration(raw, *, matrix=None):
     """Accept a three-colour camera only if its D65 factors agree with XYZ.
 
     Some formats expose zero matrices, two independent greens or an embedded
@@ -104,7 +105,7 @@ def calibration(raw):
             return {}
         a = np.asarray(raw.camera_whitebalance, dtype=float)
         d = np.asarray(raw.daylight_whitebalance, dtype=float)
-        m = np.asarray(raw.rgb_xyz_matrix[:3], dtype=float)
+        m = np.asarray(raw.rgb_xyz_matrix[:3] if matrix is None else matrix, dtype=float)
         if a.shape != (4,) or d.shape != (4,) or m.shape != (3,3):
             return {}
         if not (np.isfinite(a).all() and np.isfinite(d).all() and np.isfinite(m).all()):
@@ -127,6 +128,81 @@ def calibration(raw):
             info["camera_wb_kelvin"] = int(round(estimate/50.)*50)
         return info
     except (AttributeError,IndexError,TypeError,ValueError,OverflowError,np.linalg.LinAlgError):
+        return {}
+
+
+def _dng_matrix(tags):
+    """DNG 1.x, camera colour calibration tags in the first IFD."""
+    def value(code, count, kind):
+        tag = tags[code]
+        if tag.count != count or tag.dtype.name != kind or len(tags.getall(code)) != 1:
+            raise ValueError("Invalid calibration tag")
+        return tag.value
+
+    def rational(code, matrix=False):
+        data = value(code, 9 if matrix else 3, "SRATIONAL" if matrix else "RATIONAL")
+        terms = np.asarray(data, dtype=float).reshape(-1, 2)
+        if np.any(terms[:, 1] <= 0):
+            raise ValueError("Invalid DNG rational")
+        ratios = terms[:, 0] / terms[:, 1]
+        return ratios.reshape(3, 3) if matrix else ratios
+
+    if value(50706, 4, "BYTE")[0] != 1:
+        return None
+    # D65 (21) may be the first or the second reference illuminant.
+    slots = [i for i in (0, 1) if 50778 + i in tags and value(50778 + i, 1, "SHORT") == 21]
+    if len(slots) != 1:
+        return None
+    slot = slots[0]
+    # DNG spec, Mapping Camera Color Space to CIE XYZ: AB * CC * CM.
+    # Use the embedded profile only. Do not infer a matrix from a model name.
+    matrix = rational(50721 + slot, True)
+    if 50723 + slot in tags:
+        if 50931 in tags or 50932 in tags:
+            # Unmatched calibration/profile signatures require a different CC.
+            if tags.valueof(50931, "") != tags.valueof(50932, ""):
+                return None
+        matrix = rational(50723 + slot, True) @ matrix
+    if 50727 in tags:
+        balance = rational(50727)
+        if balance.min() <= 0:
+            return None
+        matrix *= balance[:, None]
+    neutral = rational(50728)
+    if neutral.min() <= 0:
+        return None
+    return matrix, neutral[1] / neutral
+
+
+def dng_calibration(path, raw):
+    """Recover missing DNG calibration only when the active decoder agrees.
+
+    LibRaw may expose a zero or unrelated model XYZ matrix while using a
+    valid embedded DNG profile. Verify both the as-shot neutral and the
+    complete camera-to-sRGB transform in addition to the daylight factors.
+    """
+    from rawpy import LibRawError
+    try:
+        import tifffile
+        with tifffile.TiffFile(path) as file:
+            result = _dng_matrix(file.pages[0].tags)
+        if result is None:
+            return {}
+        matrix, gains = result
+        info = calibration(raw, matrix=matrix)
+        if not info or not np.allclose(gains, info["camera_wb_gains"], rtol=.002, atol=0.):
+            return {}
+        camera = np.asarray(raw.color_matrix, dtype=float)
+        if camera.shape != (3, 4) or np.any(camera[:, 3] != 0.):
+            return {}
+        response = matrix @ _XYZ
+        response /= response.sum(axis=1, keepdims=True)
+        if not np.allclose(camera[:, :3] @ response, np.eye(3), rtol=0., atol=.001):
+            return {}
+        return info
+    except (ImportError, OSError, EOFError, AttributeError, KeyError, TypeError, IndexError, struct.error,
+            ValueError, RuntimeError, ArithmeticError, LibRawError):
+        # Optional metadata must never prevent a valid as-shot decode.
         return {}
 
 
@@ -160,6 +236,10 @@ def delivery_kelvin(item):
     if Path(item.path).suffix.lower() not in engine.RAW_EXTENSIONS:
         return 0
     if any(value for name,value in item.state.items() if name!="frame"):
+        return 0
+    # Adaptive grades sample unedited semantic probabilities. Keep the
+    # as-shot reference available even on a one-pass RAW delivery job.
+    if item.params.get("filter_style", "").startswith("auto_") and item.params.get("filter_amount"):
         return 0
     global_keys = set(sync.group_keys(("raw_balance","light","detail","color","look","film","optics")))
     defaults = recipe.default_params()
@@ -318,12 +398,8 @@ def neutral_patch(doc,point,diameter=7):
 
 def automatic(doc):
     """Use the same conservative cast detector as one-click correction."""
-    from . import engine, analysis
-    preview = engine.prepare_preview(doc,520)
-    rgb = engine.linear_to_srgb(preview.rgb)
-    y = rgb @ analysis.Y
-    valid = np.ones(y.shape,bool) if preview.alpha is None else preview.alpha >= .98
-    temp,tint,confidence = analysis._wb(rgb,y,valid)
+    from .auto_meter import white_balance
+    temp,tint,confidence = white_balance(doc)
     if confidence < .07:
         raise ValueError("缺少可靠的中性区域，已保留当前白平衡")
     return {"raw_kelvin":0,"temperature":round(temp,1),"tint":round(tint,1)},confidence

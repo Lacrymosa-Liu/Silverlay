@@ -132,7 +132,12 @@ def _lookup(linear: np.ndarray, table: np.ndarray) -> np.ndarray:
 
 
 def exposure_ev(linear: np.ndarray) -> float:
-    """Robust center-weighted metering with a soft bright-scene limit."""
+    """Opt-in CPU metering before the stock/paper response and EV trim.
+
+    A broad window and a small lamp have different highlight budgets.
+    Preserve a deliberate low key when a bright subject occupies a small
+    part of the frame, even if the centre-weighted log average is very low.
+    """
     h, w = linear.shape[:2]
     step = min(1., 384 / max(h, w))
     small = cv2.resize(linear, (max(1, round(w*step)), max(1, round(h*step))),
@@ -144,13 +149,20 @@ def exposure_ev(linear: np.ndarray) -> float:
     sx = (np.arange(w) + .5) * (2. / w) - 1
     sy = (np.arange(h) + .5) * (2. / h) - 1
     weight = 1 / (.3 + sx**2 + sy[:, None]**2)
-    low, high = np.percentile(lum, [8, 97])
+    low, median, high = np.percentile(lum, [8, 50, 97])
     log_y = np.log2(np.maximum(1e-5, np.clip(lum, low, high)))
-    ev = .78 * (np.log2(.18) - np.average(log_y, weights=weight))
-    # Protect windows and white clothing while retaining some lift on faces.
-    if ev > 0 and high > .45:
-        ev = min(ev, .35 + .55 * max(0., np.log2(1. / high)))
-    return float(np.clip(ev, -1.6, 1.6))
+    ev = .67 * (np.log2(.18) - np.average(log_y, weights=weight))
+    if ev <= 0:
+        # Keep white backgrounds high-key. Manual EV remains independent.
+        return float(.55 * np.tanh(ev / .87))
+    # Check individual channels. A bright red light can have low luminance.
+    broad, small_light = np.percentile(small.max(axis=2), [96, 99.8])
+    diffuse = max(0., np.log2(.91 / max(1e-5, broad)))
+    specular = max(0., np.log2(1.06 / max(1e-5, small_light)))
+    separation = np.log2(max(1e-5, high) / max(1e-5, median))
+    limit = min(.08 + .57 * diffuse, .16 + .65 * specular,
+                1.6 - 1.22 * np.clip((separation - 2.) / 4., 0., 1.))
+    return float(limit * np.tanh(ev / limit))
 
 
 def _glow_field(linear: np.ndarray, gain: float, fmt: float, film: dict) -> np.ndarray:
@@ -168,9 +180,12 @@ def _glow_field(linear: np.ndarray, gain: float, fmt: float, film: dict) -> np.n
     np.clip(y, 0, _MAX_LIGHT, out=y)
     small = cv2.resize(y, (max(1, round(w * scale)), max(1, round(h * scale))),
                        interpolation=cv2.INTER_AREA) if scale < 1 else y
-    inner = cv2.GaussianBlur(small, (0, 0), sigma * scale)
+    spread = cv2.GaussianBlur(small, (0, 0), sigma * scale)
     outer = cv2.GaussianBlur(small, (0, 0), sigma * scale * 1.65)
-    spread = cv2.addWeighted(inner, .72, outer, .28, 0)
+    # Reuse the first blur and release both scratch planes before expanding
+    # to native resolution. Keep y intact even when small aliases it.
+    cv2.addWeighted(spread, .72, outer, .28, 0, dst=spread)
+    del outer, small
     if spread.shape != y.shape:
         spread = cv2.resize(spread, (w, h), interpolation=cv2.INTER_LINEAR)
     np.subtract(spread, y, out=spread)

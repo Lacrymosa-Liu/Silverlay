@@ -20,9 +20,9 @@ def document():
 def test_catalog_has_separate_complete_groups_and_serializes():
     catalog = get_style_catalog()
     assert len(catalog["portrait"]) == 11
-    assert len(catalog["filters"]) == 17
+    assert len(catalog["filters"]) == 23
     assert len({card["id"] for card in catalog["portrait"]}) == 11
-    assert len({card["id"] for card in catalog["filters"]}) == 17
+    assert len({card["id"] for card in catalog["filters"]}) == 23
     for group in catalog.values():
         for card in group:
             assert all(key in card for key in ("id", "name", "description", "category", "color", "default_amount"))

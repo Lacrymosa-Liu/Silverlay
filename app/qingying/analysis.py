@@ -275,6 +275,9 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
     face = state.get("face")
     if scope not in ("full","shape","makeup","outline"):
         raise ValueError("未识别的精修范围")
+    if intent=="balance" and scope=="full" and strength and (include_light or include_detail):
+        from .auto_meter import editor_reference
+        doc=editor_reference(doc)
     proxy = engine.prepare_preview(doc,1100)
     portrait_request=(scope!="full" or (include_face and intent!="balance"))
     (stats,p01,p10,med,p90,p99,bright,clip,temp,tint,confidence,
@@ -424,7 +427,10 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 "recommendation":suggestion,"fit":fit_summary,"subject":subject,
                 "direction":{"look":style_id,"face_preset":form,"makeup":palette,"makeup_strength":makeup_strength},
                 "measurements":{"scene":scene,"portrait_available":bool(stats),**(stats or {})},"warnings":warnings}
-    if include_light and strength:
+    if intent=="balance" and include_light and strength:
+        from .auto_meter import balance as meter_light
+        proposal,confidence=meter_light(doc,strength)
+    elif include_light and strength:
         proposal.update(exposure=exposure*a,temperature=temp*a,tint=tint*a,
             shadows=(4+low*18+(10 if scene=="逆光" else 0) if p10<.35 else 0)*a,
             highlights=-(high*7+min(8,clip*125))*a,

@@ -16,6 +16,10 @@ from qingying.canvas import rgb_image
 from qingying.engine import load_document, prepare_preview, render_with_alpha
 from qingying.recipe import default_params, validate_portrait_state
 
+# The styles page contains the ten portrait and twenty-two digital cards.
+# The six film cards are on the home page.
+STYLE_CARDS = 10 + 22
+
 
 @pytest.fixture(scope="module")
 def app():
@@ -78,12 +82,12 @@ def mock_renderer(monkeypatch,calls,gate=None):
 
 def test_automatic_progressive_previews_are_nonexclusive_and_full_frame(app,window,monkeypatch):
     calls=[];mock_renderer(monkeypatch,calls)
-    wait_for(app,lambda:0<ready(window)<26)
+    wait_for(app,lambda:0<ready(window)<STYLE_CARDS)
     assert window.locked() is False and window.active_job is None and window.jobs==[]
     assert window.sidebar.isEnabled() and window.canvas.isEnabled()
     assert window.tabs.currentIndex()==2
-    wait_for(app,lambda:ready(window)==26)
-    assert len(window.thumbnail_requests)==26 and not window.thumbnail_errors
+    wait_for(app,lambda:ready(window)==STYLE_CARDS)
+    assert len(window.thumbnail_requests)==STYLE_CARDS and not window.thumbnail_errors
     assert all((image.width(),image.height())==(160,320) for image in window.thumbnail_cache.values())
     # The portrait is fit inside a landscape card, leaving both top and bottom intact.
     image=rgb_image(np.concatenate((np.full((160,160,3),[1.,0.,0.]),np.full((160,160,3),[0.,0.,1.])),axis=0).astype(np.float32))
@@ -111,7 +115,7 @@ def test_leaving_page_pauses_pending_work_and_return_reuses_cache(app,window,mon
     assert len(calls)==count and not window.thumbnail_timer.isActive()
     window.nav_buttons[2].click();app.processEvents()
     assert saved.issubset(window.thumbnail_cache)
-    wait_for(app,lambda:ready(window)==26)
+    wait_for(app,lambda:ready(window)==STYLE_CARDS)
     count=len(calls)
     window.nav_buttons[0].click();window.nav_buttons[2].click();app.processEvents()
     for _ in range(20):app.processEvents();time.sleep(.005)
@@ -126,7 +130,7 @@ def test_stale_photo_and_mode_callbacks_cannot_replace_current_cards(app,window,
     attach(window,other);window.params["portrait_mode"]="male";window._refresh_style_thumbnails()
     current=window.thumbnail_context
     assert previous!=current and ready(window)==0
-    gate.set();wait_for(app,lambda:ready(window)==26)
+    gate.set();wait_for(app,lambda:ready(window)==STYLE_CARDS)
     assert window.thumbnail_context==current
     assert all(image.width()==320 and image.height()==160 for image in window.thumbnail_cache.values())
     assert all(c[0]==str(other.resolve()) for c in calls[1:])
@@ -140,7 +144,7 @@ def test_main_preview_preempts_a_thumbnail_and_no_stale_param_image_is_applied(a
     assert ready(window)==0
     wait_for(app,lambda:window.display_revision==window.revision)
     assert window.thumbnail_job is not None  # the independently running item never locked main rendering
-    gate.set();wait_for(app,lambda:ready(window)==26)
+    gate.set();wait_for(app,lambda:ready(window)==STYLE_CARDS)
     assert all(c[1]["exposure"]==.8 for c in calls[1:])
     assert all(image.pixelColor(0,0).red()==97 for image in window.thumbnail_cache.values())
 
@@ -168,7 +172,7 @@ def test_preview_params_match_click_and_preserve_manual_edits_and_no_makeup(app,
 def test_real_engine_thumbnail_uses_current_full_frame_configuration(app,window):
     window.params.update(exposure=.4,temperature=8,filter_amount=57,lip_color="original")
     window._refresh_style_thumbnails()
-    wait_for(app,lambda:ready(window)==26,timeout=15)
+    wait_for(app,lambda:ready(window)==STYLE_CARDS,timeout=15)
     request=next(r for r in window.thumbnail_requests if r[:2]==("filter","bw_classic"))
     params=window._params_for_style("filter","bw_classic")
     assert params==request[3]
