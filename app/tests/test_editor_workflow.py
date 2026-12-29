@@ -369,6 +369,30 @@ def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(
     assert w.person_bar.isVisible() and w.tiles_area.isVisible()
 
 
+def test_analysis_does_not_advertise_a_fallback_look_before_the_first_result(studio, tmp_path, monkeypatch):
+    w = studio
+    source = tmp_path / "portrait.png"
+    portrait_fixture(source)
+    with monkeypatch.context() as paused:
+        paused.setattr(w, "_queue_directions", w._dir_timer.stop)
+        w.open_paths([str(source)])
+        settle(w)
+        if w.analysis_error:
+            pytest.skip("Local face model unavailable: " + w.analysis_error)
+        assert not w._suggestion and w._style_available
+        assert "正在分析" in w.dir_description.text() and "待应用" not in w.dir_status.text()
+        assert not any(t.preview_only or t.isChecked() for t in w.tiles)
+    w._queue_directions()
+    deadline = time.monotonic()+20
+    while not w._suggestion:
+        QApplication.processEvents()
+        time.sleep(.005)
+        assert time.monotonic() < deadline, (w._directions_visible(), w._dir_job, w._dir_errors)
+    assert [t.identity for t in w.tiles if t.preview_only] == [w._suggestion["id"]]
+    assert w._suggestion["name"] in w.dir_description.text()
+    assert not any(t.isChecked() for t in w.tiles) and w.history_index == 0
+
+
 def test_browsing_another_style_collection_and_inspecting_a_guarded_setting_never_edits(studio, tmp_path):
     w = studio
     source = tmp_path / "portrait.png"

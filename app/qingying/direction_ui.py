@@ -935,11 +935,17 @@ class Directions:
                 active=None
         if tab=="full" and active and self._last_auto[4]!=self._choices():
             active=None
+        # The default look is only a fallback while analysis is running.
+        # Do not recommend it or a previous sitter's look on the new photo.
+        pending=(tab=="full" and self._follow_subject and self._style_available
+                 and not binding and not self._suggestion)
         for b in self.tiles:
-            b.preview_only=b.identity==selected and not active
+            b.preview_only=b.identity==selected and not active and not pending
             b.setChecked(b.identity==active)
             b.update()
         detail=TILES[tab].get(selected,("", "已保留原始比例"))[1]
+        if pending:
+            detail="正在分析当前人物，也可直接选择风格。"
         if tab=="full" and self._suggestion and self._follow_subject:
             detail=self._suggestion["name"]+"  ·  "+self._suggestion["reason"]
         if tab=="makeup" and selected=="none":
@@ -961,7 +967,7 @@ class Directions:
             status="   ·   组合"
         title=NAMES[tab]+status
         if tab=="full" and self._follow_subject and self._style_available and not active:
-            title="推荐风格   ·   待应用"
+            title="正在分析人像" if pending else "推荐风格   ·   待应用"
         if tab=="full" and not self.dir_reset.isHidden():
             title="已应用" if active else "已组合" if binding else "人像风格"
         if self._mixed() and tab=="full" and active:
