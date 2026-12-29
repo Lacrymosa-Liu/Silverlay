@@ -22,6 +22,7 @@ class _Run:
     near: float
     vertical: float
     thin: bool
+    crossing_only: bool
 
 
 def _hook(normal):
@@ -47,7 +48,7 @@ def _measure(rgb, gray, xy, horizontal, vertical, near):
     excess = sides-strip[:, len(z):len(z)+1, None]
     levels = np.median(excess.mean(2), axis=0)
     power = levels[1:4].max()
-    if (power < 7. or levels[0] < .134*power or levels[1] < .43*power or
+    if (power < 5.6 or levels[0] < .134*power or levels[1] < .43*power or
             levels[5] > 1.32*power or levels[6] > 1.62*power):
         return
     close = excess[:, 1:3].mean(1)
@@ -65,23 +66,55 @@ def _measure(rgb, gray, xy, horizontal, vertical, near):
         return
     if thin:
         # A narrow, steep-sided peak can bend tightly in a tangle.
-        if (clear.mean() < .77 or height < .61 or skew > .34*power
-                or signal < 3.3 or power < 9.):
-            return
+        ordinary = (clear.mean() >= .77 and height >= .61 and skew <= .34*power
+                    and signal >= 3.3 and power >= 9.)
     else:
         # Wider shadows are easily confused with horizontal skin folds,
         # clavicles and necklaces. Insist on the outer, oblique runs.
-        if (abs(horizontal) < .39 or vertical < .52 or near > .18 or sigma > 1.85
-                or clear.mean() < .69 or height < .51 or skew > .33*power
-                or signal < 3.7 or (sigma > 1.58 and signal < 3.9)
-                or turn[5:-5].max() > .59 or np.mean(turn > .25) > .24):
-            return
+        ordinary = (power >= 7. and abs(horizontal) >= .39 and vertical >= .52
+                    and near <= .18 and sigma <= 1.85 and clear.mean() >= .69
+                    and height >= .51 and skew <= .33*power and signal >= 3.7
+                    and (sigma <= 1.58 or signal >= 3.9)
+                    and turn[5:-5].max() <= .59 and np.mean(turn > .25) <= .24)
+    if not ordinary and (abs(horizontal) < .32 or near > .25 or sigma > 1.95 or
+                         power > 22. or clear.mean() < .65 or height < .46 or
+                         skew > .50*power or signal < 2.65 or turn.max() > .58):
+        return
     left, mid, right = stray_lines.sample(rgb, q, n, [-3., 0., 3.]).transpose(1, 0, 2)
     colour = np.median(.5*(left+right)-mid, axis=0)*255.
     if colour.min() < .35*power or np.ptp(colour) > (.42 if thin else .74)*power:
         return
     line = stray_lines.Profile(q, n, 1., power, sigma, signal, grain, variation, skew, 0., clear)
-    return _Run(line, near, vertical, thin)
+    return _Run(line, near, vertical, thin, not ordinary)
+
+
+def _crossing(a, b, size, body):
+    """Test the four arms of a faint X, not merely two nearby responses."""
+    u, v = a.line, b.line
+    if (min(a.near, b.near) > .16 or max(u.signal, v.signal) < 3.5
+            or abs(u.sigma-v.sigma) > .52
+            or min(u.contrast, v.contrast) < .47*max(u.contrast, v.contrast)):
+        return False
+    p, q = u.points, v.points
+    if np.any(p.max(0)+2.2 < q.min(0)) or np.any(q.max(0)+2.2 < p.min(0)):
+        return False
+    dist = np.linalg.norm(p[:, None]-q, axis=2)
+    i, j = np.unravel_index(np.argmin(dist), dist.shape)
+    if dist[i, j] > 2.2 or abs(u.normal[i] @ v.normal[j]) > .59:
+        return False
+    x, y = np.rint(np.linspace(p[i], q[j], 7)).astype(int).T
+    if not body[y, x].all():
+        return False
+    for line, k in ((u, i), (v, j)):
+        if min(k, len(line.points)-k-1) < max(9., .02*size):
+            return False
+        for side in (line.reliable[max(0, k-24):k-2], line.reliable[k+3:k+25]):
+            if side.mean() < .55:
+                return False
+        x, y = np.rint(line.points[k-5:k+6]).astype(int).T
+        if not body[y, x].all():
+            return False
+    return True
 
 
 def _pair(a, b, size, domain):
@@ -130,7 +163,7 @@ def pairs(rgb, gray, body, shadow, horizontal, vertical, distance, size):
     x0, y0 = max(0, x-12), max(0, y-12)
     box = np.s_[y0:y+h+12, x0:x+w+12]
     minimum = max(25., .057*size)
-    runs = []
+    runs, faint = [], []
     for xy, sign, _ in stray_lines.measured_traces(gray[box], domain[box], minimum, bends=True):
         if sign < 0 or len(xy) > .63*size:
             continue
@@ -145,15 +178,24 @@ def pairs(rgb, gray, body, shadow, horizontal, vertical, distance, size):
         direction = abs(v[4:]-v[:-4]).mean()*size/4.
         run = _measure(rgb, gray, xy, u.mean(), direction, near)
         if run is not None:
+            if run.crossing_only:
+                if len(faint) <= 64 and v.mean() >= .65 and body[y, x].mean() >= .85:
+                    faint.append(run)
+                continue
             runs.append(run)
             if len(runs) > 64:
                 return
+    if len(runs)+len(faint) <= 64:
+        runs.extend(faint)
     paired = set()
     for i, a in enumerate(runs):
         for j, b in enumerate(runs[:i]):
             if i in paired and j in paired:
                 continue
-            if _pair(a, b, size, domain):
+            if a.crossing_only or b.crossing_only:
+                if _crossing(a, b, size, body):
+                    paired.update((i, j))
+            elif _pair(a, b, size, domain):
                 paired.update((i, j))
     for i in sorted(paired):
         yield runs[i].line

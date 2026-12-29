@@ -124,3 +124,66 @@ def test_abrupt_junction_is_not_a_smooth_return():
     assert stray_tangle._hook(np.column_stack((np.sin(angle), np.cos(angle))))
     angle[21:38] += 1.1
     assert not stray_tangle._hook(np.column_stack((np.sin(angle), np.cos(angle))))
+
+
+@pytest.mark.parametrize('case', ['x', 'flip', 'low', 'missing', 'edge', 't', 'block',
+                                   'width', 'weak', 'remote', 'parallel'])
+def test_four_arms_must_continue_past_a_low_contrast_intersection(case):
+    t = np.arange(-35, 36, dtype=np.float32)
+    a = np.column_stack((70+t, 75+.5*t))
+    b = np.column_stack((70-.5*t, 75+t))
+    if case == 'parallel':
+        b = np.column_stack((70+t, 75+.64*t))
+    if case == 'edge':
+        b[:, 1] += 93
+    if case == 't':
+        b = b[32:]
+    if case == 'flip':
+        b = b[::-1]
+    body = np.ones((217, 160), bool)
+    if case == 'block':
+        body[75, 70] = False
+
+    def arm(q, first):
+        reliable = np.ones(len(q), bool)
+        if case == 'missing' and first:
+            reliable[:34] = False
+        peak = 3. if case == 'low' and first else 8.
+        sigma = .75 if case == 'width' and first else 1.65
+        profile = stray_lines.Profile(q, stray_lines.normals(q, 3.), 1., peak, sigma,
+                                      3. if case == 'weak' else 3.85, .9, 1., .7, 0., reliable)
+        return stray_tangle._Run(profile, .22 if case == 'remote' else .11, .6, False, True)
+
+    u, v = arm(a, True), arm(b, False)
+    for left, right in ((u, v), (v, u)):
+        assert bool(stray_tangle._crossing(left, right, 450., body)) == (case in ('x', 'flip'))
+
+
+@pytest.mark.parametrize('case', ['x', 't', 'fold', 'parallel', 'one', 'veto'])
+def test_weak_pair_detection_with_grain_and_an_oblique_gradient(case):
+    y, x = np.indices((230, 240), np.float32)
+    u, v = x-120., y-106.
+    a, b = .64*u+.768*v, .64*v-.768*u
+    first = (abs(a) < 53)*np.exp(-.5*(b/1.25)**2)
+    second = (abs(b) < 44)*np.exp(-.5*(a/1.25)**2)
+    if case == 't':
+        second[b < 3] = 0
+    if case == 'one':
+        second[:] = 0.
+    if case == 'fold':
+        second = (abs(b) < 46)*np.exp(-.5*(a/4.)**2)
+    if case == 'parallel':
+        second = (abs(a) < 53)*np.exp(-.5*((b+16.)/1.25)**2)
+    noise = np.random.default_rng(5).normal(scale=.35, size=u.shape).astype(np.float32)
+    gray = 154.+u*.018+v*.005-6.5*(first+second)+noise
+    rgb = np.repeat(gray[..., None], 3, axis=2)/255.
+    body = np.ones_like(x, bool)
+    if case == 'veto':
+        body[np.hypot(u, v) < 10] = False
+    paths = list(stray_tangle.pairs(rgb, gray, body, np.zeros_like(body), u/465.-.63,
+                                    v/465.+1.01, np.full_like(x, .11), 465.))
+    if case == 'x':
+        assert len(paths) == 2 and all(p.contrast < 7. for p in paths)
+        assert min(len(p.points) for p in paths) > 70
+    else:
+        assert not paths
