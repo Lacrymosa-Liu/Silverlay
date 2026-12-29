@@ -33,7 +33,7 @@ def arguments(*, charts=False):
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
                                               "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
-                                                          "adaptive", "film_meter", "finish", "stack"),
+                                                          "adaptive", "film_meter", "finish", "stack", "bracket"),
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
@@ -69,10 +69,17 @@ def recipes(args, doc):
         assert len(keys) == 16
     else:
         keys = list(REFERENCE) if "reference" in args.sets else []
-    if "adaptive" in args.sets or "stack" in args.sets:
+    if {"adaptive", "stack", "bracket"}.intersection(args.sets):
         adaptive = [key for key in styles.FILTER_STYLES if key.startswith("auto_")]
         if len(adaptive) < 6:
             raise ValueError("This checkout does not have the automatic styles")
+        if "bracket" in args.sets:
+            # Probe the exposure control with a fixed look. All six directions
+            # must see the same user edit at each step.
+            for step in range(-2, 11):
+                for key in adaptive:
+                    yield f"ev{step:+03d}_{key}", {"exposure": step / 10., "filter_style": key,
+                                                   "filter_amount": args.amount}
         if "stack" in args.sets:
             patch = analysis.analyze_document(doc, intent="balance", strength=85, include_detail=True,
                 include_face=False, include_scene=False, include_hair=False)["patch"]
@@ -104,7 +111,8 @@ def metrics(base, image, regions):
                   new_black=float(((image.max(axis=-1) == 0) & (base.max(axis=-1) > 0)).mean()))
     for key, mask in regions.items():
         if mask.sum() >= 100:
-            result[key] = dict(pixels=int(mask.sum()), de76=np.percentile(delta[mask], [50, 95]).tolist(),
+            result[key] = dict(pixels=int(mask.sum()), mean_l=float(lab[mask, 0].mean()),
+                               de76=np.percentile(delta[mask], [50, 95]).tolist(),
                                ab76=float(np.median(np.linalg.norm((lab - source)[mask, 1:], axis=1))),
                                lab_delta=np.median((lab - source)[mask], axis=0).tolist())
     return result
@@ -138,15 +146,33 @@ def compare(args, source):
             # Measurements only, never used as ground truth for identity or complexion.
             mask = cv2.resize(stack, frame.shape[1::-1], interpolation=cv2.INTER_LINEAR)
             regions = {"face": mask[..., 3] > 220, "background": mask[..., 0] > 220}
+            if "bracket" in args.sets:
+                regions["skin"] = mask[..., 2].astype("uint16") + mask[..., 3] > 220
         results[name] = dict(patch=params, pixels_sha256=hashlib.sha256(rgb).hexdigest(),
                              **metrics(frames["base"], frame, regions))
     if engine.hash_file(path) != source["sha256"]:
         raise ValueError("Source changed")
+    # Compare creative directions at equal exposure. The separate response
+    # below tracks changes in one direction as the exposure is varied.
+    groups = {}
+    for name in frames:
+        group = name.partition("_")[0] if name.startswith("ev") else ""
+        groups.setdefault(group, []).append(name)
     pairs = {f"{a}/{b}": float(255 * np.abs(frames[a] - frames[b]).mean())
-             for a, b in itertools.combinations(frames, 2)}
+             for names in groups.values() for a, b in itertools.combinations(names, 2)}
     report = dict(id=source["id"], sha256=source["sha256"], split=source["split"],
                   size=list(im.size), native=args.native, profile="sRGB", depth=8, results=results,
                   pair_mean_rgb_255=pairs)
+    if "bracket" in args.sets:
+        changes = {}
+        for name in groups["ev+00"]:
+            key = name.removeprefix("ev+00_")
+            readings = [results[f"ev{step:+03d}_{key}"] for step in range(-2, 11)]
+            if "skin" in readings[0]:
+                increments = np.diff([r["skin"]["mean_l"] for r in readings])
+                changes[key] = dict(minimum_step=float(increments.min()),
+                                    reversals=int((increments < 0.).sum()))
+        report["skin_exposure_response"] = changes
     if "film_meter" in args.sets:
         from qingying import film_cpu
         report["film_auto_ev"] = film_cpu.exposure_ev(doc.rgb)

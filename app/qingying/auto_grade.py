@@ -224,7 +224,7 @@ def _tile(rgb, guard, d, scene, structure):
     if scene.fill:
         # Apply one smooth global bend. The measurement never becomes
         # a bright outline around the confidence map.
-        target += weight * scene.fill * (.68 + .8 * d.mid) * (1. - light) ** 2
+        target += weight * scene.fill * (.56 + .64 * d.mid) * (1. - light) ** 2
     palette = 1. - .83 * guard
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
     sat = d.chroma + d.saturation[0] * green + d.saturation[1] * blue + d.saturation[2] * red

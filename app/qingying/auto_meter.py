@@ -101,20 +101,26 @@ def _shade(rgb, valid, protection, source=None):
         return 0.
     count = valid.sum()
     support = _ramp(n / count, .0005, .008) * _ramp(m / count, .04, .24)
+    if support <= .12:
+        return 0.
+    # Measure the gap once against the unedited subject. Reclassifying a
+    # scene as the photographer raises exposure can cancel the edit.
+    change = 0.
+    if source is not None:
+        base, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
+        if base.shape[:2] == valid.shape:
+            base = engine.linear_to_srgb(base)
+            change = float(np.median((rgb[foreground] - base[foreground]) @ _Y))
+            rgb = base
     subject = float(np.percentile(rgb[foreground] @ _Y, 85))
     background = float(np.percentile(rgb[ambient] @ _Y, 95))
     difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
     detail = _ramp(subject, .06, .19) * (1. - _ramp(subject, .34, .57))
     fill = _ramp(support * difference * detail, .12, .95)
-    if fill and source is not None:
-        # Balance, manual edits or a preceding treatment may already have
-        # opened these shadows. Compare the actual foreground change.
-        # Reducing in linear light first is conservative on bright edges.
-        base, _ = _proxy(source.rgb, source.alpha, max(valid.shape))
-        if base.shape[:2] == valid.shape:
-            change = rgb[foreground] - engine.linear_to_srgb(base[foreground])
-            fill *= 1. - _ramp(np.median(change @ _Y), .008, .055)
-    return fill
+    # The maximum supplemental lift is .074 in Oklab (about .085
+    # in encoded luminance). Spend a previous lift more slowly so turning
+    # up exposure still brightens the foreground, even at 100% strength.
+    return fill * (1. - min(1., max(0., change / .12)))
 
 
 def _cast(linear, valid):

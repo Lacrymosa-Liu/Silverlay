@@ -612,3 +612,34 @@ At 1600 px the Qt desktop and actual stdio MCP delivered identical
 checked Balance alone. All five cases matched. Reviewed the face crops,
 sunglasses, buildings and sky. Skin retains its original colour variation
 and some source noise. The previous wash over the foreground is reduced.
+
+## Response while moving the exposure slider
+
+The first combined correction above (dce0b47) looked better at zero EV,
+but could darken a backlit subject when exposure was raised. Reclassifying
+backlight during an edit and spending the lift over too narrow a range were
+both contributing. Keep the ambient gap anchored to the source. Limit the
+supplemental bend and reduce it gradually over 0.12 of the measured
+foreground luminance increase in encoded RGB. Manual controls remain
+independent and the digital grade still adapts contrast and palette to
+the edited frame.
+
+    python app/tests/color/matrix.py ../input ../ev-a --split mobile --ids hp008 hp102 --sets bracket --amount 100 --edge 650
+    python app/tests/color/matrix.py ../input ../ev-b --split daylight --ids hp009 hp049 --sets bracket --amount 100 --edge 650
+
+Repeat with `--app ../previous/app` pointing to dce0b47. All source,
+unedited pixel and parameter comparisons matched. The 13 exposures
+run from −0.2 to +1.0 EV in 0.1 EV steps for each of six styles.
+Measure mean CIE L* over the same high-confidence area of combined
+face and body skin probabilities (>220/255) at each step. The worst
+step across 24 sequences went from −1.55 to +0.19 L*. Of 288 adjacent
+steps, decreases fell from 98 to zero. These hand-picked backlit
+examples are development cases, not a guarantee for arbitrary scenes.
+
+At the normal 80% strength, on hp008, hp009 and hp049 the final Studio
+increments after Balance and detail are +10.50, +12.30 and +11.28 L*
+relative to unedited face medians. Air plus Balance measured +12.11,
++15.06 and +13.37, down from +15.12, +19.72 and +17.02 before accounting
+for prior edits. Reviewed the sunset, trees, city and sunglass crops.
+Raising exposure manually can still clip the sky. 160 focused tests
+passed, including six full-strength slider tests on three starting tones.

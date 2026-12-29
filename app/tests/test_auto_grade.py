@@ -400,7 +400,7 @@ def test_previous_shadow_lift_reduces_fill_without_removing_the_selected_grade(m
     key = "auto_studio"
     direction = auto_grade.DIRECTIONS[key]
     fill = []
-    for lift in (0., .015, .035, .055, .085):
+    for lift in (0., .03, .06, .09, .13):
         layer = rgb + lift
         scene = auto_grade._measure(layer, None, guard, direction, {}, doc)
         fill.append(scene.fill)
@@ -410,7 +410,7 @@ def test_previous_shadow_lift_reduces_fill_without_removing_the_selected_grade(m
     changed = rgb.copy()
     changed[guard == 0] += .04
     assert auto_grade._measure(changed, None, guard, direction, {}, doc).fill > .95
-    light = {"shadows": 70.}
+    light = {"shadows": 100., "exposure": .30}
     corrected = engine.render(doc, light)
     result = engine.render(doc, {**light, **parameters(key)})
     with monkeypatch.context() as temporary:
@@ -425,3 +425,21 @@ def test_previous_shadow_lift_reduces_fill_without_removing_the_selected_grade(m
         temporary.setattr(auto_grade, "_shade", lambda *args: shade(*args[:3]))
         stacked = engine.render(doc, {**light, **parameters(key)})
     assert (stacked - result)[guard > 0].mean() > .02
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_lifting_exposure_or_shadows_keeps_brightening_a_shaded_subject(monkeypatch, key):
+    rgb = np.full((58, 87, 3), [.77, .81, .86], "f4")
+    guard = np.zeros(rgb.shape[:2], "f4")
+    guard[12:46, 31:60] = 1.
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: guard)
+    for level in (.15, .24, .36):
+        rgb[guard > 0] = np.array([1.4, 1., .82]) * level
+        doc = document(rgb)
+        for name, limit in (("exposure", 1.5), ("shadows", 100.)):
+            measured = []
+            for value in np.linspace(0., limit, 13):
+                p = {**parameters(key, 100), name: float(value)}
+                center = engine.render(doc, p)[29, 45]
+                measured.append(center @ np.array([.2126, .7152, .0722]))
+            assert np.all(np.diff(measured) > 0.), (key, level, name, measured)
