@@ -1006,3 +1006,60 @@ peaked at 3.92971 px with 1.81675 px RMS. Removing the rigid motion
 left 3.43332 px peak and 1.76552 px RMS. The inversion residual was
 0.00070 px. The fitted-frame error confirms a geometric change, even
 though the eyes themselves only grew by 4.60%.
+
+### Protecting high bridges, pale rims and blurred dark lenses
+
+The additional automatic eye check uses the existing roll-aligned
+332 × 210 plate. It looks for a crossing supported by both lower arcs
+or both temples. A single lash, brow or glint is insufficient. A second
+test looks for two broad shadow panels relative to the photographed
+bridge and the cheek below each eye. Neither fallback is enabled below
+32 px between the eye centres. They feed the existing eye safety signal.
+Explicit eye controls, image serialization and the warp remain unchanged.
+
+Development observations against 723bebe, comparing the two checks on
+identical pixels and meshes within each run:
+
+* On 162 faces from 145 cached development photographs, the five
+  additional detections all contained eyewear on inspection. All 24
+  existing risks at or above 0.45 were unchanged.
+* A separate check used 48 originals including 21 further eyewear
+  photographs, 17 dark-lens scenes and ten previously seen cases.
+  Detection on the standard 1800 px analysis proxy yielded 53 meshes.
+  At the 1100 px measurement size the 32 prior risks at or above 0.45
+  retained their scores. Nine more subjects were flagged, including
+  three with dark lenses. One already had unusable eye angles. The
+  second person in the two-person dark visor case retained open eyes.
+  Two files had no detections. A third distant person in another group
+  was missed in this run. These sets overlap. These counts measure
+  changes to the safety signal, not end-to-end detection accuracy.
+
+The first paired-frame prototype mistook periodic shading for glasses.
+A horizontal ripple also triggered the older check in isolation.
+Exclude non-specific arc evidence when most rows across both lower
+windows support a line. Preserve independent broad-lens and rimless
+checks. The focused regression passed 417 tests including the earlier
+single-eye fixtures, seven ripple frequencies, tilted frames, missing
+sides, lid-only shadows, iris changes and the normal portrait renderer.
+
+The native rigid-site probe on the initial paired-frame prototype used
+identical source RGB and landmarks in both arms. The final check gave
+the same 1100 px eye decisions on these four photographs. Entries are
+normal / high. The marked frame was stationary to 0.00001 px after
+protection on all four. A separate semantic check had already protected
+the fourth in the earlier renderer.
+
+| Frame | Original peak px | Original residual RMS px | High eye width before → after % | High nose width before → after % |
+| --- | --- | --- | --- | --- |
+| Red high bridge | 2.949 / 3.930 | 1.311 / 1.766 | +4.60 → 0 | −3.70 → −3.69 |
+| Thin wire | 0.552 / 0.727 | 0.283 / 0.377 | +4.71 → 0 | −4.34 → −4.96 |
+| Pale lower rim | 3.128 / 4.312 | 1.455 / 1.983 | +2.49 → 0 | −4.76 → −4.75 |
+| Semi-rimless | 0 / 0 | 0 / 0 | 0 → 0 | −5.55 → −5.02 |
+
+This deliberately gives up automatic eye enlargement and whole-face
+taper when rigid frames are at risk. On the red high bridge the previous
+−1.25% jaw change also went to zero. A narrow lower-lid proposal left
+the marked points still but gave roughly 2–2.6% iris aspect change on
+five meshes. A lower-face-only alternative reached a low aviator rim.
+Neither alternative is enabled. The remaining local fit may adjust a
+verified nose or mouth. A zero frame error by itself is insufficient.

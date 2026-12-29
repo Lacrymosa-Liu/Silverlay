@@ -47,7 +47,7 @@ def _frame_risk(rgb, origin, across, down, width):
     return float(ramp(.46*coverage+.54*solid,.20,.665))
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=6)
 def _arc_indices(start, stop, half_width, min_bend, max_bend):
     """Sparse parabolic arcs on a standardized, roll-aligned pair of eyes."""
     x = np.arange(-half_width, half_width+1, 2, dtype=np.float32)
@@ -100,6 +100,66 @@ def _rimless_risk(tile, distance):
     return 0.
 
 
+def _peak_arc(strength, center, template):
+    ys, xs, centers = _arc_indices(*template)
+    scores = strength[ys, xs+center].mean(axis=2)
+    i, j = np.unravel_index(np.argmax(scores), scores.shape)
+    return float(scores[i, j]), float(centers[i])
+
+
+def _dark_lens_risk(light, distance):
+    """Two broad shadow panels with a lighter bridge and lower cheeks.
+
+    Blurry opaque lenses can have no detectable rim. Require continuous
+    coverage across both eye sockets, well beyond the lids. Compare with
+    nearby light on the same face, independently on the two sides.
+    """
+    if distance < 32.:
+        return 0.
+    bridge = light[92:152, 154:178].mean()
+    for x in (93, 239):
+        panel = light[58:111, x-42:x+42]
+        cheek = light[150:190, x-32:x+32].mean()
+        if panel.mean() + .025 > .75 * bridge or (panel < .68 * cheek).mean() < .85:
+            return 0.
+    return .85
+
+
+def _fine_frame_risk(response, distance):
+    """Match weak rims using the bridge, both temples and the lower arcs.
+
+    The strongest bridge can lie above the two pupils on a straight bar.
+    Semi-rimless glasses can have little lower edge, but still show the
+    two arms at eye height. Look for these paths as a pair. Limit each
+    pixel's contribution so isolated lashes or glints cannot carry an arc.
+    """
+    if distance < 32.:
+        return 0.
+    strength = np.minimum(response, .09)
+
+    bridge, height = _peak_arc(strength, 166, (17, 105, 18, -.008, .008))
+    # Horizontal ripples, scans or patterned shadows can trace every arc.
+    # Require a crossing that stands out from the rest of the nasal strip.
+    if bridge < .04 or bridge < 1.5 * strength[14:117, 149:184].mean():
+        return 0.
+    lower = (106, 178, 34, 0., .016)
+    a, ya = _peak_arc(strength, 93, lower)
+    b, yb = _peak_arc(strength, 239, lower)
+    aligned = min(ya, yb) >= 112 and abs(ya-yb) <= 24 and min(ya, yb)-height > 25.
+    if bridge > .06 and aligned and min(a, b) > .045:
+        return .86
+    if not 48. <= height <= 94.:
+        return 0.
+    temple = (52, 100, 12, -.009, .009)
+    s, ys = _peak_arc(strength, 15, temple)
+    t, yt = _peak_arc(strength, 317, temple)
+    if min(s, t) < .035 or max(abs(ys-height), abs(yt-height)) > 23.:
+        return 0.
+    if bridge > .065 or (aligned and min(a, b) > .018):
+        return .78
+    return 0.
+
+
 def _paired_frame_risk(rgb, points, *, allow_rimless=True):
     """Find a nose bridge supported by the two rims, dark *or* reflective.
 
@@ -133,29 +193,36 @@ def _paired_frame_risk(rgb, points, *, allow_rimless=True):
     response = cv2.dilate(response, np.ones((3, 1), np.uint8))
     support = np.clip((response-.023)/.088, 0., 1.)
 
-    def arc(center, template):
-        ys, xs, centers = _arc_indices(*template)
-        scores = support[ys, xs+center].mean(axis=2)
-        i, j = np.unravel_index(np.argmax(scores), scores.shape)
-        return float(scores[i, j]), float(centers[i])
+    def fallback(*, allow_arcs=True):
+        if not allow_rimless:
+            return 0.
+        return (_rimless_risk(tile, distance) or _dark_lens_risk(light, distance)
+                or (_fine_frame_risk(response, distance) if allow_arcs else 0.))
 
-    bridge, y = arc(166, (49, 105, 14, -.008, .008))
+    # Repeating horizontal bands can support every possible lower arc.
+    # A real frame occupies only a few rows across *both* cheek windows.
+    # Leave the independent rimless and broad-lens checks available.
+    a, b = ((response[106:178, x-34:x+34] > .036).mean(axis=1) for x in (93, 239))
+    if (np.minimum(a, b) > .70).mean() > .50:
+        return fallback(allow_arcs=False)
+
+    bridge, y = _peak_arc(support, 166, (49, 105, 14, -.008, .008))
     if bridge <= .38:
-        return _rimless_risk(tile, distance) if allow_rimless else 0.
+        return fallback()
     lower = (109, 187, 32, 0., .016)
-    a, ya = arc(93, lower)
-    b, yb = arc(239, lower)
+    a, ya = _peak_arc(support, 93, lower)
+    b, yb = _peak_arc(support, 239, lower)
     if min(a, b) > .52 and max(a, b) > .67 and abs(ya-yb) < 26 and min(ya, yb) > 113:
         return min(1., .55+.45*min(a, b, bridge))
     if bridge <= .47:
-        return _rimless_risk(tile, distance) if allow_rimless else 0.
+        return fallback()
     upper = (26, 71, 36, -.013, .002)
-    a, ya = arc(93, upper)
-    b, yb = arc(239, upper)
+    a, ya = _peak_arc(support, 93, upper)
+    b, yb = _peak_arc(support, 239, upper)
     if (min(a, b) > .66 and max(a, b) > .80 and abs(ya-yb) < 14 and max(ya, yb) < 63
             and 11. < y-.5*(ya+yb) < 49.):
         return min(1., .55+.45*min(a, b, bridge))
-    return _rimless_risk(tile, distance) if allow_rimless else 0.
+    return fallback()
 
 
 def exposed_eye_clear(rgb, points, index):
@@ -212,8 +279,8 @@ def eye_safety(rgb, face):
         openings.append(abs(float((p[lower]-p[upper])@down))/width)
     risk = max(risks)
     if risk < .70:
-        # Keep every prior protection decision and its exact score. Thin
-        # metal is only a fallback when both older checks would permit edits.
+        # Leave the single-eye protection intact. Secondary checks on the
+        # aligned pair are fallbacks for otherwise unprotected eyes.
         risk = max(risk, _paired_frame_risk(rgb, p, allow_rimless=risk < .45))
     left = float(np.linalg.norm(p[1]-p[234]))
     right = float(np.linalg.norm(p[1]-p[454]))
