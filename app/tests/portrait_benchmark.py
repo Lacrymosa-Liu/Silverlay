@@ -125,6 +125,20 @@ def _forward(field, points):
     return xy, float(error)
 
 
+def _iris_strain(old, new):
+    """Change in aspect independent of the gaze angle and isotropic scale."""
+    strain = []
+    for i in (469, 474):
+        def diameters(points):
+            return (points[i:i+2] - points[i+2:i+4]).T
+        before = diameters(old)
+        if np.linalg.svd(before, compute_uv=False).min() < 2.:
+            continue
+        major, minor = np.linalg.svd(diameters(new) @ np.linalg.inv(before), compute_uv=False)
+        strain.append(round(float(major/max(minor, 1e-6)-1)*100, 3))
+    return max(strain, default=None)
+
+
 def measure_field(face, field):
     """Measure a recorded canvas map, including fold prevention and clipping."""
     old = np.asarray(face["landmarks"]) * [field.shape[1]-1, field.shape[0]-1]
@@ -137,7 +151,7 @@ def measure_field(face, field):
     # Report only usable apertures and spans, never the mesh itself.
     ratios = {k: round(float((b-a)*100/a), 3)
               for k, a, b in zip(fit_face._NAMES[:19], before, after) if a >= 2.}
-    return dict(delta_pct=ratios, residual_px=round(residual, 5),
+    return dict(delta_pct=ratios, iris_strain_pct=_iris_strain(old, new), residual_px=round(residual, 5),
                 p95_px=round(float(np.percentile(np.linalg.norm(new-old, axis=1), 95)), 3))
 
 

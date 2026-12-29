@@ -94,3 +94,12 @@ def test_desktop_series_varies_only_shape_and_measures_rendered_spans():
     assert sample["p95_px"] > 0
     plain, = bench.measured(doc, {}, edits, [face])
     assert plain["p95_px"] == 0. and all(v == 0 for v in plain["delta_pct"].values())
+
+
+def test_iris_metric_separates_aspect_change_from_rotation_and_uniform_growth():
+    points = np.zeros((478, 2))
+    points[469:473] = ((10, 0), (0, -5), (-10, 0), (0, 5))
+    spun = points @ np.array([[0., 1.12], [-1.12, 0.]]) + (17., 20.)
+    assert bench._iris_strain(points, spun) == 0.
+    assert bench._iris_strain(points, spun * [1.07, 1.]) == pytest.approx(7.)
+    assert bench._iris_strain(points*.05, spun) is None

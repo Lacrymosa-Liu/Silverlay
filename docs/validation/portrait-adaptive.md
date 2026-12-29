@@ -299,3 +299,18 @@ ended at 3.321% at this size. All eight +85 width cases now have scale
 sampled 900 px intervals and 896 px intervals are separate experiments.
 The 135 focused cases include both cell norms, brush consistency, a
 strip seam, alpha, pose and zero displacement at the frame.
+
+### Measure iris distortion, separate from eye size
+
+For each usable iris, take the linear map between its two source
+diameters and their equivalents on the rendered sampling grid.
+Report the larger singular value divided by the smaller one minus
+one, as a percentage. An isotropic enlargement or a rotation is zero.
+Diameters below two pixels are unmeasurable. This is a shape check on
+the photographed mesh, not a gaze classifier.
+
+A first trial with stronger feature targets produced >5% change in this
+ratio on 23 of 82 active primary faces at 98. The three-axis portrait
+test (width, aperture and iris shape) catches issues not evident in
+width alone. The measurement tests plus the jaw integration cases
+passed 21 tests.
