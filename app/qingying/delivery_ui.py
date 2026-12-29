@@ -1,13 +1,38 @@
 """Read-only inspection of a delivery selection, without another full decode."""
 from __future__ import annotations
 from functools import partial
+import os
 from pathlib import Path
 
-from PySide6.QtCore import QEvent,Qt,Slot
+from PySide6.QtCore import QEvent,Qt,QTimer,Slot
 from PySide6.QtWidgets import QSizePolicy,QWidget,QHBoxLayout,QVBoxLayout
 
 from .framing import final_size
 from .shell import label,button
+
+
+def _name_counts(paths,records,settings,ticket):
+    """Check the selected templates only. Disk conflicts belong to the exporter."""
+    from .batch import Item
+    if len(paths)<2 or settings.template=="{num}":
+        yield 0
+        return
+    seen={}
+    duplicates=0
+    for index,path in enumerate(paths):
+        if index and index%128==0:
+            yield None  # Let the dialog handle input between groups.
+        number=ticket.number_for(path) if ticket else index+1
+        item=Item(path,"",{}, {},rating=records[path]["rating"],number=number)
+        try:
+            name=os.path.normcase(settings.filename(item))
+        except ValueError:
+            continue  # An invalid individual template is explained on its own frame.
+        count=seen.get(name,0)
+        seen[name]=count+1
+        if count:
+            duplicates+=2 if count==1 else 1
+    yield duplicates
 
 
 def output_spec(settings):
@@ -59,6 +84,11 @@ class DeliveryPreview(QWidget):
         self.selection=None
         self._sizes={}
         self._reading=None
+        self._name_key=None
+        self._names=None
+        self._name_timer=QTimer(self)
+        self._name_timer.setSingleShot(True)
+        self._name_timer.timeout.connect(self._continue_names)
         compact=dialog.settings_scroll is not None
         layout=QVBoxLayout(self)
         layout.setContentsMargins(10,10,10,12)
@@ -94,7 +124,13 @@ class DeliveryPreview(QWidget):
         layout.addWidget(self.output)
         self.status=label("","accent")
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        actions=QHBoxLayout()
+        actions.addWidget(self.status,1)
+        self.number_files=button("加序号",self._prefix_number,style="normal",tip="在文件名前插入序号，避免本批重名")
+        self.number_files.setAutoDefault(False)
+        self.number_files.hide()
+        actions.addWidget(self.number_files)
+        layout.addLayout(actions)
         if not compact:
             layout.addStretch()
         self.owner.thumbs.changed.connect(self.refresh)
@@ -148,6 +184,9 @@ class DeliveryPreview(QWidget):
         self.photo.setPixmap(fitted)
 
     def clear_details(self):
+        self._name_timer.stop()
+        self._name_key=self._names=None
+        self.number_files.hide()
         for widget in (self.name,self.size_label,self.output,self.status):
             widget.clear()
             widget.setToolTip("")
@@ -156,11 +195,50 @@ class DeliveryPreview(QWidget):
         name=(f"照片 {item.number:03d}" if self.dialog.anonymous.isChecked()
               else "原片    "+Path(item.path).name)
         self.name.setText(self.name.fontMetrics().elidedText(name,Qt.TextElideMode.ElideMiddle,246))
-        self.name.setToolTip(name)
+        self.name.setToolTip(name if self.dialog.anonymous.isChecked() else item.path)
         self._limit=settings.max_edge
         self._show_size()
         self.output.setText(output_spec(settings))
+        self.status.setToolTip("")
         self.status.setText("另附可编辑配方" if settings.sidecar else "仅导出照片")
+
+    def check_names(self,paths,settings,ticket):
+        key=self.selection,settings.template
+        if key!=self._name_key:
+            self._name_timer.stop()
+            self._name_key=key
+            self._names=_name_counts(paths,self.owner.records,settings,ticket)
+            self._advance_names()
+        self.number_files.setVisible(bool(self._duplicates) and "{num}" not in settings.template
+                                     and len(settings.template+"{num}-")<=96)
+        role="deliveryWarning" if self._duplicates and settings.collision!="rename" else "accent"
+        if self.status.objectName()!=role:
+            self.status.setObjectName(role)
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+        if self._duplicates is None:
+            self.status.setText("正在核对本批文件名…")
+        elif self._duplicates:
+            action={"rename":"自动编号","skip":"跳过同名","error":"记录失败"}[settings.collision]
+            self.status.setText(f"本批 {self._duplicates} 张重名   ·   {action}")
+            self.status.setToolTip("可在文件名前插入序号。目标目录中已有的成片和配方在导出时核对。")
+        return self._duplicates
+
+    def _prefix_number(self):
+        self.dialog.template.setCursorPosition(0)
+        self.dialog.insert_token("{num}-")  # One native undo restores the previous template.
+
+    def _advance_names(self):
+        self._duplicates=next(self._names)
+        if self._duplicates is None:
+            self._name_timer.start(1)
+        else:
+            self._names=None
+
+    def _continue_names(self):
+        self._advance_names()
+        if self._duplicates is not None:
+            self.dialog.update_example()
 
     def _show_size(self):
         path=self.path

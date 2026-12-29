@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt,QSize,QUrl,Signal
 from PySide6.QtGui import QColor,QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QFileDialog,QFormLayout,
                               QFrame,QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,QScrollArea,
-                              QListWidgetItem,QMenu,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
+                              QListWidgetItem,QMenu,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,QStyledItemDelegate,
                               QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
 
 from . import batch,sync
@@ -712,6 +712,7 @@ class ExportPanel(Panel):
         self.format.currentIndexChanged.connect(self.format_changed)
         self.template.textChanged.connect(self.update_example)
         self.scope.currentIndexChanged.connect(self.update_example)
+        self.policy.currentIndexChanged.connect(self.update_example)
         self.anonymous.toggled.connect(self._privacy)
         self.recent.currentIndexChanged.connect(self.restore_delivery)
         for changed in (self.directory.textChanged,self.quality.valueChanged,
@@ -909,6 +910,7 @@ class ExportPanel(Panel):
             item=batch.Item(path,"",{}, {},rating=self.owner.records[path]["rating"],
                             number=ticket.number_for(path) if ticket else self.preview.index+1)
             self.preview.describe(item,options)
+            duplicates=self.preview.check_names(paths,options,ticket)
             try:
                 name=options.filename(item)
             except ValueError:
@@ -929,9 +931,7 @@ class ExportPanel(Panel):
             metrics=self.sample.fontMetrics()
             shown=metrics.elidedText(name,Qt.TextElideMode.ElideMiddle,
                                      max(70,348-metrics.horizontalAdvance(extra)))
-            self.sample.setText("成片  "+shown+extra)
-            if len(paths)>1 and not any(k in options.template for k in ("{name}","{num}")):
-                self.preview.status.setText("可能重名，建议插入原名或序号")
+            self.sample.setText(("示例  " if duplicates else "成片  ")+shown+extra)
         except ValueError as error:
             self.preview.clear_details()
             self.sample.setText(str(error))
@@ -957,6 +957,14 @@ class ExportPanel(Panel):
             QMessageBox.warning(self,"检查导出设置",str(e))
             return
         self.accept()
+
+class _DeliveryResult(QStyledItemDelegate):
+    """Keep the assigned suffix and pixel dimensions in the same visible tail."""
+    def initStyleOption(self,option,index):
+        super().initStyleOption(option,index)
+        if index.data(Qt.ItemDataRole.UserRole):
+            option.textElideMode=Qt.TextElideMode.ElideLeft
+
 
 class QueueWindow(Panel):
     progress=Signal(int,int,object)
@@ -986,6 +994,10 @@ class QueueWindow(Panel):
         self.body.addWidget(self.bar)
         self.table=QTableWidget(0,4)
         self.table.setAlternatingRowColors(True)
+        # Preserve the extension, automatic number and dimensions on long names.
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.table.setItemDelegateForColumn(3,_DeliveryResult(self.table))
         self.table.setHorizontalHeaderLabels(["照片","状态","耗时","结果"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -1075,6 +1087,12 @@ class QueueWindow(Panel):
         # delivery back into its private filenames or source diagnostics.
         message=self.table.item(i,3).text()
         show=result.status in self.ATTENTION and bool(message)
+        if not self.anonymous and result.status in ("done","verified") and result.output:
+            source=Path(result.item.path)
+            if (source.name in self._duplicates or
+                    self.table.fontMetrics().horizontalAdvance(message)>self.table.columnWidth(3)-10):
+                message=f"原片    {source.parent.name} / {source.name}\n成片    {message}"
+                show=True
         self.detail.setPlainText(message if show else "")
         self.detail.setVisible(show)
         self.review.setVisible(not self.anonymous and self.owner._batch_mode!="export"
@@ -1113,9 +1131,13 @@ class QueueWindow(Panel):
         self.edit_message("无法打开输出目录，请检查文件夹是否仍可访问。")
 
     def _photo(self,item):
-        return f"照片 {item.number:03d}" if self.anonymous else Path(item.path).name
+        if self.anonymous:
+            return f"照片 {item.number:03d}"
+        name=Path(item.path).name
+        return f"{item.number:03d}   {name}" if name in self._duplicates else name
 
     def start(self,items):
+        from collections import Counter
         self.stop_event.clear()
         self.running=True
         self.rows=[]
@@ -1123,6 +1145,8 @@ class QueueWindow(Panel):
         # A reviewed trial attaches its verified digest to a new Item.
         # The stable source and delivery number still identify its row.
         self.index={(item.path,item.number):i for i,item in enumerate(items)}
+        counts=Counter(Path(item.path).name for item in items) if not self.anonymous else {}
+        self._duplicates={name for name,count in counts.items() if count>1}
         self.bar.setRange(0,len(items))
         self.bar.setValue(0)
         self.summary.setText(f"正在处理  ·  0 / {len(items)}")
@@ -1170,9 +1194,12 @@ class QueueWindow(Panel):
         if result.status in self.ATTENTION:
             self.table.item(index,1).setForeground(QColor("#F4ABA5" if result.status=="failed" else "#E6C188"))
         self.table.item(index,2).setText(f"{result.seconds:.2f} s" if result.seconds else "")
+        self.table.item(index,3).setData(Qt.ItemDataRole.UserRole,
+                                        bool(result.output and result.status in ("done","verified")))
         self.table.item(index,3).setText(message)
         self.table.item(index,3).setToolTip(result.output if result.output and not self.anonymous else message)
-        self.summary.setText(f"正在处理  ·  {n} / {total}    {self._photo(result.item)}")
+        current=self.summary.fontMetrics().elidedText(self._photo(result.item),Qt.TextElideMode.ElideMiddle,310)
+        self.summary.setText(f"正在处理  ·  {n} / {total}    {current}")
         self.bar.setValue(n)
         self.owner.queue_button.setToolTip(self.summary.text())
         self.owner.statusBar().showMessage(self.summary.text())

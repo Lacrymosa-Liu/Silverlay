@@ -325,6 +325,110 @@ def test_export_names_do_not_expand_the_dialog_or_survive_anonymous_mode(app, st
     assert not errors
 
 
+def test_delivery_warns_about_same_names_and_keeps_the_assigned_suffix(app, studio, paths, tmp_path):
+    from pathlib import Path
+    from PySide6.QtWidgets import QStyleOptionViewItem
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    name = "棚拍精修选片" * 5 + "-0048.png"
+    for i, folder in enumerate(("上海", "杭州")):
+        parent = tmp_path / folder
+        parent.mkdir()
+        paths[i] = str(Path(paths[i]).rename(parent / name))
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    try:
+        check = d.preview.status
+        assert "2 张重名" in check.text() and "自动编号" in check.text()
+        assert "示例" in d.sample.text() and paths[0] == d.preview.name.toolTip()
+        click(app, d.preview.number_files)
+        assert d.template.text() == "{num}-{name}_Silverlay" and d.preview.number_files.isHidden()
+        assert d.template.hasFocus() and "重名" not in check.text()
+        QTest.keyClick(d.template, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert d.template.text() == "{name}_Silverlay" and d.preview.number_files.isVisible()
+        for policy, caption in (("skip", "跳过同名"), ("error", "记录失败"), ("rename", "自动编号")):
+            d.policy.setCurrentIndex(d.policy.findData(policy))
+            assert caption in check.text()
+            assert check.objectName() == ("accent" if policy == "rename" else "deliveryWarning")
+        d.scope.setCurrentIndex(1)
+        assert "重名" not in check.text()
+        d.scope.setCurrentIndex(0)
+        assert "2 张重名" in check.text()
+        d.template.setText("同名")
+        assert "4 张重名" in check.text()
+        d.template.setText("a"*91)
+        assert "4 张重名" in check.text() and d.preview.number_files.isHidden()
+        d.template.setText("{num}-{name}")
+        assert "重名" not in check.text()
+        d.template.setText("{name}_Silverlay")
+        click(app, d.anonymous)
+        assert "重名" not in check.text() and not check.toolTip()
+        assert d.preview.name.toolTip() == "照片 001" and name not in d.sample.toolTip()
+        click(app, d.anonymous)
+        assert "2 张重名" in check.text()
+        d.directory.setText(str(tmp_path / "成片"))
+        assert not (tmp_path / "成片").exists()
+        settings = d.settings()
+    finally:
+        d.close()
+    w.start_batch("export", w.job_items(paths), output=settings)
+    settle(app, w)
+    queue = w.batch_dialog
+    assert all(row.status == "done" for row in queue.rows)
+    assert not queue.table.wordWrap() and queue.table.textElideMode() == Qt.TextElideMode.ElideMiddle
+    option = QStyleOptionViewItem()
+    queue.table.itemDelegateForColumn(3).initStyleOption(option, queue.table.model().index(1, 3))
+    assert option.textElideMode == Qt.TextElideMode.ElideLeft
+    assert queue.table.item(0, 0).text() != queue.table.item(1, 0).text()
+    queue.table.setCurrentCell(1, 0)
+    app.processEvents()
+    output = Path(queue.rows[1].output)
+    assert output.name.endswith("_02.jpg") and output.exists()
+    assert output.name in queue.detail.toPlainText() and "杭州" in queue.detail.toPlainText()
+    assert queue.table.item(1, 0).toolTip() == paths[1]
+    queue.table.setCurrentCell(2, 0)
+    assert queue.detail.isHidden() and not queue.detail.toPlainText()
+    assert not errors
+
+
+def test_large_delivery_name_check_can_be_superseded_without_exposing_old_results(app, studio, paths,
+                                                                               tmp_path, monkeypatch):
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    try:
+        # Use existing thumbnails for the visible frame. Other frames only
+        # need an in-memory path and rating, with no file, hash or decode.
+        extra = [str(tmp_path / str(i) / "同名.png") for i in range(300)]
+        monkeypatch.setattr(w, "records", {**w.records, **{p: {"rating": i%3} for i, p in enumerate(extra)}})
+        d.scope.addItem("长选区", [paths[0], *extra])
+        d.scope.setCurrentIndex(d.scope.count()-1)
+        assert d.preview._name_timer.isActive()
+        d.template.setText("{name}-{rating}")
+        d.scope.setCurrentIndex(1)
+        assert not d.preview._name_timer.isActive()
+        QTest.qWait(30)
+        assert "重名" not in d.preview.status.text()
+        d.scope.setCurrentIndex(d.scope.count()-1)
+        wait_for(app, lambda: "300 张重名" in d.preview.status.text())
+        d.quality.setValue(88)
+        assert not d.preview._name_timer.isActive() and "300 张重名" in d.preview.status.text()
+        d.template.setText("{rating}")
+        assert d.preview._name_timer.isActive()
+        click(app, d.anonymous)
+        QTest.qWait(30)
+        assert not d.preview._name_timer.isActive() and "重名" not in d.preview.status.text()
+        assert "001.jpg" in d.sample.text() and "同名" not in d.sample.toolTip()
+    finally:
+        d.close()
+    assert not errors
+
+
 def test_delivery_dimensions_follow_orientation_crop_and_latest_target(app, studio, paths, monkeypatch):
     from pathlib import Path
     from threading import Event
