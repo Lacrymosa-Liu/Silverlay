@@ -979,3 +979,29 @@ Studio and the combination with detail. An earlier variant based on
 absolute tonal spread was unstable across exposure changes in mp026.
 The dedicated suites passed 220 tests, including flat and noisy
 silhouettes, narrow regions, transparent pixels and two preview scales.
+
+### Preview metering and native endpoints
+
+`matrix.py --native` directly meters the native image. To test the other
+important path, apply the patch measured on the 1800 px editor decode to
+the full-resolution photo. This keeps one JSON per photo and no images.
+
+    python app/tests/color/native_balance.py ../input ../prior --app ../old/app --ids mp026 mp028 hp102 hp109 3115
+    python app/tests/color/native_balance.py ../input ../test --ids mp026 mp028 hp102 hp109 3115
+
+Check that size, source SHA-256 and the unedited peak-plane hash agree
+on both runs. For every pixel count a **new peak** when max(R,G,B)
+reaches the maximum code from below, or a **new black** when the same
+maximum reaches zero from above. Round the rendered sRGB at 8 and 16
+bits as for opaque PNG. This tests the renderer before encoding. It does
+not detect a second clipped channel on an already clipped pixel. The
+first peak uses zero-based x,y. Add `--detail` separately to include
+the editor's detail proposal. Full development RAW selection:
+
+    python app/tests/color/native_balance.py ../input ../native --split raw scene sensor mobile daylight cube formats shade open_shade series
+
+On 8d598b2, Balance at 85 with no detail produced 3, 2, 8, 3 and 2 new
+8-bit peaks on the five IDs above, 15 in total at 16 bits. These are
+very small highlights or isolated coloured pixels that a resized
+preview can miss. The affected regions include the backlit strands in
+hp102, a noisy edge in hp109, and the distant building in 3115.
