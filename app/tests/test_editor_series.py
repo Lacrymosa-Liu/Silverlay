@@ -281,3 +281,29 @@ def test_export_names_do_not_expand_the_dialog_or_survive_anonymous_mode(app, st
     finally:
         d.close()
     assert not errors
+
+
+def test_only_an_explicit_click_opens_the_chosen_delivery_folder(app, studio, paths, tmp_path, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    from qingying import batch
+
+    w, errors = studio
+    open_set(app, w, paths)
+    urls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: urls.append(url) or True)
+    out = tmp_path / "成片 2026 #1"
+    options = batch.Output(str(out), ".tif", profile="adobergb", max_edge=64, template="{num}")
+    w.start_batch("export", w.job_items(paths[:2]), output=options, anonymous=True)
+    queue = w.batch_dialog
+    assert not queue.folder.isVisible()
+    settle(app, w)
+    assert queue.folder.isVisible() and not urls
+    assert "TIFF" in queue.delivery_note.text() and "16 bit" in queue.delivery_note.text()
+    assert "Adobe RGB" in queue.delivery_note.text() and "64 × 43" in queue.table.item(0, 3).text()
+    assert str(out) not in queue.folder.toolTip() + queue.delivery_note.text()
+    click(app, queue.folder)
+    assert len(urls) == 1 and urls[0].isLocalFile() and urls[0].toLocalFile() == str(out)
+    out.rename(tmp_path / "moved")
+    click(app, queue.folder)
+    assert len(urls) == 1 and "无法打开" in queue.edit_note.text()
+    assert str(out) not in queue.edit_note.text() and not errors

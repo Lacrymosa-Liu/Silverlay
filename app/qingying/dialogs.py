@@ -6,8 +6,8 @@ import sqlite3
 import threading
 import time
 
-from PySide6.QtCore import Qt,QSize,Signal
-from PySide6.QtGui import QColor,QPixmap
+from PySide6.QtCore import Qt,QSize,QUrl,Signal
+from PySide6.QtGui import QColor,QDesktopServices,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QFileDialog,QFormLayout,
                               QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,
                               QListWidgetItem,QMenu,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
@@ -864,7 +864,7 @@ class ExportPanel(Panel):
             # number. Never reopen a source on each keystroke.
             item=batch.Item(path,"",{}, {},rating=self.owner.records[path]["rating"],
                             number=ticket.number_for(path) if ticket else self.preview.index+1)
-            self.preview.describe(item,options,self.profile.currentText())
+            self.preview.describe(item,options)
             try:
                 name=options.filename(item)
             except ValueError:
@@ -968,6 +968,10 @@ class QueueWindow(Panel):
         self.review=button("查看照片",self.review_photo,"inspect","normal","在精修工作区查看本张照片")
         self.review.hide()
         row.addWidget(self.review)
+        self.destination=None
+        self.folder=button("打开输出目录",self.open_destination,"open","normal")
+        self.folder.hide()
+        row.addWidget(self.folder)
         self.edits={}
         self.undone=False
         self.undo_batch=button("",lambda:owner.toggle_batch_edit(self),style="normal",
@@ -1036,11 +1040,27 @@ class QueueWindow(Panel):
             self.hide()
             self.owner.focus_path(path,preserve=True)
 
-    def delivery_mode(self,anonymous,resuming):
+    def delivery_mode(self,anonymous,resuming,settings=None):
+        from .delivery_ui import output_spec
         self.anonymous=anonymous
-        self.delivery_note.setText("核验上次交付的成片及配方，只处理本次选区" if resuming
-                                   else "按张保留本机记录。意外中断后可从导出窗口继续。")
+        note="核验上次交付，只处理本次选区" if resuming else "中断后可从导出窗口继续"
+        if settings:
+            self.destination=Path(settings.directory)
+            note=output_spec(settings)+"    ·    "+note
+        self.delivery_note.setText(note)
+        self.delivery_note.setWordWrap(True)
         self.delivery_note.show()
+
+    def open_destination(self):
+        # Use only the chosen folder, never a filename or worker message.
+        if self.running or not self.destination or not self.destination.is_absolute():
+            return
+        try:
+            if self.destination.is_dir() and QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.destination))):
+                return
+        except OSError:
+            pass
+        self.edit_message("无法打开输出目录，请检查文件夹是否仍可访问。")
 
     def _photo(self,item):
         return f"照片 {item.number:03d}" if self.anonymous else Path(item.path).name
@@ -1091,6 +1111,9 @@ class QueueWindow(Panel):
                 message="成片已保留，交付记录需检查"
             elif result.output and not result.message:
                 message=Path(result.output).name
+        if result.status in ("done","verified") and result.output and result.size:
+            w,h=result.size
+            message+=f"   ·   {w} × {h} px"
         self.table.item(index,1).setText(status)
         if result.status in self.ATTENTION:
             self.table.item(index,1).setForeground(QColor("#F4ABA5" if result.status=="failed" else "#E6C188"))
@@ -1116,6 +1139,7 @@ class QueueWindow(Panel):
             self.table.setCurrentCell(issues[0] if issues else 0,0)
         self.show_detail()
         self.retry.setVisible(any(r.status in ("failed","cancelled") for r in results))
+        self.folder.setVisible(bool(self.destination and any(r.output for r in results)))
         self.cancel.hide()
         self.dismiss.setText("完成")
         applied=self.owner._batch_mode!="export" and any(r.status=="warning" and r.updated for r in results)

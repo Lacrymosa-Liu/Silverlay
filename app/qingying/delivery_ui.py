@@ -9,6 +9,13 @@ from .framing import final_size
 from .shell import label,button
 
 
+def output_spec(settings):
+    kind={".jpg":"JPEG",".jpeg":"JPEG",".png":"PNG",".tif":"TIFF",".tiff":"TIFF"}[settings.ext]
+    depth=settings.depth or (16 if kind=="TIFF" else 8)
+    profile={"srgb":"sRGB","displayp3":"Display P3","adobergb":"Adobe RGB (1998)"}
+    return f"{kind}   ·   {depth} bit   ·   {profile[settings.profile]}"
+
+
 class DeliveryPreview(QWidget):
     """Show the selected frame and settings, not a simulated output profile."""
     def __init__(self,dialog):
@@ -97,7 +104,7 @@ class DeliveryPreview(QWidget):
             widget.clear()
             widget.setToolTip("")
 
-    def describe(self,item,settings,profile):
+    def describe(self,item,settings):
         name=(f"照片 {item.number:03d}" if self.dialog.anonymous.isChecked()
               else "原片    "+Path(item.path).name)
         self.name.setText(self.name.fontMetrics().elidedText(name,Qt.TextElideMode.ElideMiddle,246))
@@ -111,6 +118,5 @@ class DeliveryPreview(QWidget):
                 w,h=max(1,round(w*scale)),max(1,round(h*scale))
             size=f"成片    {w} × {h} px"
         self.size_label.setText(size)
-        fmt={".jpg":"JPEG",".png":"PNG",".tif":"TIFF"}[settings.ext]
-        self.output.setText(f"{fmt}   ·   {settings.depth} bit   ·   {profile}")
+        self.output.setText(output_spec(settings))
         self.status.setText("另附可编辑配方" if settings.sidecar else "仅导出照片")

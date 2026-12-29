@@ -214,7 +214,7 @@ class Production:
         active_path=self.current_path
         active_baseline={}
         if mode=="export":
-            dialog.delivery_mode(delivery.anonymous,not delivery.new)
+            dialog.delivery_mode(delivery.anonymous,not delivery.new,options["output"])
             operation=partial(batch.export_item,options=options["output"],sources=frozenset(self.paths))
         elif mode=="auto" and "approved" in options:
             from .trial import develop
