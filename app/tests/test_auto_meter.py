@@ -394,6 +394,22 @@ def test_shadow_fill_recovers_large_scale_detail_across_input_exposures(edge):
     assert min(values) > .65 and np.ptp(values) < .10
 
 
+@pytest.mark.parametrize("level", [.166, .18, .19, .21])
+def test_detail_based_fill_does_not_collapse_at_the_midtone_transition(level):
+    y, x = np.indices((210, 320))
+    subject = (x - 109)**2 + (y - 117)**2 < 41**2
+    texture = level + .037 * np.sin(.18 * x) + .004 * np.cos(.34 * y)
+    display = np.repeat(np.where(subject, texture, .57)[..., None], 3, axis=2).astype("f4")
+    linear = engine.srgb_to_linear(display)
+    valid = np.ones_like(subject)
+    fill = []
+    for ev in (-.5, -.25, -.1, 0., .1, .25, .5):
+        shifted = engine.linear_to_srgb(linear * 2.**ev)
+        fill.append(auto_meter._shade(shifted, valid, subject.astype("f4")))
+    assert min(fill) > .35
+    assert np.min(np.diff(fill)) > -.015
+
+
 @pytest.mark.parametrize("pattern", ["flat", "silhouette", "thin", "noise", "confetti", "transparent"])
 def test_sky_and_noise_cannot_supply_detail_for_a_dark_subject(pattern):
     rgb = ramp(.57, .87, (240, 320))

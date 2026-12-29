@@ -117,7 +117,7 @@ def _shade(rgb, valid, protection, source=None):
     difference = _ramp(background - subject, .12, .44) * _ramp(background, .38, .74)
     detail = _ramp(subject, .06, .19) * (1. - _ramp(subject, .34, .57))
     fill = _ramp(support * difference * detail, .12, .95)
-    if subject < .25 and background > .30 and fill < 1.:
+    if subject < .42 and background > .30 and fill < 1.:
         # A smaller subject in deep shade can still have distinct tones.
         # Count the range surviving a local average, excluding surrounding
         # sky from every window. Random sensor noise alone is not detail.
@@ -135,7 +135,11 @@ def _shade(rgb, valid, protection, source=None):
         information = _ramp(contrast, .06, .16)
         information *= 1. - _ramp(noise / max(.001, high - low), .42, .85)
         visible = support * signal * information * _ramp(background, .30, .52)
-        visible *= _ramp(background - subject, .15, .42) * (1. - _ramp(subject, .17, .25))
+        # A change of exposure scales both subject and environment.
+        # Avoid withdrawing the detail-based estimate before the brighter
+        # subject has enough light for the main estimate to take over.
+        gap = (background - subject) / (background + .055)
+        visible *= _ramp(gap, .38, .68) * (1. - _ramp(subject, .25, .42))
         fill = max(fill, visible)
     # The maximum supplemental lift is .074 in Oklab (about .085
     # in encoded luminance). Spend a previous lift more slowly so turning

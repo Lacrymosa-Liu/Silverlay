@@ -1065,3 +1065,6 @@ The 15 pairwise mean differences for six directions at 80% ranged from
 of this aggregate. The shaded faces in dp086 and dp087 remained hard
 to read in all six grades. The restaurant portrait in dp124 stayed too
 dark. Studio and Silver on dp158 differed by only 1.96 levels on average.
+
+See [RAW display and exposure controls](RAW_DISPLAY.md) for the
+subsequent tests on these sources.
