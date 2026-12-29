@@ -385,3 +385,33 @@ pr62836 remain silhouettes against the sun in all six digital grades
 and both film runs. There is insufficient subject evidence for extra
 automatic fill. At native resolution the five Balance edits added no
 peak or black pixels at either depth across 120,616,224 pixels.
+
+## Varying the light and the crop
+
+    python app/tests/color/light_fields.py ../input ../lit-a --app ../reference/app --ids hp049 mp014 mp096 mp058 vp140 dp007 dp086 dp087 mp057 mp043 vp003 --images
+    python app/tests/color/light_fields.py ../input ../lit-b --ids hp049 mp014 mp096 mp058 vp140 dp007 dp086 dp087 mp057 mp043 vp003 --images
+
+Use the same checks without --images and replace --ids and its arguments
+with --split raw scene sensor mobile daylight cube formats shade open_shade
+series midday variety community for the full development RAW run. Choose a
+different --style to test another of the six directions. An empty case set
+means fewer than 100 protected or surrounding pixels, not a zero error.
+
+After an editor-sized decode, the test applies a known linear RGB gain
+field, normalized on neutral grey, on a 512-pixel preview. Cool and warm
+fields vary with luminance. Side light is spatially independent of the
+meter. Object changes only low-confidence background pixels below the
+top 36%. The four 2% crops keep the compared pixels at their original
+scale. All use the actual renderer, re-evaluating its confidence maps,
+at 80% with no manual edits. The unperturbed confidence map only selects
+measurement positions and the background-only stimulus. Check input
+digests and counts match for each variant before comparing mean Lab a*b*
+distance and absolute L* change from the unperturbed **graded** image.
+
+The 11 selected cases produced 88 measurements on 4549be2. In the order
+cool, warm, side and object the mean a*b* distances were 5.25, 3.15,
+2.16 and 0.13. A candidate using only the high-confidence area
+helped six cold scenes substantially but made the cool variant on mp096
+worse by 0.69 and the right crop worse by 0.66. Inspect that frame even
+if aggregate error decreases. These are consistency checks with a known
+perturbation. They do not establish the correct appearance of the photo.

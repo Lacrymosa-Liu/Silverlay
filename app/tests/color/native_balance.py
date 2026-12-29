@@ -62,12 +62,12 @@ def measure(args, row):
                 endpoints={depth: endpoints(before, after, depth) for depth in (8, 16)})
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description, configure):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("sources", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--app", type=Path, default=APP)
-    parser.add_argument("--detail", action="store_true", help="Include the independent detail pass")
+    configure(parser)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--split", nargs="+", help="One or more splits from sources.csv")
     group.add_argument("--ids", nargs="+", help="Specific IDs from sources.csv")
@@ -84,6 +84,14 @@ def main():
     sys.path.insert(0, str(args.app.resolve()))
     cv2.setNumThreads(1)
     args.out.mkdir(parents=True)
+    return args, rows
+
+
+def main():
+    def configure(parser):
+        parser.add_argument("--detail", action="store_true", help="Include the independent detail pass")
+
+    args, rows = arguments(__doc__, configure)
     for row in rows:
         report = measure(args, row)
         target = args.out / (row["id"] + ".json")
