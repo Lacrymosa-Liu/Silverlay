@@ -94,3 +94,29 @@ def test_full_resolution_intersection_requires_an_independent_arm(monkeypatch, s
     monkeypatch.setattr(stray_tips, 'crossings', lambda *a: ())
     first = stray_auto.apply(doc, src, face(), 100)
     assert abs(first[core]-clean[core]).mean() > .9*before
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_permitted_tail_must_exit_into_open_background_at_same_contrast(sign):
+    y, x = np.indices((106, 160), np.float32)
+    arc = 45.+.0018*(x-48.)**2
+    guide = np.column_stack([x[0, 15:60], arc[0, 15:60]])
+    peak = sign*np.exp(-.5*((y-arc)/.8)**2)
+    gray = 136.-12.*peak
+    line = stray_lines.profile(gray, guide, sign)
+    assert line is not None
+    allowed = x >= 15.
+    bg = np.full_like(gray, 235, np.uint8)
+
+    def tails(g, field=bg, seeds=(line,)):
+        return list(stray_tips.tails(g, allowed, field, 300., seeds, lambda: None))
+
+    [found] = tails(gray)
+    np.testing.assert_array_equal(found.points[:6], line.points[-6:])
+    assert found.points[-1, 0] > 110.
+    assert not tails(gray, bg//2)
+    assert not tails(gray-(x >= 60.)*25.*peak)
+    assert not tails(gray, seeds=(line,)*65)
+    allowed[:, 87] = False
+    [stopped] = tails(gray)
+    assert 77. < stopped.points[-1, 0] < 87.

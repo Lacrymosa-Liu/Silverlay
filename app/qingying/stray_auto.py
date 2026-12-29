@@ -278,6 +278,10 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=
         for line, radius in stray_tips.crossings(source, gray, domain, distance, background,
                                                 span, witnesses, checkpoint):
             tips.append(_pack(line, radius))
+    if scale == 1:
+        for line in stray_tips.tails(gray, search, background, span, witnesses, checkpoint):
+            radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
+            tips.append(_pack(line, radius))
     # Only the original anchors qualify otherwise detached segments.
     return np.concatenate(accepted+tips)
 

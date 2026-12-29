@@ -6,10 +6,12 @@ credible exit from the silhouette. It cannot authorise any other segment.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 
-from . import hair_view, stray_backdrop, stray_detail, stray_lines
+from . import hair_view, stray_backdrop, stray_detail, stray_follow, stray_lines
 
 
 def exposed(gray, distance, background, span, xy, sign):
@@ -125,3 +127,43 @@ def crossings(source, gray, domain, distance, background, span, anchors, checkpo
         if stray_backdrop.continues(gray, distance, background, span, q, line.sign, power):
             continue
         yield line, np.clip((.64+line.sigma*2.85+1.18*line.halo)*pixel, 1.55, 4.5)
+
+
+def tails(gray, domain, background, span, anchors, checkpoint):
+    """Continue fading ends in open space without walking back into a curl."""
+    if not 1 <= len(anchors) <= 64:
+        return
+    occupied = np.zeros(gray.shape, np.uint8)
+    curves = [np.rint(line.points).astype(np.int32) for line in anchors]
+    cv2.polylines(occupied, curves, False, 1, 4)
+    for line in anchors:
+        checkpoint()
+        limit = int(min(95., .2*span, len(line.points)+17))
+        paths = stray_follow.follow(gray, domain, line, 1., limit)
+        for direction, q, normal, reliable in paths:
+            if reliable.mean() < .68 or np.linalg.norm(normal[-1]-normal[0]) > .66:
+                continue
+            x, y = np.rint(q).astype(int).T
+            if occupied[y, x].mean() > .58 or np.mean(background[y, x] > 186) < .78:
+                continue
+            seed = line.points[::direction]
+            if np.linalg.norm(q[-1]-seed[0]) < .76*(len(seed)+len(q)):
+                continue
+            strip = stray_lines.sample(gray, q, normal, [-22, -8, -4, 0, 4, 8, 22])
+            lo, _, a, mid, b, _, hi = strip.T
+            level = .5*(a+b)
+            power = np.median(line.sign*(level-mid))
+            room = np.median(level if line.sign > 0 else 255.-level)
+            if (not .42*line.contrast < power < 1.65*line.contrast or
+                    2.5*line.sigma*power > .40*max(43., room)):
+                continue
+            banks = strip[:, [1, 2, 4, 5]]
+            if (np.median(abs(a-b)) > power or
+                    np.median(np.minimum(abs(lo-a), abs(hi-b))) > max(4., .45*power) or
+                    np.median(abs(np.diff(banks, axis=0))) > power/2.2):
+                continue
+            # Overlap one taper length so the common end has no dip.
+            points = np.concatenate([seed[-6:], q])
+            normals = np.concatenate([line.normal[::direction][-6:]*direction, normal])
+            valid = np.r_[line.reliable[::direction][-6:], reliable]
+            yield replace(line, points=points, normal=normals, reliable=valid)
