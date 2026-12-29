@@ -901,3 +901,26 @@ between 06cd218 and 7330b24 with `--sets balance adaptive stack` (1955,
 directions matched exactly. Checking all 1100 px output samples with
 `audit.py BEFORE AFTER --same adaptive --endpoints balance balance_detail balance_auto_cinema balance_auto_studio`
 found no new white or black endpoints at 7330b24 in those four treatments.
+
+### Repeated lighting and open shade
+
+    python app/tests/color/matrix.py ../input ../open --split open_shade --sets balance adaptive stack
+    python app/tests/color/matrix.py ../input ../pairs --split series --sets balance adaptive stack
+
+Both groups use the full 20171106 release of the same Google HDR+
+dataset, under the same photo terms as above. The 24 unmerged DNG
+frames use different bursts from the curated subset. The 20 open_shade
+development files include portraits under trees, a white canopy, an
+overhang and open sky, plus snow, stone and strongly coloured light.
+The other four files are two series. Treat them as correlated captures.
+mp096 and mp014 are patio groups 17 minutes apart. mp057 and mp043 are
+sunset portraits about 4 minutes apart. Their crops and poses differ.
+
+Rendered 360 frames with the 7330b24 colour code. In the patio series
+Balance chose shadows 18.8 on the wide view and 54.0 on the closer one.
+The high confidence face sample went from L* 7.7 to 10.5 in the wide
+composition, and 9.8 to 17.6 in the closer composition. The corresponding
+sunset changes were 17.7 to 26.3 and 20.3 to 28.7. The brightest 15%
+of foreground pixels in mp096 were darker than those in mp014, despite
+similar broad outdoor highlights. Check shadow detail and noise directly
+before treating a near-black subject like the other backlit portraits.

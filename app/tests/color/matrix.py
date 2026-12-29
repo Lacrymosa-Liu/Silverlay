@@ -34,7 +34,8 @@ def arguments(*, charts=False):
     else:
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
                                               "chart", "proof", "mobile", "daylight", "mobile_check",
-                                              "cube", "formats", "shade", "shade_check"), default="dev")
+                                              "cube", "formats", "shade", "shade_check",
+                                              "open_shade", "series"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
                                                           "adaptive", "film_meter", "finish", "stack", "bracket"),
                             default=["balance", "film", "reference"])
