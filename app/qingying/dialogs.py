@@ -53,6 +53,70 @@ class Panel(QDialog):
         row.addWidget(self.ok)
 
 
+class SelectionPreview(QWidget):
+    """Identify the source and targets using the gallery's local thumbnails."""
+    def __init__(self,editor,*,reference=False):
+        super().__init__()
+        self.editor=editor
+        self.paths=editor.selected_paths()
+        self.master=editor.current_path
+        self.reference=None
+        row=QHBoxLayout(self)
+        row.setContentsMargins(0,0,0,0)
+        row.setSpacing(5)
+        self.frames=[]
+        for _ in range(5):
+            frame=label("…","selectionPhoto")
+            frame.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            frame.setFixedSize(52,54)
+            self.frames.append(frame)
+            row.addWidget(frame)
+        self.title=label("","cardTitle")
+        self.note=label("","count")
+        text=QVBoxLayout()
+        text.setSpacing(3)
+        text.addWidget(self.title)
+        text.addWidget(self.note)
+        row.insertLayout(1,text,1)
+        self.more=label("","count")
+        row.addWidget(self.more)
+        editor.thumbs.changed.connect(self.refresh)
+        self.select(reference)
+
+    def select(self,reference):
+        if self.reference==reference:
+            return
+        self.reference=reference
+        master=self.master if reference else None
+        targets=[p for p in self.paths if p!=master]
+        name="主图   "+Path(master).name if master else f"已选 {len(targets)} 张"
+        self.title.setText(self.title.fontMetrics().elidedText(name,Qt.TextElideMode.ElideMiddle,193))
+        self.title.setToolTip(master or name)
+        self.note.setText(f"主图不变   →   处理 {len(targets)} 张" if master else "逐张分析，保留各自的构图和笔迹")
+        self.more.setVisible(len(targets)>4)
+        self.more.setText(f"+{len(targets)-4}")
+        self.visible_paths={}
+        for i,frame in enumerate(self.frames):
+            path=master if i==0 else targets[i-1] if i<=len(targets) else None
+            frame.setVisible(bool(path))
+            if path:
+                frame.setToolTip(path)
+                frame.setAccessibleName(("主图 " if not i else "目标 ")+Path(path).name)
+                self.visible_paths[path]=frame
+                self.refresh(path)
+
+    def refresh(self,path):
+        frame=self.visible_paths.get(path)
+        if frame is None:
+            return
+        pix=self.editor.thumbs.get(path)
+        if pix is not None:
+            frame.setPixmap(pix.scaled(50,52,Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation))
+        else:
+            frame.setText("×" if path in self.editor.thumbs.errors else "…")
+
+
 class Groups(Panel):
     def __init__(self,owner,purpose="sync",count=0):
         from . import preset_options
@@ -61,10 +125,13 @@ class Groups(Panel):
         # actual editor's photo, active person and history.
         self.editor=owner if hasattr(owner,"params") else owner.owner
         title={"sync":"同步参数","save":"保存预设","people":"同步到照片中的所有人"}[purpose]
-        note=(f"从 {Path(self.editor.current_path).name} 同步至 {count} 张目标照片。"
-              if purpose=="sync" else "人物定位、人物方案、裁剪和手动笔迹保留在各自照片中。")
-        super().__init__(owner,title,note,536)
-        self.body.setSpacing(9)
+        note="" if purpose=="sync" else "人物定位、人物方案、裁剪和手动笔迹保留在各自照片中。"
+        super().__init__(owner,title,note,574)
+        self.body.setContentsMargins(22,15,22,14)
+        self.body.setSpacing(6)
+        if purpose=="sync":
+            self.selection=SelectionPreview(self.editor,reference=True)
+            self.body.addWidget(self.selection)
         self.name=QLineEdit()
         self.name.setObjectName("field")
         if purpose=="save":
@@ -82,7 +149,7 @@ class Groups(Panel):
         self.mode.setAccessibleName("人像参数传递方式")
         self.direction.setAccessibleName("智能适配方向")
         row.addWidget(self.direction,1)
-        self.fixed_note=label("复制保存的数值。人像可切换智能适配。","count")
+        self.fixed_note=label("按主图数值覆盖所选分组。" if purpose=="sync" else "保存所选分组的当前数值。","count")
         row.addWidget(self.fixed_note,1)
         self.body.addLayout(row)
         self.info=label("","accent")
@@ -95,7 +162,7 @@ class Groups(Panel):
         self.checks={}
         grid=self.grid=QGridLayout()
         grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(3)
+        grid.setVerticalSpacing(1)
         self.body.addLayout(grid)
         selected=sync.DEFAULT_GROUPS if purpose!="people" else ("skin","body","features")
         for key,(text,_) in sync.GROUPS.items():
@@ -127,7 +194,13 @@ class Groups(Panel):
         self.quick=button("只选光色",self.choose_scope)
         if purpose!="people":
             row.addWidget(self.quick)
+            self.film_only=button("只选胶片",lambda:self.choose(["film"]))
+            self.face_only=button("只选人像",lambda:self.choose(sync.FACE_GROUPS))
+            row.addWidget(self.film_only)
+            row.addWidget(self.face_only)
         row.addStretch()
+        self.group_count=label("","accent")
+        row.addWidget(self.group_count)
         self.body.addLayout(row)
         self.everyone=QCheckBox("逐人套用至所有已检测人物")
         self.everyone.setStyleSheet("QCheckBox{background:transparent;}")
@@ -170,6 +243,9 @@ class Groups(Panel):
         self.fixed_note.setVisible(not self.adaptive)
         self.info.setVisible(self.adaptive)
         self.quick.setText("只选人像" if self.adaptive else "只选光色")
+        if self.purpose!="people":
+            self.film_only.setVisible(not self.adaptive)
+            self.face_only.setVisible(not self.adaptive)
         for widget in (*self.checks.values(),self.person_title,self.fixed_title):
             self.grid.removeWidget(widget)
         self.person_title.setVisible(self.adaptive)
@@ -216,6 +292,7 @@ class Groups(Panel):
             return
         from . import adaptive_preset as adaptive
         selected=self.groups()
+        self.group_count.setText(f"已选 {len(selected)} 组")
         people=sync.FACE_GROUPS.intersection(selected)
         enabled=bool(people) if self.adaptive else bool(selected)
         self.ok.setEnabled(enabled and (self.purpose!="save" or bool(self.name.text().strip())))
@@ -249,6 +326,9 @@ class Groups(Panel):
                 self.tip.setText("保留眉眼、鼻唇与额头。嘴部或下颌被遮挡时保留原比例。")
             else:
                 self.tip.setText("保留各自的人物方案。未定位时跳过人像，遮挡时保留原比例。")
+        elif self.purpose=="sync" and selected==["film"]:
+            self.tip.setText("仅传递胶片与冲印设置，目标的滤镜、LUT 和人像精修保留。" if self.editor.params["film_enabled"]
+                             else "主图未启用胶片。同步后会关闭目标照片的胶片效果。")
         else:
             self.tip.setText("目标人物的关键点和局部笔迹不变，未定位时跳过人像项。人像风格会拆分为实际参数。")
         self.relative.setVisible(bool(changes or amounts))
@@ -268,8 +348,11 @@ class AutoPanel(Panel):
     def __init__(self,owner,n):
         from . import beauty,treatments
         from .ui import Adjustment
-        super().__init__(owner,"批量精修",f"已选 {n} 张，每张独立分析。保留各自拍摄位置、构图和手动笔迹。",510)
-        self.body.setSpacing(7)
+        super().__init__(owner,"批量精修","",574)
+        self.body.setSpacing(9)
+        self.selection=SelectionPreview(owner)
+        self.body.addWidget(self.selection)
+        self.count=n
         options=owner._choices()
         form=QGridLayout()
         form.setHorizontalSpacing(10)
@@ -295,9 +378,9 @@ class AutoPanel(Panel):
         form.addWidget(self.subject,2,1,1,3)
         form.setColumnStretch(1,1)
         form.setColumnStretch(3,1)
-        self.amount=Adjustment("整体力度",0,100)
-        self.shape=Adjustment("塑形力度",0,100)
-        self.paint=Adjustment("妆容浓度",0,100)
+        self.amount=Adjustment("整体力度",0,100,inline=True)
+        self.shape=Adjustment("塑形力度",0,100,inline=True)
+        self.paint=Adjustment("妆容浓度",0,100,inline=True)
         for w,reference in ((self.amount,owner.balanced_strength),(self.shape,owner.auto_shape),(self.paint,owner.auto_paint)):
             w.reset_value=reference.reset_value
             w.set_value(reference.number.value())
@@ -326,7 +409,7 @@ class AutoPanel(Panel):
         row.addWidget(master)
         row.addStretch()
         self.body.addLayout(row)
-        self.follow_amount=Adjustment("光色匹配力度",0,100)
+        self.follow_amount=Adjustment("匹配力度",0,100,inline=True)
         self.follow_amount.reset_value=82
         self.follow_amount.set_value(82)
         self.body.addWidget(self.follow_amount)
@@ -358,7 +441,9 @@ class AutoPanel(Panel):
         if not self.follow.isEnabled():
             self.follow.setChecked(False)
         self.follow_amount.setVisible(self.follow.isChecked())
-        self.ok.setText(f"保留主图，处理其余 {len(self.follow_targets)} 张" if self.follow.isChecked() else "开始处理")
+        self.selection.select(self.follow.isChecked())
+        self.ok.setText(f"处理 {len(self.follow_targets) if self.follow.isChecked() else self.count} 张")
+        self.ok.setAccessibleName(self.ok.text())
         self.subject.setEnabled(commercial and face)
         self.look.setEnabled(commercial and face)
         self.form.setEnabled(commercial and face)

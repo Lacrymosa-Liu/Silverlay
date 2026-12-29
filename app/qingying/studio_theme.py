@@ -106,6 +106,12 @@ QLabel#hint {font-size:11px;color:#9b9ea8;}
 QLabel#count {font-size:12px;color:#b8bac3;}
 QLabel#accent {color:#B5C1FF;font-size:12px;}
 QLabel#cardTitle {font-size:13px; color:#eeeef0;}
+QLabel#selectionPhoto {background:#121316; border:1px solid #34363D; border-radius:3px;}
+QDialog QCheckBox {background:transparent;}
+QDialog QCheckBox:disabled,QDialog QComboBox:disabled {color:#838793;}
+QDialog QDoubleSpinBox {background:#191A1F;border:1px solid #3A3C44;border-radius:4px;padding:1px 5px;color:#DCDFE9;}
+QDialog QDoubleSpinBox:focus {border-color:#A0B0FF;}
+QDialog QDoubleSpinBox:disabled {color:#838793;}
 QPushButton {padding:5px 10px; border-radius:5px; border:1px solid #383a40; color:#d7d9de;}
 QPushButton#primary {background:#9BAEFF; border-radius:5px; padding:7px 15px; color:#13192C; font-weight:600;letter-spacing:0;}
 QPushButton#primary:hover {background:#B2C0FF;}
