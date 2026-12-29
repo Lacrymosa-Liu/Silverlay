@@ -12,10 +12,11 @@ import cv2
 import numpy as np
 
 from . import (hair_masks, hair_view as view, stray_detail, stray_follow,
-               stray_lines, stray_restore, stray_textile)
+               stray_lines, stray_restore, stray_textile, stray_wisp)
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
+_TEMPLE, _TEMPLE_BANK = 5, 6
 
 
 class _NoSegmentation(Exception):
@@ -75,8 +76,15 @@ def _allowed(source, fr, face, others):
     bare = (hair < 68) & (accessory < 30) & (fabric < 16)
     material = np.zeros_like(guard)
     material[bare & (skin > 145) & (top | cheek)] = _FACE
+    # A weak boundary sample may corroborate the colour of a bank, never
+    # start a trace or receive ink. The outer temple needs a nearby,
+    # independent forehead strand before any new centre is usable.
+    temple = ((ax >= .46) & (ax < .55) & (yy < -.16) & (yy > -.64) &
+              (dist < .13) & (accessory < 30) & (fabric < 16))
+    material[temple & (skin > 120) & (hair < 86)] = _TEMPLE_BANK
+    material[temple & bare & (skin > 145)] = _TEMPLE
     # A shadow can briefly lower skin probability. This band cannot start
-    # or extend a trace by itself. Only a verified two-ended bridge may use it.
+    # a trace. Only a verified two-ended bridge can authorise edits in it.
     material[bare & below & (body > 150) & (body > hair*2.5)] = _POSSIBLE_BODY
     material[bare & below & (body > 187)] = _BODY
     # A thin blond tip is often mixed with a dark garment in the low
@@ -210,21 +218,72 @@ def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
     return _stroke(line, material, size, rgb, kind, True, pixel)
 
 
-def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False):
+def _wisps(window, masks, size, rgb, gray):
+    kind = window.kind
+    if kind not in (_FACE, _BODY) or not window.native:
+        return
+    material, xx, yy, dist = masks
+    pixel = float(window.step.mean())
+    permit = window.classes == kind
+    # A shadow can be evidence of a line continuing, but the body stroke
+    # will be trimmed back to an uninterrupted stretch of certain skin.
+    permit |= window.classes == (_TEMPLE if kind == _FACE else _POSSIBLE_BODY)
+    for line in stray_wisp.nearby(window, permit):
+        q = line.points
+        y, x = np.rint(q).astype(int).T[::-1]
+        if dist[y, x].min() > .15:
+            continue
+        v = yy[y, x]
+        vertical = np.mean(abs(v[5:]-v[:-5]))*size/(5*pixel)
+        if kind == _FACE:
+            if v.mean() < .05:
+                if vertical < .58 or _within_fringe(gray, line, size):
+                    continue
+            elif v.mean() < .16 or vertical < .50:
+                continue
+        elif (abs(xx[y, x].mean()) < .30 and vertical < .50) or (
+                vertical < .45 and line.contrast < 9.):
+            continue
+        colors = stray_lines.sample(rgb, q, line.normal, [-2.15*pixel, 0., 2.15*pixel])
+        change = line.sign*(.5*(colors[:, 0]+colors[:, 2])-colors[:, 1])*255.
+        channels = np.median(change, axis=0)
+        if channels.min() < .35*line.contrast or np.ptp(channels) > .38*line.contrast:
+            continue
+        path = _stroke(line, material, size, rgb, kind, True, pixel, trim=True, wisp=True)
+        if path is not None:
+            yield path
+
+
+def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False, wisp=False):
     q, contrast = line.points, line.contrast
     radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))*pixel
+    temple = wisp and kind == _FACE
+    if wisp:
+        # A full-size brush on a thin, low-contrast peak removes adjacent
+        # pores. Reserve more space for halos on high-contrast filaments.
+        visible = np.clip((contrast-20.)/30., 0., 1.)
+        radius = float(max(1.85, 2.4*line.sigma+.5*visible))*pixel
     step = max(3.8*pixel, radius+pixel)
     limit = np.array(material.shape[::-1])-1
     left = np.clip(np.rint(q+step*line.normal).astype(int), 0, limit)
     right = np.clip(np.rint(q-step*line.normal).astype(int), 0, limit)
-    banks = ((material[left[:, 1], left[:, 0]] == kind) &
-             (material[right[:, 1], right[:, 0]] == kind))
+
+    def valid(points):
+        codes = material[points[:, 1], points[:, 0]]
+        if temple:
+            return (codes == kind) | (codes == _TEMPLE) | (codes == _TEMPLE_BANK)
+        return codes == kind
+
+    banks = valid(left) & valid(right)
     reliable = line.reliable
     if trim:
         # A bundle can cover one bank at the root. Require an uninterrupted
         # exposed part and taper inside it, never into the obscured region.
         x, y = np.rint(q).astype(int).T
-        ok = np.flatnonzero(banks & (material[y, x] == kind))
+        same = material[y, x] == kind
+        if temple:
+            same |= material[y, x] == _TEMPLE
+        ok = np.flatnonzero(banks & same)
         ok = max(np.split(ok, np.flatnonzero(np.diff(ok) > 1)+1), key=len)
         if len(ok) < max(16, .64*len(q)):
             return
@@ -240,7 +299,10 @@ def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False):
     # inside the same material. Never use the coarse segmentation as ink.
     trust = cv2.GaussianBlur(reliable.astype(np.float32)[:, None], (1, 17), 3.).ravel()
     distance = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])
-    fade = view.smooth((distance+1.)/max(4., min(.15*len(q), .017*size/pixel)))
+    taper = max(4., min(.15*len(q), .017*size/pixel))
+    if wisp:
+        taper = max(2.6, min(taper, .105*len(q)))
+    fade = view.smooth((distance+1.)/taper)
     weight = (fade*banks*(.83+.17*trust)).astype(np.float32)
     return _Path(q, weight, radius, line.sign, kind, anchored)
 
@@ -355,7 +417,7 @@ def _measure(source, face, others):
     rgb = fr.photo(source)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
     paths, anchors, evidence, tips = [], [], {}, []
-    domain = (material > 0) & (material != _POSSIBLE_BODY)
+    domain = (material >= _FACE) & (material <= _CLOTH)
     cloth = material == _CLOTH
     textile = []
     main = max(31., fr.unit*.05)
@@ -389,17 +451,36 @@ def _measure(source, face, others):
     extra = tips if len(tips) <= 24 else []
     if not active and not extra:
         return
-    found = stray_detail.companions(source, fr, material, anchors, gray, garment=_CLOTH)
-    for kind, line, pixel, distance in found:
-        path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
-        if path is not None:
-            extra.append(path)
-            evidence[id(path)] = line, pixel
+    wisps = []
+    for window in stray_detail.windows(source, fr, material, anchors, gray):
+        for kind, line, pixel, distance in stray_detail.neighbours(window, garment=_CLOTH):
+            path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
+            if path is not None:
+                extra.append(path)
+                evidence[id(path)] = line, pixel
+        wisps.extend(_wisps(window, masks, fr.unit, rgb, gray))
     if extra:
         distinct = tuple(stray_detail.distinct(extra, material.shape))
         active += distinct
         count += len(distinct)
     active += tuple(_follow(active, evidence, masks, fr.unit, rgb, gray))
+    if len(wisps) > 24:
+        wisps.clear()
+    additions = tuple(stray_detail.distinct(wisps, material.shape, existing=active))
+    active += additions
+    count += len(additions)
+    # Open only a donor corridor around verified temple runs, after all
+    # tracking. A bank alone never grants permission to edit or to extend.
+    for path in additions:
+        if path.material != _FACE:
+            continue
+        q = np.rint(path.points).astype(np.int32)
+        x, y = q.T
+        if not np.any(material[y, x] == _TEMPLE):
+            continue
+        corridor = np.zeros_like(material)
+        cv2.polylines(corridor, [q], False, 1, math.ceil(path.radius*5.))
+        material[(material == _TEMPLE) & (corridor > 0)] = _FACE
     material.flags.writeable = False
     return fr, material, active, count
 

@@ -31,30 +31,38 @@ def _directions():
 _DIRECTIONS = tuple(_directions())
 
 
-def _peaks(gray, domain):
-    """One signed response per normal, located by a local parabolic fit."""
+def _peaks(gray, domain, fine_sign=None):
+    """One signed response per normal, located by a local parabolic fit.
+
+    A secondary pass near a known strand can use tight banks without the
+    initial isotropic blur. Only a true peak with the witnessed polarity
+    can then win the orientation, even beside a stronger sloping edge.
+    """
     width = gray.shape[1]
     y, x = np.nonzero(domain[6:-6, 6:-6])
     if not len(x):
         return
     x, y = x.astype(np.int32) + 6, y.astype(np.int32) + 6
     sites = y * width + x
-    base = cv2.GaussianBlur(gray, (5, 5), .56)
+    fine = fine_sign is not None
+    base = gray if fine else cv2.GaussianBlur(gray, (5, 5), .56)
+    bank = 2.25 if fine else 3.2
     noise = cv2.blur(abs(gray - cv2.GaussianBlur(gray, (7, 7), 1.15)), (19, 19))
     best = np.maximum(2., noise[y, x] * 1.83 + .42)
     strength = np.zeros(len(sites), np.float32)
     nx, ny, offset = (np.zeros_like(strength) for _ in range(3))
     for kernel, u, v in _DIRECTIONS:
         avg = cv2.filter2D(base, -1, kernel).ravel()
-        d = round(3.2*u) + width*round(3.2*v)
+        d = round(bank*u) + width*round(bank*v)
         left, right = avg[sites-d], avg[sites+d]
         center = avg[sites]
         contrast = .5*(left+right) - center
-        score = abs(contrast) - .25*abs(left-right)
+        score = (fine_sign*contrast if fine else abs(contrast)) - .25*abs(left-right)
         idx = np.flatnonzero(score > best)
         if not len(idx):
             continue
-        best[idx] = score[idx]
+        if not fine:
+            best[idx] = score[idx]
         p = sites[idx]
         j, k = round(u), round(v)
         step = j + width*k
@@ -63,6 +71,8 @@ def _peaks(gray, domain):
         hi = (avg[p+step] - center[idx])*sign
         peak = (lo >= 0.) & (hi > 0.)
         chosen = idx[peak]
+        if fine:
+            best[chosen] = score[chosen]
         nx[chosen], ny[chosen] = u, v
         offset[chosen] = .5*(lo[peak]-hi[peak])/(lo[peak]+hi[peak])*(j*u+k*v)
         strength[chosen] = score[chosen]*sign[peak]
@@ -231,7 +241,7 @@ def trace(gray, domain, min_length):
         yield xy, sign
 
 
-def measured_traces(gray, domain, min_length):
+def measured_traces(gray, domain, min_length, *, fine_sign=None):
     """Report the largest qualifying length for independent downstream gates.
 
     A resampled path may contain interpolated gaps. Its length alone cannot
@@ -240,7 +250,9 @@ def measured_traces(gray, domain, min_length):
     """
     if min(gray.shape) <= 12:
         return
-    peaks = _peaks(gray, domain)
+    if fine_sign is not None and fine_sign not in (-1., 1.):
+        raise ValueError("Expected a dark or bright witness")
+    peaks = _peaks(gray, domain, fine_sign)
     if peaks is None:
         return
     points = np.column_stack((peaks[2], peaks[3], peaks[6]))

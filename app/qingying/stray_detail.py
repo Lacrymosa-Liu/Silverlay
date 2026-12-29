@@ -5,7 +5,7 @@ lead the search out of a material or start a chain into a nearby texture.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -74,6 +74,27 @@ def _relation(line, points, normals, domain, reach):
         return float(d[i])
 
 
+@dataclass(frozen=True)
+class Window:
+    gray: np.ndarray
+    classes: np.ndarray
+    origin: np.ndarray
+    step: np.ndarray
+    size: float
+    kind: int
+    sign: float
+    points: np.ndarray
+    normals: np.ndarray
+    native: bool
+
+    def mapped(self, line):
+        return replace(line, points=(line.points+.5)*self.step+self.origin-.5)
+
+    def relation(self, line, domain):
+        reach = float(np.clip(.060*self.size, 15., 48.))
+        return _relation(line, self.points, self.normals, domain, reach)
+
+
 def _scales(source, fr, gray, anchors):
     remaining = 2_400_000
     for local, origin, step, kind, sign, seeds in _windows(fr, anchors):
@@ -81,13 +102,14 @@ def _scales(source, fr, gray, anchors):
             continue
         remaining -= local.width*local.height
         raw = cv2.cvtColor(local.photo(source), cv2.COLOR_RGB2GRAY)*255.
-        yield raw, origin, step, local.unit, kind, sign, seeds
+        yield raw, origin, step, local.unit, kind, sign, seeds, True
         if step.mean() < .94:
             # Integrate over a slightly wider support, on the *same* grid
             # used by the main analysis, for weak ridges broken by noise.
             a, b = np.floor(origin).astype(int)
             c, d = np.ceil(origin+step*[local.width, local.height]).astype(int)
-            yield gray[b:d, a:c], np.float32([a, b]), np.ones(2, np.float32), fr.unit, kind, sign, seeds
+            yield (gray[b:d, a:c], np.float32([a, b]), np.ones(2, np.float32),
+                   fr.unit, kind, sign, seeds, False)
 
 
 def _profiles(raw, xy, sign, textile):
@@ -101,49 +123,61 @@ def _profiles(raw, xy, sign, textile):
             yield compact
 
 
-def companions(source, fr, material, anchors, gray, *, finer_only=False, garment=None,
-               checkpoint=lambda: None):
-    """Yield the original profile and its mapping to the analysis frame."""
+def windows(source, fr, material, anchors, gray, *, finer_only=False, checkpoint=lambda: None):
+    """Read and map each camera window once for all supported scales."""
     if not 1 <= len(anchors) <= 24:
         return
-    for raw, origin, step, size, kind, sign, seeds in _scales(source, fr, gray, anchors):
+    for raw, origin, step, size, kind, sign, seeds, native in _scales(source, fr, gray, anchors):
         if finer_only and step.mean() >= .94:
             continue
         checkpoint()
         x, y = (np.minimum(bound-1, ((np.arange(n)+.5)*s+a).astype(int))
                 for n, bound, s, a in zip(raw.shape[::-1], material.shape[::-1], step, origin))
-        domain = material[np.ix_(y, x)] == kind
+        classes = material[np.ix_(y, x)]
         points = (np.concatenate([p.points for p in seeds])+.5-origin)/step-.5
         normals = np.concatenate([p.normal for p in seeds])
         stride = max(1, len(points)//900)
-        points, normals = points[::stride], normals[::stride]
-        reach = float(np.clip(.060*size, 15., 48.))
-        for xy, polarity in stray_lines.trace(raw, domain, 19.):
-            if sign != polarity:
+        yield Window(raw, classes, origin, step, size, kind, sign,
+                     points[::stride], normals[::stride], native)
+
+
+def neighbours(window, *, garment=None):
+    domain = window.classes == window.kind
+    for xy, polarity in stray_lines.trace(window.gray, domain, 19.):
+        if window.sign != polarity:
+            continue
+        for line in _profiles(window.gray, xy, polarity, garment == window.kind):
+            if (line.contrast < 4.8 or line.sigma > 1.5 or
+                    line.skew > .56*line.contrast or line.grain > 3.5):
                 continue
-            for line in _profiles(raw, xy, sign, garment == kind):
-                if (line.contrast < 4.8 or line.sigma > 1.5 or
-                        line.skew > .56*line.contrast or line.grain > 3.5):
-                    continue
-                distance = _relation(line, points, normals, domain, reach)
-                if distance is None:
-                    continue
-                mapped = (line.points+.5)*step+origin-.5
-                yield kind, replace(line, points=mapped), float(step.mean()), distance
+            distance = window.relation(line, domain)
+            if distance is not None:
+                yield window.kind, window.mapped(line), float(window.step.mean()), distance
 
 
-def distinct(paths, shape):
-    """Keep the longer of two observations of a strand at different scales."""
-    if len(paths) < 2:
+def companions(source, fr, material, anchors, gray, *, finer_only=False, garment=None,
+               checkpoint=lambda: None):
+    """Yield the original profile and its mapping to the analysis frame."""
+    for window in windows(source, fr, material, anchors, gray,
+                          finer_only=finer_only, checkpoint=checkpoint):
+        yield from neighbours(window, garment=garment)
+
+
+def distinct(paths, shape, *, existing=()):
+    """Keep earlier confirmed paths, then prefer the longer observation."""
+    if not paths:
+        return
+    if len(paths) < 2 and not existing:
         yield from paths
         return
     drawn = np.zeros(shape, np.uint8)
     planes = {}
-    for path in sorted(paths, key=lambda p: np.ptp(p.points, axis=0).max(), reverse=True):
+    ordered = sorted(paths, key=lambda p: np.ptp(p.points, axis=0).max(), reverse=True)
+    for i, path in enumerate((*existing, *ordered)):
         key = path.material, path.sign
         flag = planes.setdefault(key, 1 << len(planes))
         q = np.rint(path.points).astype(np.int32)
-        if np.mean((drawn[q[:, 1], q[:, 0]] & flag) > 0) > .70:
+        if i >= len(existing) and np.mean((drawn[q[:, 1], q[:, 0]] & flag) > 0) > .70:
             continue
         x, y = q.min(0)-2
         a, b = q.max(0)+3
@@ -152,4 +186,5 @@ def distinct(paths, shape):
         local = q-np.int32([max(0, x), max(0, y)])
         cv2.polylines(mark, [local], False, flag, 2)
         region |= mark
-        yield path
+        if i >= len(existing):
+            yield path

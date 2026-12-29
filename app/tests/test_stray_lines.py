@@ -72,3 +72,35 @@ def test_step_noise_flat_and_tiny_regions_supply_no_curve():
     for gray in [clean + 30*step, clean+grain, np.ones_like(clean), clean[:10]]:
         assert not _detect(gray)
     assert not _detect(clean, np.zeros(clean.shape, bool))
+
+
+@pytest.mark.parametrize('angle', [0., 13., 45., 81., 121., 164.])
+@pytest.mark.parametrize('sign', [1., -1.])
+def test_narrow_signed_window_does_not_follow_the_opposite_slope(angle, sign):
+    y, x = np.indices((171, 186), np.float32)
+    a = np.deg2rad(angle)
+    u = (x-93.)*np.cos(a)+(y-85.)*np.sin(a)
+    t = -(x-93.)*np.sin(a)+(y-85.)*np.cos(a)
+    d = u-.002*t*t
+    base = 96.+.04*x+.03*y+28.*(1.+np.tanh((d-5.)/1.65))
+    grain = np.random.default_rng(2029).normal(0., 1.15, x.shape)
+    image = np.float32(base+grain-sign*9.*np.exp(-.5*(d/.64)**2)*(abs(t) < 23.))
+    domain = abs(t) < 26.
+
+    def longest(expected):
+        counts = []
+        for q, s, _ in stray_lines.measured_traces(image, domain, 19., fine_sign=expected):
+            assert s == expected
+            i, j = np.rint(q).astype(int).T
+            assert domain[j, i].all()
+            counts.append(np.sum((abs(d[j, i]) < 1.) & (abs(t[j, i]) < 21.)))
+        return max(counts, default=0)
+
+    assert longest(sign) >= 38
+    assert longest(-sign) < 6
+
+
+def test_narrow_search_requires_known_polarity():
+    field = np.ones((48, 48), np.float32)
+    with pytest.raises(ValueError):
+        list(stray_lines.measured_traces(field, field > 0, 19., fine_sign=0.))
