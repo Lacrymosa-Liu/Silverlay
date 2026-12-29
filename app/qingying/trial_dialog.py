@@ -58,6 +58,7 @@ class Card(QWidget):
         self.view.setAccessibleName("查看人物或整张照片")
         self.view.setFixedWidth(103)
         self.view.currentIndexChanged.connect(self.show_photo)
+        self.view.activated.connect(self.choose_view)
         header.addWidget(self.view)
         layout.addLayout(header)
         self.canvas=SplitPreview()
@@ -92,6 +93,7 @@ class Card(QWidget):
         self.shape.edited.connect(self.change_shape)
         self.shape.reset.connect(self.reset_shape)
         layout.addWidget(self.shape)
+        dialog.editor.thumbs.changed.connect(self.waiting_frame)
 
     def present(self,item):
         if self.item is not None:
@@ -179,11 +181,11 @@ class Card(QWidget):
     def reset(self):
         self.proof=self.previous=None
         self.canvas.set_pair(None)
-        self.pending("等待试修…")
         self.view.setEnabled(False)
         self.look.setText("")
         self.note.setText("")
         self.note.setToolTip("")
+        self.pending("等待试修…")
         self.enabled()
 
     def key(self):
@@ -203,7 +205,8 @@ class Card(QWidget):
         report=value.reports[self.view.currentData() or 0] if key else None
         can_shape=bool(report and report.get("measurements",{}).get("shape_ok"))
         self.protect.setEnabled(allowed and can_shape)
-        self.view.setEnabled(bool(self.proof and self.proof.regions and self.view.count()>1))
+        self.view.setVisible(self.keep.isChecked())
+        self.view.setEnabled(bool(self.keep.isChecked() and self.proof and self.proof.regions and self.view.count()>1))
         auto=self.sheet.plan.automatic
         form,amount=auto.get("face_preset","follow"),auto.get("shape",0)
         protect=False
@@ -228,7 +231,26 @@ class Card(QWidget):
 
     def pending(self,message):
         self.canvas.setToolTip(message if self.keep.isChecked() else "跳过本张")
+        if self.item and self.keep.isChecked() and not (self.previous or self.proof):
+            self.waiting_frame(self.item.path)
         self.canvas.update()
+
+    def waiting_frame(self,path):
+        # Keep a waiting photograph identifiable. Gallery thumbnails never
+        # become proof images and cannot make an item eligible for approval.
+        if (self.sheet.closed or not self.item or path!=self.item.path or self.previous
+                or self.proof or not self.keep.isChecked() or self.sheet.reference_error
+                or path in self.sheet.plan.errors):
+            return
+        pix=self.sheet.editor.thumbs.get(path)
+        if pix is not None:
+            self.canvas.set_pair(pix.toImage())
+            self.look.setText(self.canvas.toolTip())
+            self.note.setText("图库缩略图 · 试修完成后可对照")
+
+    def choose_view(self,*_):
+        if self.view.currentData() is not None:
+            self.sheet.review_all.setChecked(False)
 
     def error(self,message):
         self.proof=self.previous=None
@@ -248,7 +270,10 @@ class Card(QWidget):
         self.view.clear()
         for i,box in enumerate(value.regions):
             if box:
-                self.view.addItem("主角" if not i else f"人物 {i+1}",i)
+                name="主角" if not i else f"人物 {i+1}"
+                if len(value.regions)>1:
+                    name+=f" / {len(value.regions)}" if i else f" 1 / {len(value.regions)}"
+                self.view.addItem(name,i)
         self.view.addItem("整张",None)
         if self.resume_view is not None:
             was_full=self.resume_view==""
@@ -281,7 +306,7 @@ class Card(QWidget):
         self.note.setToolTip("\n".join(notes))
         self.note.setText(notes[0]+"\n"+(notes[1] if len(notes)>1 else ""))
         before,after=self.proof.before,self.proof.after
-        if i is not None:
+        if i is not None and not self.sheet.review_all.isChecked():
             from .direction_ui import _cropped
             left,top,right,bottom=self.proof.regions[i]
             region={"bbox":(left,top,right-left,bottom-top)}
@@ -330,6 +355,10 @@ class TrialDialog(QDialog):
             tag.setToolTip(Path(master.path).name)
             header.addWidget(tag)
         header.addStretch()
+        self.review_all=QCheckBox("整张联看")
+        self.review_all.setToolTip("一起查看整张构图，取消后回到各自选择的人物。人物设置仍按照片上方的选择生效。")
+        self.review_all.toggled.connect(self.show_frames)
+        header.addWidget(self.review_all)
         self.split=QCheckBox("分屏")
         self.split.setChecked(True)
         self.split.toggled.connect(self.toggle)
@@ -364,6 +393,13 @@ class TrialDialog(QDialog):
         self.summary.setMinimumWidth(0)
         self.summary.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         pager.addWidget(self.summary,1)
+        self.revisit=button("前往检查",lambda:self.page.setValue(self.issue_page),style="normal")
+        pager.addWidget(self.revisit)
+        self.reviewed_only=QCheckBox("仅处理已试修")
+        self.reviewed_only.setToolTip("只处理试修完成且已勾选的照片。其余照片的编辑和图库选区保持不变。")
+        self.reviewed_only.setVisible(self.page.maximum()>1)
+        self.reviewed_only.toggled.connect(self.refresh)
+        pager.addWidget(self.reviewed_only)
         self.exit=button("返回设置",self.reject,tip="放弃本次试修中的逐张改动，返回整组设置")
         self.apply=button("处理",self.accept,style="primary")
         pager.addWidget(self.exit)
@@ -387,6 +423,11 @@ class TrialDialog(QDialog):
         for c in self.cards:
             c.canvas.set_split(on)
         self.refresh()
+
+    def show_frames(self,*_):
+        for card in self.cards:
+            if card.item and card.proof:
+                card.show_photo()
 
     def original(self,on):
         self.held=on
@@ -421,13 +462,16 @@ class TrialDialog(QDialog):
         self.refresh()
         QTimer.singleShot(0,self.render_next)
 
-    def refresh(self):
+    def refresh(self,*_):
         total=len(self.plan.items)-len(self.plan.excluded)
         count=len(self.plan.approved())
-        self.apply.setText(f"处理 {total} 张")
+        selected=count if self.reviewed_only.isChecked() else total
+        self.apply.setText(f"处理 {selected} 张")
+        self.apply.setAccessibleName(self.apply.text())
         unchecked=self.plan.unready()
-        self.apply.setEnabled(total>0 and not self.reference_error and not unchecked and
+        self.apply.setEnabled(selected>0 and not self.reference_error and not unchecked and
                               (not self.master or "reference" in self.options) and not any(self.needs()))
+        self.issue_page=0
         if self.reference_error:
             message="主图无法读取，返回检查"
         elif self.master and "reference" not in self.options:
@@ -436,15 +480,20 @@ class TrialDialog(QDialog):
             message="至少保留一张"
         elif unchecked:
             n=next(i for i,row in enumerate(self.plan.items) if row.path in unchecked)
-            message=f"请检查第 {n//self.columns+1} 页的试修"
+            self.issue_page=n//self.columns+1
+            message=f"请检查第 {self.issue_page} 页的试修"
+        elif any(self.needs()):
+            message=f"正在试修    ·    已完成 {count} / {total} 张"
         else:
             message=f"已试 {count} / {total} 张"
             if count<total:
-                message+="    ·    其余按整组设置处理"
+                message+=(f"    ·    跳过未试修的 {total-count} 张" if self.reviewed_only.isChecked()
+                          else "    ·    其余按整组设置处理")
             else:
                 message+="    ·    左为应用前，右为试修" if self.split.isChecked() else "    ·    当前为试修效果"
         self.summary.setText(message)
         self.summary.setToolTip(self.reference_error or message)
+        self.revisit.setVisible(bool(self.issue_page and self.issue_page!=self.page.value()))
 
     def render_next(self):
         if self.closed or self.job or self.reference_error:
@@ -507,5 +556,8 @@ class TrialDialog(QDialog):
         if not self.apply.isEnabled():
             return
         self.result_items=self.plan.selection()
-        self.result_options={**self.options,"approved":self.plan.approved()}
+        approved=self.plan.approved()
+        if self.reviewed_only.isChecked():
+            self.result_items=[item for item in self.result_items if item.path in approved]
+        self.result_options={**self.options,"approved":approved}
         super().accept()

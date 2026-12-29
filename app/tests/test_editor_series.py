@@ -336,3 +336,102 @@ def test_reviewed_job_copies_update_the_right_queue_rows(app, studio, paths):
     assert queue.detail.toPlainText() == warning.message
     queue.hide()
     assert not errors
+
+
+def trial_sheet(w, paths):
+    from qingying.trial_dialog import TrialDialog
+
+    panel = AutoPanel(w, len(paths))
+    options = panel.options_value()
+    everyone = options.pop("all_people")
+    sheet = TrialDialog(panel, w.job_items(paths), dict(automatic=options, all_people=everyone))
+    sheet.show()
+    return sheet
+
+
+def test_gallery_placeholders_cannot_approve_unseen_photos_and_skips_are_local(
+        app, studio, paths, monkeypatch):
+    from threading import Event
+    from qingying import trial
+
+    w, errors = studio
+    open_set(app, w, paths)
+    wait_for(app, lambda: all(w.thumbs.get(p) is not None for p in paths))
+    gate = Event()
+    started = Event()
+    original = trial.proof
+
+    def delayed(*args, **kwargs):
+        started.set()
+        assert gate.wait(8)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(trial, "proof", delayed)
+    sheet = trial_sheet(w, paths)
+    try:
+        wait_for(app, started.is_set)
+        assert "正在试修" in sheet.summary.text()
+        assert not sheet.apply.isEnabled() and not sheet.plan.approved()
+        for card in sheet.cards:
+            assert card.canvas.before is not None and card.canvas.after is None
+            assert "缩略图" in card.note.text() and not card.view.isEnabled()
+        click(app, sheet.reviewed_only)
+        assert not sheet.apply.isEnabled()
+        gate.set()
+        wait_for(app, sheet.apply.isEnabled)
+        assert len(sheet.plan.approved()) == sheet.columns and sheet.page.maximum() > 1
+        before = sheet.cards[0].canvas.after
+        w.thumbs.changed.emit(paths[0])
+        assert sheet.cards[0].canvas.after is before
+        click(app, sheet.cards[0].keep)
+        assert not sheet.cards[0].view.isVisible() and not sheet.cards[0].canvas.can_drag
+        assert f"{sheet.columns-1} 张" in sheet.apply.text()
+        assert "跳过未试修" in sheet.summary.text()
+        click(app, sheet.apply)
+        assert [item.path for item in sheet.result_items] == paths[1:sheet.columns]
+        assert set(sheet.result_options["approved"]) == set(paths[1:sheet.columns])
+        assert set(w.selected_paths()) == set(paths) and not w.edited
+    finally:
+        gate.set()
+        sheet.close()
+        sheet.parent().deleteLater()
+    assert not errors
+
+
+def test_contact_sheet_overview_keeps_the_selected_sitter_and_can_jump_to_an_issue(
+        app, studio, paths):
+    from dataclasses import replace
+
+    w, errors = studio
+    open_set(app, w, paths)
+    sheet = trial_sheet(w, paths)
+    try:
+        wait_for(app, sheet.apply.isEnabled)
+        card = sheet.cards[0]
+        proof = card.proof
+        # Deterministic framing for two review regions on a synthetic photo.
+        grouped = replace(proof, regions=((.1, .2, .3, .4), (.7, .1, .9, .3)),
+                          identities=("first", "second"), reports=(proof.reports[0],)*2)
+        card.display(grouped)
+        assert "1 / 2" in card.view.currentText()
+        card.view.setCurrentIndex(1)
+        assert card.key() == "second" and card.canvas.after.width() < proof.after.width()
+        click(app, sheet.review_all)
+        assert card.key() == "second" and card.canvas.after.size() == proof.after.size()
+        click(app, sheet.review_all)
+        assert card.key() == "second" and card.canvas.after.width() < proof.after.width()
+        sheet.plan.fail(sheet.plan.items[-1], "测试不可用的原片")
+        sheet.refresh()
+        assert sheet.revisit.isVisible() and not sheet.apply.isEnabled()
+        click(app, sheet.revisit)
+        assert sheet.page.value() == sheet.page.maximum()
+        failed = next(c for c in sheet.cards if c.item and c.item.path == paths[-1])
+        assert "不可用" in failed.note.text() and not failed.canvas.before
+        click(app, failed.keep)
+        wait_for(app, sheet.apply.isEnabled)
+        assert paths[-1] in sheet.plan.excluded and not sheet.revisit.isVisible()
+        assert not w.edited
+    finally:
+        sheet.close()
+        sheet.parent().deleteLater()
+    assert not errors
