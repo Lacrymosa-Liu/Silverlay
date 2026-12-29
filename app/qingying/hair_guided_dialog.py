@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QHBoxLayout,
                               QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
@@ -127,6 +127,8 @@ class GuideView(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
+        if self.width()*self.devicePixelRatioF() < self.w:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.drawPixmap(self.rect(), self.pixmap)
         if self.overlays:
             sx, sy = self.width()/self.w, self.height()/self.h
@@ -152,12 +154,17 @@ class GuidedHairDialog(QDialog):
         self._reviewed = False
         self._guide = None
         self._after = None
-        self.resize(1040, 820)
+        area = (parent or self).screen().availableGeometry()
+        self.resize(min(1040, area.width()-24), min(820, area.height()-48))
         root = QVBoxLayout(self)
-        title = QLabel('先描一小段，再检查，最后只确认这一笔')
-        title.setStyleSheet('font-size:18px;font-weight:600;')
-        root.addWidget(title)
-        note = QLabel('这是当前配方的修补前画面（原图坐标，未变形）。蓝线是你的粗描，黄线只是建议；红色为保护区。\n软件可能把雀斑或浅色边缘认错。看过实际修补预览后，才可确认；取消不会改图。')
+        if self.height() < 600:
+            root.setContentsMargins(12, 9, 12, 9)
+            root.setSpacing(6)
+        else:
+            title = QLabel('先描一小段，再检查，最后只确认这一笔')
+            title.setStyleSheet('font-size:18px;font-weight:600;')
+            root.addWidget(title)
+        note = QLabel('蓝线为手绘路径，黄线为修补建议，红色为保护区。在变形前的原图坐标上预览。\n确认前请检查雀斑和浅色边缘，取消不会改图。')
         note.setWordWrap(True)
         root.addWidget(note)
         controls = QHBoxLayout()
@@ -186,6 +193,9 @@ class GuidedHairDialog(QDialog):
         self._before_pixmap = self.view.pixmap
         self._after_pixmap = None
         self.scroll.setWidget(self.view)
+        self._centre_timer = QTimer(self)
+        self._centre_timer.setSingleShot(True)
+        self._centre_timer.timeout.connect(self._centre_detail)
         root.addWidget(self.scroll, 1)
         self.status = QLabel('在照片上按住左键，沿一小段细发描线。可放大后用滚动条移动。')
         self.status.setObjectName('guidedStatus')
@@ -203,6 +213,12 @@ class GuidedHairDialog(QDialog):
         self.confirm_button.setObjectName('guidedConfirm')
         self.cancel_button = QPushButton('取消 · 不修改')
         self.cancel_button.setObjectName('guidedCancel')
+        self.setStyleSheet("""
+            QPushButton#guidedPreview:enabled {background:#333D60; color:#DDE3FF;}
+            QPushButton#guidedPreview:hover:enabled {background:#43507A;}
+            QPushButton#guidedConfirm:enabled {background:#9BAEFF; color:#13192C;}
+            QPushButton#guidedConfirm:hover:enabled {background:#B2C0FF;}
+        """)
         for b in (self.original_button, self.after_button, self.preview_button, self.confirm_button, self.cancel_button, self.redraw_button):
             b.setAutoDefault(False)
             b.setDefault(False)
@@ -339,18 +355,47 @@ class GuidedHairDialog(QDialog):
         super().keyPressEvent(event)
 
     def _zoom_changed(self, index=None):
+        self._centre_timer.stop()
         if self.view.drawing:
             self.clear()
+        viewport = self.scroll.viewport()
+        dpr = self.view.devicePixelRatioF()
         if self.zoom.currentIndex() == 0:
-            size = self.scroll.viewport().size()
+            size = self.scroll.maximumViewportSize()
             scale = min(1., max(1, size.width()-4)/self.view.w, max(1, size.height()-4)/self.view.h)
+            self.view.set_scale(scale)
+            return
+        # Zoom around the current stroke, or the viewport centre before drawing.
+        # A 100% inspection maps a source pixel to one device pixel.
+        if self.view.guide:
+            x, y = self.view.guide[len(self.view.guide)//2]
+            u, v = (x+.5)/self.view.w, (y+.5)/self.view.h
         else:
-            scale = (1., 2.)[self.zoom.currentIndex()-1]
+            point = self.view.mapFrom(viewport, viewport.rect().center())
+            u, v = (point.x()+.5)/self.view.width(), (point.y()+.5)/self.view.height()
+        scale = (1., 2.)[self.zoom.currentIndex()-1]/dpr
+        self._anchor = u, v
         self.view.set_scale(scale)
+        self._centre_detail()
+        # A scrollbar newly appearing on one axis also resizes the other.
+        self._centre_timer.start(0)
+
+    def _centre_detail(self):
+        if self.view.drawing:
+            return
+        u, v = self._anchor
+        centre = self.scroll.viewport().rect().center()
+        self.scroll.horizontalScrollBar().setValue(round(u*self.view.width()-.5)-centre.x())
+        self.scroll.verticalScrollBar().setValue(round(v*self.view.height()-.5)-centre.y())
 
     def showEvent(self, event):
         super().showEvent(event)
         self._zoom_changed()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange and hasattr(self, 'view'):
+            self._zoom_changed()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -1013,6 +1013,71 @@ def test_secondary_windows_fit_a_doubled_1080p_display(studio, tmp_path, monkeyp
     assert w.signature() == signature and w.history_index == 0
 
 
+@pytest.mark.parametrize("width,height,dpr", [(1097, 523, 1.75), (960, 452, 2.), (900, 420, 2.)])
+def test_detail_review_dialogs_fit_and_map_back_to_source_pixels(studio, monkeypatch, width, height, dpr):
+    from types import SimpleNamespace
+
+    import numpy as np
+    from PySide6.QtCore import QPoint, QRect
+    from qingying.hair_candidate_dialog import HairCandidateDialog
+    from qingying.hair_guided_dialog import GuidedHairDialog
+
+    w = studio
+    w.resize(width, height)
+    area = QRect(0, 0, width, height+48)
+    monkeypatch.setattr(w, "screen", lambda: SimpleNamespace(availableGeometry=lambda: area))
+    rgb = np.zeros((1501, 1003, 3), np.float32)
+    dialog = HairCandidateDialog(rgb, parent=w)
+    try:
+        dialog.show()
+        QTest.qWait(40)
+        assert dialog.width() <= width and dialog.height() <= height
+        for widget in (dialog.apply_button, dialog.items, dialog.view, dialog.detail, dialog.strength):
+            fully_visible(widget)
+        monkeypatch.setattr(dialog, "devicePixelRatioF", lambda: dpr)
+        # QLabel.pixmap() asks the real monitor for its own DPR on readback.
+        painted = []
+        monkeypatch.setattr(dialog.view, "setPixmap", painted.append)
+        dialog.show_image(rgb)
+        pix = painted[-1]
+        assert pix.width() == round(dialog.view.width()*dpr) and pix.devicePixelRatio() == dpr
+        boxes = []
+        monkeypatch.setattr(dialog, "_detect_pixels", boxes.append)
+        dialog.detect((0, 0, dialog.view.width(), dialog.view.height()))
+        assert boxes == [(0, 0, 1003, 1501)]
+    finally:
+        dialog.reject()
+
+    session = SimpleNamespace(before=rgb, guard=None, alpha=None, clear=lambda: None)
+    guide = GuidedHairDialog(session, w)
+    try:
+        monkeypatch.setattr(guide.view, "devicePixelRatioF", lambda: dpr)
+        guide.show()
+        QTest.qWait(40)
+        assert guide.width() <= width and guide.height() <= height
+        for widget in (guide.zoom, guide.radius, guide.cancel_button, guide.confirm_button, guide.preview_button):
+            fully_visible(widget)
+        a = QPoint(guide.view.width()//2, guide.view.height()//3)
+        b = a + QPoint(8, 8)
+        QTest.mousePress(guide.view, Qt.MouseButton.LeftButton, pos=a)
+        QTest.mouseRelease(guide.view, Qt.MouseButton.LeftButton, pos=b)
+        assert guide.preview_button.isEnabled() and not guide.confirm_button.isEnabled()
+        _, y = guide.view.guide[-1]
+        for index in (1, 2):
+            guide.zoom.setCurrentIndex(index)
+            QTest.qWait(30)
+            assert guide.view.height() == round(1501*(index/dpr))
+            viewport = guide.scroll.viewport()
+            point = guide.view.mapFrom(viewport, viewport.rect().center())
+            assert abs(guide.view.source_point(point)[1]-y) <= 1.1
+        guide.zoom.setCurrentIndex(0)
+        QTest.qWait(30)
+        assert not guide.scroll.verticalScrollBar().maximum()
+        assert not guide.confirm_button.isEnabled() and not guide.confirmed
+    finally:
+        guide.reject()
+
+
 def drag_event(target, kind, x, *, fine=False):
     """Qt mouse events with modifier transitions motionless at the same pixel."""
     from PySide6.QtCore import QPointF

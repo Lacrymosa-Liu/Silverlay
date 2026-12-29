@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QSlider, QVBoxLayout, QWidget)
 
-from . import theme
+from . import studio_theme, theme
 from .hair import apply_hair_cleanup
 from .hair_candidates import propose_strokes
 
@@ -64,12 +64,15 @@ class RegionView(QLabel):
             painter.end()
 
 
-def _pixmap(rgb, width, height):
+def _pixmap(rgb, width, height, dpr):
+    width, height = max(1, round(width*dpr)), max(1, round(height*dpr))
     interpolation = cv2.INTER_AREA if width < rgb.shape[1] else cv2.INTER_CUBIC
     frame = cv2.resize(rgb, (width, height), interpolation=interpolation)
     a = np.uint8(np.clip(frame, 0., 1.)*255.+.5)
-    return QPixmap.fromImage(QImage(a.data, width, height, a.strides[0],
-                                    QImage.Format.Format_RGB888).copy())
+    image = QPixmap.fromImage(QImage(a.data, width, height, a.strides[0],
+                                     QImage.Format.Format_RGB888).copy())
+    image.setDevicePixelRatio(dpr)
+    return image
 
 
 def _label(text, name="muted"):
@@ -110,14 +113,14 @@ class HairCandidateDialog(QDialog):
     def __init__(self, rgb, alpha=None, parent=None, protected=None):
         super().__init__(parent)
         self.setWindowTitle("Silverlay · 碎发候选")
-        self.setStyleSheet(theme.STYLE + f"""
+        self.setStyleSheet(studio_theme.STYLE + f"""
             QFrame#well {{ background:{theme.CANVAS}; border:1px solid {theme.LINE}; border-radius:9px; }}
             QListWidget#strands {{ background:{theme.PANEL}; border-radius:9px; padding:5px; }}
             QListWidget#strands::item {{ padding:10px 6px; }}
             QListWidget#strands::indicator {{ width:16px; height:16px; border-radius:4px; }}
             QListWidget#strands::indicator:unchecked {{ background:{theme.INK}; border:1px solid #65656E; }}
-            QListWidget#strands::indicator:checked {{ background:#69E0BE; border:1px solid #69E0BE; }}
-            QLabel#mainHeading {{ font-size:20px; font-weight:700; }}
+            QListWidget#strands::indicator:checked {{ background:{theme.ACCENT}; border:1px solid {theme.ACCENT}; }}
+            QLabel#mainHeading {{ font-size:16px; font-weight:600; }}
             QLabel#hairLevel {{ color:{theme.ACCENT_SOFT}; font-size:13px; font-weight:600; }}
             QLabel#hairStatus {{ color:{theme.TEXT_2}; font-size:12px; }}
             QPushButton#primary:disabled {{ background:{theme.RAISED}; color:{theme.TEXT_4}; }}
@@ -131,9 +134,12 @@ class HairCandidateDialog(QDialog):
         h, w = self.rgb.shape[:2]
         width = min(1180, max(1010, parent.width()-64)) if parent else 1160
         height = min(644, max(584, parent.height()-96)) if parent else 636
+        area = (parent or self).screen().availableGeometry()
+        width, height = min(width, area.width()-24), min(height, area.height()-48)
+        compact = width < 1010 or height < 584
         self.setFixedSize(width, height)
-        pane = (width-327)//2
-        photo_height = height-188
+        pane = (width-(286 if compact else 327))//2
+        photo_height = height-(165 if compact else 198)
         self.scale = min(1., (pane-2)/w, (photo_height-2)/h)
         self.view = RegionView()
         self.view.region.connect(self.detect)
@@ -149,18 +155,21 @@ class HairCandidateDialog(QDialog):
         self.items.currentRowChanged.connect(self._focus)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.setSpacing(11)
+        if compact:
+            layout.setContentsMargins(12, 9, 12, 9)
+        else:
+            layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(6 if compact else 11)
         title = QHBoxLayout()
         header = _label("碎发候选", "mainHeading")
         title.addWidget(header)
         title.addSpacing(10)
-        title.addWidget(_label("在原片预览上框选，逐条检查后再应用。已有调整会在主画布叠加。"))
+        title.addWidget(_label("在原片上框选，逐条预览后应用。已有调整会在主画布叠加。"))
         title.addStretch()
-        title.addWidget(_label(f"实验功能   /   CPU     ·     {w} × {h}"))
+        title.addWidget(_label(f"实验功能   ·   {w} × {h}"))
         layout.addLayout(title)
         row = QHBoxLayout()
-        row.setSpacing(14)
+        row.setSpacing(10 if compact else 14)
         layout.addLayout(row, 1)
         self.region_status = _label("拖动框选")
         self.zoom = _label("局部放大")
@@ -178,7 +187,7 @@ class HairCandidateDialog(QDialog):
                                                   ("细节对比", self.zoom),
                                                   ("选择发丝", self.count))):
             panel = QVBoxLayout()
-            panel.setSpacing(8)
+            panel.setSpacing(5 if compact else 8)
             row.addLayout(panel, 1 if index == 2 else 0)
             line = QHBoxLayout()
             line.addWidget(_label(caption, "cardTitle"))
@@ -213,7 +222,7 @@ class HairCandidateDialog(QDialog):
             wrap.addWidget(self.detail if index else self.view, 0, Qt.AlignmentFlag.AlignCenter)
             panel.addWidget(well)
             if index == 0:
-                panel.addWidget(_label("重新框选或更换明暗类型，会清空当前勾选。"), 1)
+                panel.addWidget(_label("重选区域或切换明暗会清空勾选。"), 1)
             else:
                 panel.addWidget(mode_ctl, 1)
         controls = QHBoxLayout()
@@ -229,7 +238,8 @@ class HairCandidateDialog(QDialog):
     def _overlay(self, pixmap, rect, detail):
         h, w = self.rgb.shape[:2]
         x0, y0, x1, y1 = rect
-        scale = np.array([pixmap.width()/(x1-x0), pixmap.height()/(y1-y0)])
+        size = pixmap.deviceIndependentSize()
+        scale = np.array([size.width()/(x1-x0), size.height()/(y1-y0)])
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         current = self.items.currentRow()
@@ -258,7 +268,8 @@ class HairCandidateDialog(QDialog):
 
     def show_image(self, rgb, overlay=False):
         h, w = self.rgb.shape[:2]
-        overview = _pixmap(rgb, self.view.width(), self.view.height())
+        dpr = self.devicePixelRatioF()
+        overview = _pixmap(rgb, self.view.width(), self.view.height(), dpr)
         if overlay:
             self._overlay(overview, (0, 0, w, h), False)
         self.view.setPixmap(overview)
@@ -277,14 +288,14 @@ class HairCandidateDialog(QDialog):
             x0, y0 = max(0, round(cx-size/2)), max(0, round(cy-size/2))
             x1, y1 = min(w, x0+size), min(h, y0+size)
             x0, y0 = max(0, x1-size), max(0, y1-size)
-        scale = min(self.detail.width()/(x1-x0), self.detail.height()/(y1-y0), 5.)
+        scale = min(self.detail.width()/(x1-x0), self.detail.height()/(y1-y0), 5./dpr)
         image = _pixmap(rgb[y0:y1, x0:x1], max(1, round((x1-x0)*scale)),
-                        max(1, round((y1-y0)*scale)))
+                        max(1, round((y1-y0)*scale)), dpr)
         if overlay:
             self._overlay(image, (x0, y0, x1, y1), True)
         self.detail.setPixmap(image)
         tag = ("候选", "原片", "修复")[self.mode.checkedId()]
-        self.zoom.setText(f"{tag}   ·   {scale*100:.0f}%")
+        self.zoom.setText(f"{tag}   ·   {scale*dpr*100:.0f}%")
 
     def _polarity(self, _):
         if self._box:
@@ -293,8 +304,10 @@ class HairCandidateDialog(QDialog):
     def detect(self, box):
         h, w = self.rgb.shape[:2]
         x, y, u, v = box
-        rect = (max(0, math.floor(x/self.scale)), max(0, math.floor(y/self.scale)),
-                min(w, math.ceil(u/self.scale)), min(h, math.ceil(v/self.scale)))
+        # Each axis was rounded separately when the source view was laid out.
+        vw, vh = self.view.width(), self.view.height()
+        rect = (max(0, math.floor(x*w/vw)), max(0, math.floor(y*h/vh)),
+                min(w, math.ceil(u*w/vw)), min(h, math.ceil(v*h/vh)))
         self._detect_pixels(rect)
 
     def _detect_pixels(self, box):
