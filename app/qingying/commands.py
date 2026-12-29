@@ -223,6 +223,7 @@ class Commands:
             grid.setHorizontalSpacing(9 if tall else 5)
             self.direction_area.layout().setSpacing(gap)
             self.direction_footer_layout.setSpacing(gap if tall or tiny else 5)
+            self.film_presets_layout.setSpacing(3 if tiny else 6)
         for tile in self.tiles:
             if tile.tile_height!=height:
                 tile.tile_height=height
