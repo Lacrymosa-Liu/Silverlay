@@ -67,3 +67,19 @@ CPU 像素库，MediaPipe 加载 Debian 13 的 libGLESv2。强度 100。
 09、63、64、66、69 无脸。67 的近距离截断脸缺少可靠五官保护，单列不计入五官像素。
 原大检查见 07 砖缝和雀斑有误动，预览还见 56 额纹误动，07 深色衣物上的两条亮丝、50 肩头、80 颈部漏掉，
 50 面颊仅修复部分。07 和 09 的基线重跑还覆盖了原片匹配、无脸和局部对照路径。
+
+## 曲线定位检查
+
+`stray_lines` 在短切线方向积累明暗响应，沿局部法线估计亚像素中心，把相互最匹配的两端连接成有序曲线。
+短缺口两边方向必须相容，长缺口还需同极性证据。最后比较曲线内外的对比度、弯折和纹理起伏。
+实现只用 NumPy 和现有 OpenCV，未增加权重或运行时下载。
+参考 [Steger 的曲线中心定位研究](https://ieeexplore.ieee.org/document/659930/) 和
+[SharpRazor 的不同明暗发丝处理讨论](https://pmc.ncbi.nlm.nih.gov/articles/PMC10234178/)。
+[已有头发分割模型](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20-%20Hair%20Segmentation.pdf)
+和[多类模型](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Multiclass%20Segmentation.pdf)
+的粗概率图适合限定材质和保护范围，原图信号承担单根定位。
+
+从 app 运行 `python -m pytest -q tests/test_stray_lines.py tests/test_stray_auto.py`，27 项通过。
+带颗粒、振幅 7/255 的细弧在两种极性下第 95 百分位纵向偏差均小于 0.5 像素。交叉测试检出两条主线，
+额外的相反极性旁瓣被拒绝。开发片逐段叠线检查中，07 亮丝、44 低反差弧线和 80 颈部均出现连续轨迹，
+10 额头和 50 肩头仍有断点。此阶段只检查定位，不据此判定修复成功。

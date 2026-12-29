@@ -1,0 +1,322 @@
+"""Trace isolated subpixel curves on an ungraded luminance plane.
+
+The ridge polarity is +1 for dark and -1 for bright. It is preserved from
+the first response through linking. A trace is only evidence, never permission
+to edit a pixel. Callers provide the semantic domain and vet the full profile.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+
+def _directions():
+    # A short oriented average integrates a faint line along its tangent
+    # without mixing the two banks of the line. Bilinear weights sum to one.
+    for angle in np.arange(12) * np.pi / 12:
+        c, s = math.cos(angle), math.sin(angle)
+        u, v = 4 + np.arange(-4, 5) * c, 4 + np.arange(-4, 5) * s
+        x, y = np.floor(u).astype(int), np.floor(v).astype(int)
+        fx, fy = u - x, v - y
+        kernel = np.zeros((10, 10), np.float32)
+        for i, wx in enumerate((1 - fx, fx)):
+            for j, wy in enumerate((1 - fy, fy)):
+                np.add.at(kernel, (y + j, x + i), wx * wy / 9)
+        yield kernel[:9, :9].copy(), -s, c
+
+
+_DIRECTIONS = tuple(_directions())
+
+
+def _peaks(gray, domain):
+    """One signed response per normal, located by a local parabolic fit."""
+    width = gray.shape[1]
+    y, x = np.nonzero(domain[6:-6, 6:-6])
+    if not len(x):
+        return
+    x, y = x.astype(np.int32) + 6, y.astype(np.int32) + 6
+    sites = y * width + x
+    base = cv2.GaussianBlur(gray, (5, 5), .56)
+    noise = cv2.blur(abs(gray - cv2.GaussianBlur(gray, (7, 7), 1.15)), (19, 19))
+    best = np.maximum(2., noise[y, x] * 1.83 + .42)
+    strength = np.zeros(len(sites), np.float32)
+    nx, ny, offset = (np.zeros_like(strength) for _ in range(3))
+    for kernel, u, v in _DIRECTIONS:
+        avg = cv2.filter2D(base, -1, kernel).ravel()
+        d = round(3.2*u) + width*round(3.2*v)
+        left, right = avg[sites-d], avg[sites+d]
+        center = avg[sites]
+        contrast = .5*(left+right) - center
+        score = abs(contrast) - .25*abs(left-right)
+        idx = np.flatnonzero(score > best)
+        if not len(idx):
+            continue
+        best[idx] = score[idx]
+        p = sites[idx]
+        j, k = round(u), round(v)
+        step = j + width*k
+        sign = np.sign(contrast[idx])
+        lo = (avg[p-step] - center[idx])*sign
+        hi = (avg[p+step] - center[idx])*sign
+        peak = (lo >= 0.) & (hi > 0.)
+        chosen = idx[peak]
+        nx[chosen], ny[chosen] = u, v
+        offset[chosen] = .5*(lo[peak]-hi[peak])/(lo[peak]+hi[peak])*(j*u+k*v)
+        strength[chosen] = score[chosen]*sign[peak]
+
+    # A nearby orientation may just graze a stronger ridge. Suppress that
+    # duplicate before building links, including along diagonals.
+    plane = np.zeros(gray.size, np.float32)
+    plane[sites] = strength
+    step = np.where(abs(nx) >= abs(ny), 1, width)
+    sign = np.sign(strength)
+    use = np.flatnonzero((abs(strength) > .77*best) &
+                         (plane[sites-step]*sign < abs(strength)) &
+                         (plane[sites+step]*sign <= abs(strength)))
+    # Dense repeating fields are ambiguous. Bound the graph's working set.
+    if not 1 < len(use) <= 200_000:
+        return
+    x, y, nx, ny, z = x[use], y[use], nx[use], ny[use], offset[use]
+    return x, y, x.astype(np.float32)+nx*z, y.astype(np.float32)+ny*z, nx, ny, sign[use]
+
+
+def _pair(links, a, b, cost):
+    """Keep reciprocal best matches only. Each end may have one neighbour."""
+    best = np.full(len(links), np.inf, np.float32)
+    np.minimum.at(best, a, cost)
+    np.minimum.at(best, b, cost)
+    keep = (cost <= best[a]) & (cost <= best[b])
+    a, b = a[keep], b[keep]
+    links[a], links[b] = b, a
+    # Break exact ties symmetrically, including along a flat-topped stripe.
+    paired = np.flatnonzero(links >= 0)
+    links[paired[links[links[paired]] != paired]] = -1
+
+
+def _links(peaks, shape):
+    """Two oriented ends per point. Never flood-fill across a junction."""
+    px, py, x, y, nx, ny, sign = peaks
+    index = np.full(shape, -1, np.int32)
+    index[py, px] = np.arange(len(x))
+    edges = []
+    for j, i in ((0, 1), (1, 0), (1, 1), (1, -1), (2, -1), (2, 1),
+                 (1, 2), (1, -2), (0, 2), (2, 0)):
+        near = index[py+j, px+i]
+        a = np.flatnonzero(near >= 0).astype(np.int32)
+        b = near[a]
+        dx, dy = x[b]-x[a], y[b]-y[a]
+        d = np.hypot(dx, dy)
+        va, vb = nx[a]*dy-ny[a]*dx, nx[b]*dy-ny[b]*dx
+        la, lb = abs(nx[a]*dx+ny[a]*dy), abs(nx[b]*dx+ny[b]*dy)
+        aligned = abs(nx[a]*nx[b]+ny[a]*ny[b])
+        cost = (la+lb)*.58 + 1.15*(1.-aligned) + d*.31
+        good = ((sign[a] == sign[b]) & (aligned > .70) & (d > .3) &
+                (np.maximum(la, lb) < .7*d+.15) & (cost < 1.47))
+        edges.append(((2*a+(va > 0))[good], (2*b+(vb < 0))[good], cost[good]))
+    links = np.full(2*len(x), -1, np.int32)
+    a, b, cost = (np.concatenate(z) for z in zip(*edges))
+    for _ in range(2):
+        free = (links[a] < 0) & (links[b] < 0)
+        _pair(links, a[free], b[free], cost[free])
+    return links
+
+
+def _chains(links):
+    # Following one link enters its neighbour at one end and leaves it at the
+    # opposite end (^ 1). Double the stride to find both ends and point order
+    # in logarithmic passes. Closed loops have no free ends and are discarded.
+    end = np.arange(len(links), dtype=np.int32)
+    active = links >= 0
+    end[active] = links[active] ^ 1
+    distance = active.astype(np.int32)
+    for _ in range(14):
+        distance += distance[end]
+        longer = end[end]
+        if np.array_equal(longer, end):
+            break
+        end = longer
+    first, last = end[::2], end[1::2]
+    length = distance[::2]+distance[1::2]+1
+    keep = np.flatnonzero((length >= 8) & (length < 16384) &
+                          (links[first] < 0) & (links[last] < 0))
+    if not len(keep):
+        return []
+    label = np.maximum(first, last)
+    rank = np.where(first > last, distance[::2], distance[1::2])
+    order = keep[np.lexsort((rank[keep], label[keep]))]
+    return np.split(order, np.flatnonzero(np.diff(label[order]))+1)
+
+
+def _neighbours(x, y, step, width):
+    """Compare only ends in the same or adjacent grid cells."""
+    pitch = math.ceil(width / step)+2
+    cells = (x//step).astype(np.int32)+pitch*(y//step).astype(np.int32)
+    order = np.argsort(cells)
+    keys = cells[order]
+    target = (cells[:, None]+np.int32([0, 1, pitch-1, pitch, pitch+1])).ravel()
+    start = np.searchsorted(keys, target, 'left')
+    counts = np.searchsorted(keys, target, 'right')-start
+    counts[counts > 44] = 0
+    hit = np.repeat(np.arange(len(counts)), counts)
+    offset = np.arange(len(hit))-(np.cumsum(counts)-counts)[hit]
+    left, right = hit//5, order[start[hit]+offset]
+    unique = (left//2 != right//2) & ((left < right) | (hit % 5 != 0))
+    return left[unique], right[unique]
+
+
+def _join(lines, gray, domain, max_gap):
+    if len(lines) < 2:
+        return lines
+    # Project short tangents out from the tips. Curves may meet across a
+    # crossing, but the two tips must face one another on the same path.
+    tips = np.array([q[[0, -1]] for q in lines]).reshape(-1, 3)
+    inner = np.array([q[[min(len(q)-1, 9), max(-len(q), -10)]] for q in lines]).reshape(-1, 3)
+    x, y, sign = tips.T
+    tx, ty = x-inner[:, 0], y-inner[:, 1]
+    size = np.maximum(.001, np.hypot(tx, ty))
+    tx, ty = tx/size, ty/size
+    length = np.repeat([len(q) for q in lines], 2)
+    a, b = _neighbours(x, y, max_gap, gray.shape[1])
+    dx, dy = x[b]-x[a], y[b]-y[a]
+    d = np.hypot(dx, dy)
+    va, vb = tx[a]*dx+ty[a]*dy, -(tx[b]*dx+ty[b]*dy)
+    la, lb = tx[a]*dy-ty[a]*dx, -(tx[b]*dy-ty[b]*dx)
+    aligned = -(tx[a]*tx[b]+ty[a]*ty[b])
+    lateral, turn = abs(la+lb)*.5, abs(la-lb)*.5
+    good = ((sign[a] == sign[b]) & (aligned > .78) & (d <= max_gap) &
+            (np.minimum(va, vb) > .80*d-.9) & (lateral < 1.18+.073*d) &
+            (turn < 1.9+.25*d) & (d < .42*np.maximum(length[a], length[b])+3.))
+    cost = lateral + 1.75*(1.-aligned) + d*.168 + turn*.162
+    a, b, cost, d = (v[good] for v in (a, b, cost, d))
+    # Highly repetitive arrangements can exhaust the signed-short remap
+    # grid. Leave these as separate paths, with no speculative bridges.
+    if not len(a) or len(a) >= 32767:
+        return lines
+    # A short interruption can be another hair. Across a longer gap require
+    # renewed support in the *same* polarity. A veto always breaks the run.
+    u = np.linspace(0., 1., max_gap+1, dtype=np.float32)[1:-1]
+    x0 = x[a, None]*(1.-u) + x[b, None]*u
+    y0 = y[a, None]*(1.-u) + y[b, None]*u
+    valid = np.all(domain[np.rint(y0).astype(int), np.rint(x0).astype(int)], axis=1)
+    nx, ny = (ty[b]-ty[a])*1.7, (tx[a]-tx[b])*1.7
+
+    def sample(off):
+        return cv2.remap(gray, x0+nx[:, None]*off, y0+ny[:, None]*off,
+                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    support = sign[a, None]*(.5*(sample(1.)+sample(-1.))-sample(0.))
+    valid &= (d < 6.5) | ((support.mean(1) > 1.15) & ((support > 1.).mean(1) > .39))
+    links = np.full(len(x), -1, np.int32)
+    _pair(links, a[valid], b[valid], cost[valid])
+    merged = []
+    seen = set()
+    for j in np.flatnonzero(links < 0):
+        if j//2 in seen:
+            continue
+        parts = []
+        while j >= 0 and j//2 not in seen:
+            line = lines[j//2]
+            parts.append(line[::-1] if j % 2 else line)
+            seen.add(j//2)
+            j = links[j ^ 1]
+        merged.append(parts[0] if len(parts) == 1 else np.concatenate(parts))
+    return merged
+
+
+def trace(gray, domain, min_length):
+    """Yield ordered (xy, polarity) in a bounded frame, in 0..255 luma."""
+    if min(gray.shape) <= 12:
+        return
+    peaks = _peaks(gray, domain)
+    if peaks is None:
+        return
+    points = np.column_stack((peaks[2], peaks[3], peaks[6]))
+    groups = _chains(_links(peaks, gray.shape))
+    for line in _join([points[g] for g in groups], gray, domain, 22):
+        if len(line) < .6*min_length:
+            continue
+        chord = np.linalg.norm(line[-1, :2]-line[0, :2])
+        if chord < .63*max(min_length, len(line)):
+            continue
+        # Even a one-pixel protected gap between adjacent sites must not be
+        # treated as permission to continue. Validate the resampled path.
+        q = line[:, :2]
+        distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))]
+        if distance[-1] < min_length or len(line) < .64*distance[-1]:
+            continue
+        along = np.arange(0., distance[-1]+.001)
+        xy = np.column_stack([np.interp(along, distance, axis) for axis in q.T]).astype(np.float32)
+        y, x = np.rint(xy).astype(int).T[::-1]
+        if domain[y, x].all():
+            yield xy, float(line[0, 2])
+
+
+def _smooth(vectors, sigma):
+    kernel = (1, round(sigma*2.8)*2+1)
+    return cv2.GaussianBlur(vectors[:, None], kernel, sigma,
+                            borderType=cv2.BORDER_REPLICATE)[:, 0]
+
+
+def sample(image, points, normal, offsets):
+    """Rectify a narrow strip following the local normal of a curve."""
+    z = np.asarray(offsets, dtype=np.float32)
+    coords = points[:, None, :] + normal[:, None, :]*z[None, :, None]
+    return cv2.remap(image, coords, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+@dataclass(frozen=True)
+class Profile:
+    points: np.ndarray
+    normal: np.ndarray
+    sign: float
+    contrast: float
+    sigma: float
+    signal: float
+    grain: float
+    variation: float
+    skew: float
+    reliable: np.ndarray
+
+
+def profile(gray, xy, sign):
+    """Require a persistent, isolated, narrow peak with two quiet flanks.
+
+    A bright filament often has two apparent dark ridges on its sides (or the
+    reverse). Test the signed response at multiple distances and compare with
+    the texture *outside* the ridge. One-sided contrast must never suffice.
+    """
+    if len(xy) < 20:
+        return
+    normal = _smooth(np.column_stack((-np.gradient(xy[:, 1]), np.gradient(xy[:, 0]))), 4.)
+    normal /= np.maximum(.1, np.linalg.norm(normal, axis=1, keepdims=True))
+    turn = np.linalg.norm(normal[8:] - normal[:-8], axis=1)
+    # Tangents at the ends are one-sided. They can rotate quickly at a
+    # taper, unlike an abrupt turn in the middle of a proposed path.
+    if turn[5:-5].max() > .54 or np.mean(turn > .24) > .16:
+        return
+    q = _smooth(xy, 1.5)
+    strip = sample(gray, q, normal, [-12, -9, -6, -4, -3, -2, -1, 0, 1, 2, 3, 4, 6, 9, 12])
+    left, right = strip[:, 6::-1], strip[:, 8:]
+    excess = sign*(.5*(left+right)-strip[:, 7:8])
+    p1, p2, p3, p4, p6 = np.median(excess[:, :5], axis=0)
+    power = max(p3, p4)
+    if power < 3.6 or p1 < .10*power or p2 < .40*power or p6 > 1.30*power:
+        return
+    slope = abs(left-right)
+    clear = ((excess[:, 3] > .23*power) & (excess[:, 3]-.35*slope[:, 3] > 1.))
+    far = (excess[:, 4] > 1.1) & (slope[:, 4] < max(9., 1.37*power))
+    if (clear.mean() < .80 or far.mean() < .78 or
+            np.mean(excess[:, 3] < .37*power) > .21):
+        return
+    banks = np.stack((left[:, 3:], right[:, 3:]), axis=2)
+    variation = np.median(abs(banks-banks.mean(axis=1, keepdims=True)))
+    grain = np.median(abs(np.diff(banks, axis=0)))
+    signal = np.median(np.minimum(excess[:, 3], excess[:, 4])) / max(1., grain+variation)
+    if signal < 1.95:
+        return
+    sigma = math.sqrt(-.5/math.log(1.-min(.82, p1/power)))
+    return Profile(q, normal, sign, power, sigma, signal, grain, variation,
+                   np.median(slope[:, 3]), clear & far)
