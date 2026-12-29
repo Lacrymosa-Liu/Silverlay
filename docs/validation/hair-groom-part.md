@@ -891,3 +891,32 @@ scale-1 shoulder measure to 3.973. Accounting for the signed correction
 and protecting the footprint reduced that cost, though both scales are
 still slightly above the single-line baseline. All 342 CPU hair tests
 passed including the new group and tile checks.
+
+### Native photograph and entry checks on 58ee3dd
+
+Repeated the four native sets used for 5054aab. Eleven protected locks
+were measurable. The twelfth portrait still had no face detection.
+
+| Silk | ΔL* | Fine | Correlation | Along | Edge | Bright links |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | −.012 | .979 | .996 | .916 | .992 | .998 |
+| 100 | −.024 | .963 | .984 | .847 | .985 | .996 |
+
+These are medians. The fine detail and light bands largely survive, but
+along-lock derivatives are lower than on 5054aab. On dev18/002 the loose
+arc now retains .685 at 50 and .430 at 100. The temple wave on dev18/001
+retains .977 and .927. The broad light on dev18/006 retains .993 and .984.
+The two brown arcs and diagonal on dev29/005 stay near .324, .207 and .093
+at 100. The back curl on dev29/004 still drops to .897. Inspect the
+convergence on challenge8/004 (.511) and the lower silver line on
+challenge8/001 (.681). Both still show a partial interruption in the
+photograph. On curlnative/006 the loops recede (.190 and .197), while the
+upper turn and middle bright strand retain .902 and 1.010. Look for loss
+of local texture at the intersection. The biggest visible change in the
+whole portraits is on the short, overlapping wisps. Some long and very
+dark hairstyles still show little change at fit-to-screen size.
+
+All five desktop checks listed for 5054aab passed again, as did the strong
+combined look on dev18/001, dev29/004 and protected/011 and the medium
+look on dev18/005 and dev29/005. Eight native lustre-only PNG files again
+matched 5054aab byte for byte. These were Linux offscreen CPU checks.
