@@ -111,3 +111,32 @@ def test_streamline_tracing_is_independent_of_eigenvector_sign():
     second = hair._along_bundle(source, mask, 1., sign * tx, sign * ty, coherence, 1., 1.)
     assert np.std(first) > .2
     np.testing.assert_allclose(first, second, atol=1.e-5)
+
+
+@pytest.mark.parametrize("settings", [GROOM, dict(GROOM, hair_lustre=76.)])
+def test_separated_locks_skip_the_empty_interior_and_keep_their_halos(monkeypatch, settings):
+    h, w = 320, 916
+    y, x = np.indices((h, w), dtype=np.float32)
+    light = .26 + .05 * np.sin(.25 * x + .03 * y) + .025 * np.cos(.83 * x)
+    source = np.dstack((light, light * .8, light * .7))
+    matte = np.zeros((h, w), np.uint8)
+    matte[53:235, 92:235] = 255
+    matte[115:269, 695:827] = 235
+    frame = hair_view.Frame(w, h, (0, 0, w, h), w, h, None, None, 485.)
+    support = SimpleNamespace(frame=frame, rect=(0, 0, w, h), ends=None,
+                              matte=matte, progress=np.zeros_like(matte))
+    monkeypatch.setattr(hair, "_support", lambda *args: support)
+    tile = hair._tile
+    sizes = []
+
+    def measured(image, *args):
+        sizes.append(image.shape[0] * image.shape[1])
+        return tile(image, *args)
+
+    monkeypatch.setattr(hair, "_tile", measured)
+    actual = hair.finish(SimpleNamespace(alpha=None), source, {}, settings)
+    assert len(sizes) == 2 and sum(sizes) < h * w * .5
+    np.testing.assert_array_equal(actual[matte == 0], source[matte == 0])
+    expected = tile(source, np.float32(matte) / 255., None, support, settings, 1.)
+    assert np.max(abs(actual - source)) > .002
+    np.testing.assert_allclose(actual, expected, atol=1. / 1024.)

@@ -385,8 +385,19 @@ def _along_bundle(y, mask, scale, tx, ty, coherence, silk, strand):
     data = np.dstack((y * mask, mask))
 
     def blur(sigma):
-        radius = int(np.ceil(3.2 * sigma))
-        band = cv2.GaussianBlur(data, (2 * radius + 1,) * 2, sigma)
+        if sigma < 6.:
+            radius = int(np.ceil(3.2 * sigma))
+            band = cv2.GaussianBlur(data, (2 * radius + 1,) * 2, sigma)
+        else:
+            # Three boxes approximate only the wide surround. A box of
+            # radius r has variance r(r + 1)/3. Mix neighbouring radii
+            # to match the target variance at bounded cost on large files.
+            r = int(sigma - .5)
+            wide = round(1.5 * (sigma**2 - r * (r + 1)) / (r + 1))
+            band = data
+            for i in range(3):
+                size = 2 * (r + (i < wide)) + 1
+                band = cv2.boxFilter(band, -1, (size, size))
         mass = band[..., 1]
         return band[..., 0] / np.maximum(mass, .01), mass
 
@@ -534,25 +545,43 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     if not m.any():
         return rgb
     out=rgb.copy()
-    # Include the nested support of the robust tensor and lock surrounds.
-    pad=round(scale*(42 if values.get("hair_lustre") or values.get("hair_strand") else 26))+4
-    # Broad boxes with fixed halos keep memory independent of frame height.
-    for row in range(0,h,416):
+    groom = bool(values.get("hair_silk") or values.get("hair_strand"))
+    # The robust tensor uses two nested 15.5-unit boxes plus its fine guide.
+    radius = 26
+    if values.get("hair_strand"):
+        radius = 35
+    if values.get("hair_lustre"):
+        radius = 42
+    pad = round(scale * radius) + 4
+    for row in range(0, h, 416):
         checkpoint()
-        stop=min(h,row+416)
-        ymin=max(0,row-pad)
-        ymax=min(h,stop+pad)
-        use=np.flatnonzero(np.any(m[row:stop],axis=0))
+        stop = min(h, row + 416)
+        use = np.flatnonzero(np.any(m[row:stop], axis=0))
         if not len(use):
             continue
-        left,right=max(0,use[0]-pad),min(w,use[-1]+1+pad)
-        for col in range(left,right,1152):
-            checkpoint()
-            last=min(col+1152,right)
-            a,b=max(0,col-pad),min(w,last+pad)
-            sl=np.s_[ymin:ymax,a:b]
-            edited=_tile(src[sl],m[sl].astype(np.float32)/255.,t[sl].astype(np.float32)/255.,d,values,scale)
-            out[area][row:stop,col:last]=edited[row-ymin:stop-ymin,col-a:last-a]
+        # Long locks on opposite sides of a face can be far apart. Split
+        # at gaps wider than both halos, leaving empty pixels untouched.
+        if groom:
+            cuts = np.flatnonzero(np.diff(use) > 2 * pad) + 1
+            spans = [(run[0], run[-1] + 1) for run in np.split(use, cuts)]
+        else:
+            spans = [(max(0, use[0] - pad), min(w, use[-1] + 1 + pad))]
+        for left, right in spans:
+            for col in range(left, right, 1152):
+                checkpoint()
+                last = min(col + 1152, right)
+                x0, y0, x1, y1 = col, row, last, stop
+                if groom:
+                    x, y, dx, dy = cv2.boundingRect(m[row:stop, col:last])
+                    if not dx:
+                        continue
+                    x0, y0 = col + x, row + y
+                    x1, y1 = x0 + dx, y0 + dy
+                a, b = max(0, x0 - pad), max(0, y0 - pad)
+                sl = np.s_[b:min(h, y1 + pad), a:min(w, x1 + pad)]
+                edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
+                               t[sl].astype(np.float32) / 255., d, values, scale)
+                out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
     return out
 
 

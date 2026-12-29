@@ -181,3 +181,26 @@ current-image donors and alpha/forehead protection are tested separately.
 The part, part-flow, grooming, studio, lustre ribbons and alpha gate
 tests passed (83). The new transfer test checks the recessed centre,
 opposite donor preferences and bounded summed opacity.
+
+## Large images
+
+For each 416-row strip, skip gaps between locks wider than the combined
+filter margins. Keep the active region and the context needed by all nested
+filters. Approximate only wide grooming surrounds (σ ≥ 6 px) with three
+variance-matched box filters. The isolated ribbon shader, its sampling
+radius, and the dye-only path keep their original calculations.
+
+In one warmed Linux CPU run on `native4`, mean render time for groom was
+1.51 s on b899d9a, 2.00 s with curved tracing at 2ea2b90 and 1.27 s after
+this optimisation. This is a local observation with four inputs. Mean
+fine contrast before and after the optimisation was 82.3%, and bundle
+contrast went from 114.3% to 114.4%. All four original and isolated
+lustre RGB8 hashes matched b899d9a. On a separate 24 MP long-hair frame,
+the total groom tile area including overlap fell from 31.14 to 16.70 MP.
+The largest change there from optimising groom was 0.71 of an 8-bit
+code before quantisation. Inspect the fine edge on both sides of the
+face when repeating this comparison.
+
+The 43 grooming, studio and lustre cases passed, including separated
+left and right locks, full-frame versus tiled rendering, alpha protection
+and simultaneous lustre and grooming.
