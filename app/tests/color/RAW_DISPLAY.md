@@ -516,3 +516,18 @@ tags, checks on primaries even with the correct white, as-shot settings
 and a manual decode.
 
 The focused RAW balance, RAW colour and DNG suites passed 89 tests.
+
+### Sync across calibration boundaries
+
+    python app/tests/color/sync_photos.py ../input ../look --ids mp014 hp049 pr61227 6168 w1 --style auto_studio --edge 980 --kelvin 5000
+    python app/tests/color/sync_photos.py ../input ../with-wb --ids mp014 hp049 pr61227 6168 w1 --style auto_studio --edge 980 --kelvin 5000 --include-kelvin
+
+At e55cc4b, the master used manual 5000 K, +0.24 EV and Studio 80.
+Desktop sync and a preset saved through stdio and applied by the batch
+CLI gave exact 16-bit exports in all eight pairs. No exposure was
+transferred. The look-only targets all retained as-shot WB. Adding the
+RAW balance group changed hp049 and pr61227 by 3.51 and 3.97 mean
+RGB levels on a 255 scale. Both used their own camera for 5000 K.
+6168 and w1 reported the expected skip warning, received the grade
+and matched the look-only output exactly. The preset contained only
+the four look fields plus raw_kelvin when explicitly requested.
