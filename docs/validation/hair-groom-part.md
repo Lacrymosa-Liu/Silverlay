@@ -573,3 +573,29 @@ and dark crests. Tests for direction sign and person separation use genuine
 interruptions in their fixtures. Four additional scales check phase, edges
 and light continuity on a curved, irregular specular band at 0/50/100.
 The hair suite passed 304 tests on CPU.
+
+### Wind, backlight and difficult crossings
+
+Ten additional licensed photographs form **wind10**, a development set.
+Use a 1320 px long edge and `--looks silk50,silk,lustre,part`. Cases 006
+and 009 had no detected face. The other eight had identical unedited,
+isolated lustre and isolated fill RGB hashes to b899d9a. None had an
+accepted part. A separate native run of **wind_native5** uses the five
+specified originals with the isolated silk and lock commands above.
+
+* On bdd4cdf, the dark chestnut arc retained 66.0% and 44.6% at 50 and
+  100. The diagonal retained 71.4% and 59.0%. The control strand in the
+  same part of the frame retained 100.7% and 101.3%. At 100 there was
+  still a visible central trace of the arc.
+* The blonde lock in 002 stayed distinct. In the grainy shadow in 003
+  the source had a weak direction estimate and fine RMS fell to 74.7%.
+  A loss of both natural detail and noise can lower that score. The soft
+  black ends in 005 retained 98.5%. The bright rim in 004 had only about
+  43% opaque hair coverage in the marked rectangle. Count it as a boundary
+  failure, separately from retention. Avoid editing the sunglasses.
+* Four extra line checks in **challenge8** describe two failures at
+  native size. At 100, the silver lower and upper crossings retained
+  69.0% and 50.9%. In backlight the oblique strand turns towards an
+  aligned lock. Its annotated convergence retained 95.2%, the upper arc
+  90.7%. Follow the visible path through its turn on both edits. A line
+  that disappears only through its middle can leave conspicuous stubs.
