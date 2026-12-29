@@ -1,6 +1,6 @@
 # Silverlay 0.8.0 Beta 1 · Windows x64
 
-[**下载 0.8.0 Beta 1 安装包**](https://github.com/Lacrymosa-Liu/Silverlay/archive/refs/heads/codex/windows-0.8.0-beta.1.zip) · [English](#english) · [返回首页](../README.md) · [开发环境](BUILD.md)
+[**下载 0.8.0 Beta 1 安装包**](https://github.com/Lacrymosa-Liu/Silverlay/archive/4a5d56456245a4edfcb50f9e3a318f0129e44f69.zip) · [English](#english) · [返回首页](../README.md) · [开发环境](BUILD.md)
 
 ## 安装与升级
 
@@ -18,22 +18,30 @@ GitHub 自动生成的 ZIP 外层目录和压缩信息可能不同。请核对�
 
 Use the folder containing `Install.cmd`. Check the extracted manifest and each listed file. Stop if any comparison fails. GitHub can change the ZIP wrapper without changing the files inside it.
 
-请从[仓库的 0.8 安装页](https://github.com/Lacrymosa-Liu/Silverlay/blob/codex/integration-0.8/docs/INSTALL.md)复制清单 SHA-256，按提示粘贴。请勿从待验证的本地文件中取值。
-Copy the manifest SHA-256 from the [online 0.8 installation page](https://github.com/Lacrymosa-Liu/Silverlay/blob/codex/integration-0.8/docs/INSTALL.md) when prompted. Use the trusted online value.
+[安装包文件清单 · File manifest](https://github.com/Lacrymosa-Liu/Silverlay/blob/4a5d56456245a4edfcb50f9e3a318f0129e44f69/SHA256SUMS.txt) · [构建来源 · Build record](https://github.com/Lacrymosa-Liu/Silverlay/blob/4a5d56456245a4edfcb50f9e3a318f0129e44f69/SILVERLAY-BUILD.json)
+
+| 核验项 · Check | 0.8.0 Beta 1 |
+| --- | --- |
+| 安装包提交 · Windows snapshot | `4a5d56456245a4edfcb50f9e3a318f0129e44f69` |
+| 源码提交 · Source commit | `481ce209a2d4557e7587de06a593a97c5973f692` |
+| 清单文件数 · Files listed | 511 |
+| 清单 SHA-256 · Manifest digest | `14f44e8cfe0255c37083ac6941d93a6a27ce8d3fa0b8aa777477eb6ebb0185fe` |
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $manifest = '.\SHA256SUMS.txt'
-$expected = (Read-Host 'SHA-256 from the online 0.8 installation page').Trim()
+$expected = '14f44e8cfe0255c37083ac6941d93a6a27ce8d3fa0b8aa777477eb6ebb0185fe'
 if ($expected -notmatch '^[0-9a-f]{64}$') { throw 'Invalid SHA-256' }
 if ((Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ne $expected) { throw 'Wrong manifest' }
 $rows = Get-Content -LiteralPath $manifest -Encoding UTF8
+if ($rows.Count -ne 511) { throw 'Incomplete manifest' }
 foreach ($row in $rows) {
     $hash, $path = $row -split '  ', 2
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw $path }
 }
 $build = Get-Content -LiteralPath '.\SILVERLAY-BUILD.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($build.version -ne '0.8.0-beta.1' -or $build.variant -ne 'Windows-x64-Setup') { throw 'Wrong Windows build' }
+if ($build.revision -ne '481ce209a2d4557e7587de06a593a97c5973f692') { throw 'Wrong source commit' }
 "Silverlay $($build.version) verified, $($rows.Count) files"
 ```
 
@@ -51,7 +59,7 @@ if ($build.version -ne '0.8.0-beta.1' -or $build.variant -ne 'Windows-x64-Setup'
 
 ## English
 
-[**Download Silverlay 0.8.0 Beta 1 for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/refs/heads/codex/windows-0.8.0-beta.1.zip) · [English overview](../README.en.md)
+[**Download Silverlay 0.8.0 Beta 1 for Windows x64**](https://github.com/Lacrymosa-Liu/Silverlay/archive/4a5d56456245a4edfcb50f9e3a318f0129e44f69.zip) · [English overview](../README.en.md)
 
 This private, unsigned beta requires repository access and an Internet connection for the initial setup. Editing then works offline. Plan for Windows 10 or 11 x64, Windows PowerShell 5.1, 16 GB RAM and 3 GB of setup space plus your work files.
 
