@@ -177,3 +177,73 @@ masculine looks reduced jaw width by more than 6%. The Natural setting
 produced over 6% jaw change and over 4% mouth change on 36 main faces
 each. This motivates recalibration of automatic geometry independently
 from the surface settings.
+
+### Automatic scene protection
+
+`portrait_boundary` derives a soft travel budget from the original-image
+segmentation proxy, measured face oval, scene structure, frame and known
+neighboring faces. The scene test uses contrast-enhanced line segments with
+background support on both sides, plus local variance measured from the
+background side of broken edges. The idea of evaluating scene straightness
+separately was informed by [Shih, Lai and Liang, SIGGRAPH 2019](https://research.google/pubs/distortion-free-wide-angle-portrait-on-camera-phone/).
+Their application is perspective correction. This implementation uses
+local inverse fields and distance constraints without their optimizer.
+
+The taper grows with requested travel. It bounds the automatic displacement
+by 40% of available clearance before the existing global fold check.
+Independent face, body and manual strokes are added before the original
+full-size painted protection mask and border taper. Paint also reserves
+travel room for automatic edits to avoid a steep step next to a narrow
+stroke. The optional argument does not select the sampler. Historical
+face-only recipes still use the linear sampler and can change at a protected
+boundary. The automatic guard requires a loaded source with its original
+SHA-256. Direct array calls stay unguided by default. If the optional
+segmentation model fails, the face mesh still restricts movement. Body
+guidance requires the segmentation. Coarse segmentation near a silhouette
+can reduce local contour travel. Transparent or very fine structures may
+still require painted protection.
+
+Run this opt-in test from `app/` on a separate set of annotated photographs.
+
+```sh
+python -m pytest -q tests/test_portrait_boundary.py
+python -m tests.portrait_boundary_probe /private/manifest.json /private/segments.json /private/edges --split dev --edge 0
+```
+
+The segments file maps a case ID to a label, measured source line
+endpoints in normalized oriented coordinates, and the verified body
+controls available in that photo. For example, the record below is a
+format example only. Draw the segments on the original before comparing.
+
+```json
+{"example": {"kind": "door", "lines": [[[0.21,0.24],[0.21,0.68]]], "body": ["shoulder_width"]}}
+```
+
+The columns are original, same controls without the automatic guard,
+and protected output. Fixed stress settings are deliberately stronger
+than ordinary automatic suggestions. Use `--modes modern legacy` for
+only face controls. Neither arm uses hand-painted protection. The test
+observes the real safety multiplier and inverse displacement in pixels
+at the same source coordinates immediately before and after that cap.
+It independently inverts the final canvas map to measure face spans,
+shoulder travel, absolute displacement, normal drift, RMS and peak deviation
+from a fitted straight line and inversion error. All edited people besides
+the first are left inactive to measure spill. Sources and crops stay local.
+
+Of 18 additional architectural and group photographs, two were unsupported
+by the source loader and one had no detection. Additional checks included
+an existing portrait in front of very fine striped wallpaper. The first
+two full-resolution combined runs gave these maxima over the annotated
+segments. The shoulder columns measure final, forward displacement.
+
+|Scene and native size|Setting|Unconstrained peak|Protected peak|Shoulders, protected|Final scale|
+|---|---|---:|---:|---:|---:|
+|Boat rail, 951×1275|Normal|8.244 px|0.006 px|6.73 / 7.15 px|1.00|
+|Boat rail, 951×1275|High|13.067 px|0.006 px|9.70 / 10.42 px|1.00|
+|Door, 948×1275|Normal|7.181 px|<0.001 px|6.85 / 7.38 px|1.00|
+|Door, 948×1275|High|11.624 px|<0.001 px|8.40 / 9.56 px|1.00|
+
+At high settings the rail example retained the full 2.253 and 1.858 px
+of inverse alar movement through the safety check. The corresponding
+door values were 2.115 and 2.084 px. Both image sets were exported and
+inspected at native size. The focused tests passed 364 cases.

@@ -2,7 +2,7 @@
 
 All positions refer to the EXIF-oriented source image. Local inverse displacement
 fields are accumulated, bounded, and applied with one RGB/alpha resampling pass.
-The outer image border is fixed. No face recognition or model inference occurs.
+The outer image border is fixed. Optional source guidance is prepared upstream.
 """
 from __future__ import annotations
 
@@ -220,7 +220,8 @@ def _max_difference(array: np.ndarray, axis: int) -> float:
 
 
 def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: dict,
-                   liquify: list | None = None, alpha: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray | None]:
+                   liquify: list | None = None, alpha: np.ndarray | None = None, *,
+                   boundary=None) -> tuple[np.ndarray, np.ndarray | None]:
     """Apply bounded local deformation in display sRGB, preserving source arrays.
 
     The params mapping may contain unrelated renderer parameters. Face settings
@@ -241,7 +242,8 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
     if not isinstance(params, dict):
         raise ValueError("几何参数必须是对象")
     values = {key: _number(params.get(key, 0), 0 if key == "face_slim" else -100, 100, key) for key in FACE_KEYS}
-    fields = _face_fields(face, values, width, height) + _manual_fields(liquify, width, height)
+    automatic = _face_fields(face, values, width, height)
+    fields = automatic + _manual_fields(liquify, width, height)
     if not fields or min(width, height) < 3:
         return rgb.copy(), None if a is None else a.copy()
     if max(width, height) >= 32767:
@@ -256,7 +258,9 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
     dx = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
     dy = np.zeros_like(dx)
     edge_width = max(1.0, min(width, height) * .015)
-    for field, rect in zip(fields, rectangles):
+    for index, (field, rect) in enumerate(zip(fields, rectangles)):
+        if boundary is not None and automatic and index == len(automatic):
+            boundary.for_face(face).constrain(dx, dy, width, height, x0, y0)
         xa, ya, xb, yb = rect
         if xb <= xa or yb <= ya:
             continue
@@ -290,12 +294,9 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
             displacement_y = (delta_u * u[1] + delta_v * v[1]) * weight
         dx[ya-y0:yb-y0, xa-x0:xb-x0] += displacement_x
         dy[ya-y0:yb-y0, xa-x0:xb-x0] += displacement_y
-    # A conservative row-sum gradient bound keeps overlapping settings from
-    # introducing folded/inside-out patches. Also bound absolute displacement.
-    gradient_bound = max(_max_difference(dx, 1) + _max_difference(dx, 0),
-                         _max_difference(dy, 1) + _max_difference(dy, 0))
-    largest = max(float(np.abs(dx).max(initial=0)), float(np.abs(dy).max(initial=0)))
-    attenuation = min(1.0, .80 / max(gradient_bound, 1e-8), min(width, height) * .15 / max(largest, 1e-8))
+    if boundary is not None and automatic and len(fields) == len(automatic):
+        boundary.for_face(face).constrain(dx, dy, width, height, x0, y0)
+    attenuation = _safety_scale(dx, dy, width, height, contour=False)
     dx *= attenuation
     dy *= attenuation
     dx += np.arange(x0, x1, dtype=np.float32)[None, :]
@@ -321,7 +322,7 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
     return np.ascontiguousarray(result, dtype=np.float32), output_alpha
 
 
-# The old renderer above is deliberately unchanged for exact old-recipe replay.
+# The historical linear sampler above remains separate from path strokes.
 def _validate_liquify(liquify, protect=None):
     """One shared strict contract for direct rendering and recipe validation."""
     if liquify is None: liquify=[]
@@ -411,7 +412,7 @@ def _path_samples(points,radius,width,height):
     return np.column_stack([np.interp(at,cum,xy[:,j]) for j in (0,1)])
 
 
-def _add_fields(dx,dy,fields,width,height):
+def _add_fields(dx,dy,fields,width,height,*,top=0):
     # Same local inverse _Field formula as legacy, but without resampling.
     edge_width=max(1.,min(width,height)*.015)
     def strips():
@@ -423,6 +424,7 @@ def _add_fields(dx,dy,fields,width,height):
                 xa, ya, xb, yb = bounds(field, width, height)
             else:
                 xa, ya, xb, yb = _bounds(field, width, height)
+            ya, yb = max(top, ya), min(top + len(dx), yb)
             if xa >= xb or ya >= yb:
                 continue
             for row in range(ya, yb, 256):
@@ -434,8 +436,8 @@ def _add_fields(dx,dy,fields,width,height):
         if field.kind == "contour":
             from .contour import displacement
             du, dv = displacement(field, lu, lv)
-            dx[ya:yb, xa:xb] += du * u[0] + dv * v[0]
-            dy[ya:yb, xa:xb] += du * u[1] + dv * v[1]
+            dx[ya-top:yb-top, xa:xb] += du * u[0] + dv * v[0]
+            dy[ya-top:yb-top, xa:xb] += du * u[1] + dv * v[1]
             continue
         rad=np.sqrt((lu/field.radii[0])**2+(lv/field.radii[1])**2)
         t=np.clip((rad-field.inner)/(1-field.inner),0,1);w=1-t*t*(3-2*t)
@@ -457,7 +459,23 @@ def _add_fields(dx,dy,fields,width,height):
                 c=math.cos(field.values[0]);s=math.sin(field.values[0])
                 du=lu*(c-1)+lv*s;dv=-lu*s+lv*(c-1)
             sx=(du*u[0]+dv*v[0])*w;sy=(du*u[1]+dv*v[1])*w
-        dx[ya:yb,xa:xb]+=sx;dy[ya:yb,xa:xb]+=sy
+        dx[ya-top:yb-top,xa:xb]+=sx;dy[ya-top:yb-top,xa:xb]+=sy
+
+
+def _add_constrained(dx, dy, fields, room, width, height):
+    """Constrain this person's fields before adding them to the composition."""
+    if room is None:
+        _add_fields(dx, dy, fields, width, height)
+        return
+    # Keep the additional planes bounded even for 80 MP portraits.
+    for top in range(0, height, 256):
+        u = np.zeros((min(256, height-top), width), np.float32)
+        v = np.zeros_like(u)
+        _add_fields(u, v, fields, width, height, top=top)
+        if u.any() or v.any():
+            room.constrain(u, v, width, height, top=top)
+            dx[top:top+len(u)] += u
+            dy[top:top+len(u)] += v
 
 
 def _protection_mask(protect,width,height):
@@ -533,6 +551,13 @@ def _finish_displacement(dx,dy,protect,width,height,*,contour=False):
         edge *= edge*(3-2*edge)
         dx[ys,xs] *= edge
         dy[ys,xs] *= edge
+    scale = _safety_scale(dx, dy, width, height, contour=contour)
+    dx*=scale;dy*=scale
+    return dx,dy
+
+
+def _safety_scale(dx, dy, width, height, *, contour):
+    """Final global bound, shared with the historical linear sampler."""
     xx,xy = _max_difference(dx,1),_max_difference(dx,0)
     yx,yy = _max_difference(dy,1),_max_difference(dy,0)
     if contour:
@@ -547,9 +572,7 @@ def _finish_displacement(dx,dy,protect,width,height,*,contour=False):
     else:
         bound=max(xx+xy,yy+yx)
     largest=max(float(np.abs(dx).max(initial=0)),float(np.abs(dy).max(initial=0)))
-    scale=min(1.,.8/max(bound,1e-8),min(width,height)*.15/max(largest,1e-8))
-    dx*=scale;dy*=scale
-    return dx,dy
+    return min(1.,.8/max(bound,1e-8),min(width,height)*.15/max(largest,1e-8))
 
 
 def liquify_displacement(liquify,protect,width,height):
@@ -598,6 +621,11 @@ def geometry_extras(doc, params: dict, state: dict) -> dict:
             raise ValueError("身体形态仅适用于单人照，请将其归零或使用局部液化")
         from .pose import pose_for
         extra["pose"] = pose_for(doc, state.get("face"))
+    if others or any(params.get(k) for k in ALL_FACE_KEYS):
+        from .portrait_boundary import for_document
+        boundary = for_document(doc, state)
+        if boundary is not None:
+            extra["boundary"] = boundary
     return extra
 
 
@@ -615,11 +643,11 @@ def _checked_values(params: dict) -> dict:
 
 
 def apply_geometry(rgb_display, face, params, liquify=None, alpha=None, protect=None,
-                   *, people=None, pose=None):
+                   *, people=None, pose=None, boundary=None):
     """Compose everyone, manual paths and protection in one inverse resample.
 
-    Legacy recipes retain their historical boundary and interpolation behaviour
-    even after the user switches to an unedited person and back.
+    The optional source constraint does not change sampler selection. Legacy
+    recipes keep their historical border taper and linear interpolation.
     """
     strokes, protection = _validate_liquify(liquify, protect)
     if people is not None and (not isinstance(people, list) or len(people) > 4):
@@ -638,7 +666,8 @@ def apply_geometry(rgb_display, face, params, liquify=None, alpha=None, protect=
               or any(v[k] for _, v in active for k in EXTRA_GEOMETRY))
     if not modern:
         single_face, single_params = active[0] if active else (face, params)
-        return _apply_geometry_legacy(rgb_display, single_face, single_params, liquify, alpha)
+        return _apply_geometry_legacy(rgb_display, single_face, single_params, liquify, alpha,
+                                      boundary=boundary)
     rgb=np.asarray(rgb_display,dtype=np.float32)
     if rgb.ndim!=3 or rgb.shape[2]!=3 or min(rgb.shape[:2])<1 or not np.isfinite(rgb).all():
         raise ValueError("invalid RGB image")
@@ -648,18 +677,28 @@ def apply_geometry(rgb_display, face, params, liquify=None, alpha=None, protect=
     if a is not None and (a.shape!=(height,width) or not np.isfinite(a).all() or np.any(a<0) or np.any(a>1)):
         raise ValueError("invalid alpha")
     from .face_shape import detail_fields
-    fields = []
+    if boundary is not None and protection:
+        boundary = boundary.with_protection(protection)
+    groups = []
     for person, values in active:
-        fields.extend(detail_fields(person, values, width, height))
+        fields = detail_fields(person, values, width, height)
+        if fields:
+            groups.append((fields, boundary.for_face(person) if boundary else None))
         if any(values[k] for k in POSE_KEYS):
             if len(rows) != 1:
                 raise ValueError("身体形态仅适用于单人照")
             from .pose import body_fields
-            fields.extend(body_fields(pose, person, values, width, height))
+            fields = body_fields(pose, person, values, width, height)
+            groups.append((fields, boundary.for_face(person, pose) if boundary else None))
     dx,dy=_manual_displacement(strokes,width,height)
-    _add_fields(dx, dy, fields, width, height)
-    dx,dy=_finish_displacement(dx,dy,protection,width,height,
-                              contour=any(field.kind=="contour" for field in fields))
+    for fields, room in groups:
+        if room is not None and not strokes and len(groups) == 1:
+            _add_fields(dx, dy, fields, width, height)
+            room.constrain(dx, dy, width, height)
+        else:
+            _add_constrained(dx, dy, fields, room, width, height)
+    contour = any(f.kind == "contour" for fields, _ in groups for f in fields)
+    dx,dy=_finish_displacement(dx,dy,protection,width,height,contour=contour)
     touched=(dx!=0)|(dy!=0)
     if not np.any(touched):return rgb.copy(),None if a is None else a.copy()
     xx=np.arange(width,dtype=np.float32)[None,:];yy=np.arange(height,dtype=np.float32)[:,None]
