@@ -398,3 +398,47 @@ def test_film_exposure_and_skin_use_the_active_response_and_veto_spatial_edits(
     settle(app, w)
     exact(w)
     assert w.params["film_stock"] == p["film_stock"] and not errors
+
+
+def test_portrait_spatial_preview_uses_the_exact_grid_without_replacing_the_image(
+        app, studio, chart, monkeypatch):
+    from qingying import batch
+    from tests.test_optics import CANON
+
+    def adjust(doc, params, state, faces, **options):
+        # Exercise a real spatial operation without requiring face landmarks
+        # in this synthetic striped chart.
+        patch = {"lens_distortion": options["strength"] / 3}
+        return {**params, **patch}, state, {"patch": patch}
+
+    monkeypatch.setattr(batch, "auto_pair", adjust)
+    # Supply supported calibration metadata for the synthetic test chart.
+    with Image.open(chart) as picture:
+        sample = picture.crop((0, 0, 960, 640))
+    sample.save(chart)
+    w, errors = studio
+    w.open_paths([chart])
+    settle(app, w)
+    w.doc.metadata.update(CANON)
+    w.preview.metadata.update(CANON)
+    w.balanced_button.click()
+    settle(app, w)
+    assert not errors and w.canvas.edit_ready
+    before = w.canvas.source_after
+    history = w.history_index
+    hits = w.render_cache.stage_hits["local"]
+    slider = w.balanced_strength.slider
+    slider.setSliderDown(True)
+    try:
+        slider.setValue(27)
+        wait_for(app, lambda: w.canvas.interaction is not None)
+        patch = w.canvas.interaction
+        assert w.render_cache.stage_hits["local"] > hits
+        assert w.canvas.source_after is before and w.history_index == history
+        assert patch.image != before and patch.image.size() == before.size()
+    finally:
+        slider.setSliderDown(False)
+    settle(app, w)
+    assert w.canvas.after == patch.image and w.history_index == history + 1
+    exact(w)
+    assert not errors

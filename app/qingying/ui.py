@@ -1366,7 +1366,15 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self._drag_session.slider=self.sender()
 
     def _stop_drag(self):
-        self._drag_session=None
+        session,self._drag_session=self._drag_session,None
+        if session and session.direction:
+            if self._analyzing_direction():
+                self._preview_state("正在应用精修")
+            elif self.display_revision==self.revision:
+                self.canvas.set_feedback(None)
+                self.canvas.edit_ready=True
+                self._preview_state()
+                self.statusBar().clearMessage()
         self._refresh_style_thumbnails()
         if self.doc is not None and self.display_revision!=self.revision and not self.locked():
             self.timer.stop()
@@ -1661,6 +1669,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                     self.thumbs.edited_frame(self.current_path,after)
                 self.statusBar().showMessage(f"{'原尺寸细节' if full else '清晰预览'}  ·  {elapsed:.2f} 秒    滚轮缩放  /  中键平移")
             kind="render"; status="正在更新细节，可继续调整…" if tier=="full" else "正在更新预览…"
+        elif self._drag_session and self._drag_session.direction_pending:
+            self._direction_drag_job(self._drag_session)
+            return
         else:return
         self._start_worker(kind,fn,callback,status)
 
@@ -1707,6 +1718,10 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         if error:
             message,detail=error
             if kind=="analysis":
+                self.canvas.set_feedback(None)
+                if self.revision==self.display_revision:
+                    self.canvas.edit_ready=True
+                    self._preview_state()
                 self._restore_direction_step()
                 self._sync_controls()
             if kind=="load":

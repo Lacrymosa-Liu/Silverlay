@@ -127,6 +127,8 @@ class DragFeedback:
         self.proxy=None
         self.reference=None
         self.film_endpoints={}
+        self.direction=None
+        self.direction_pending=False
         self.sensor=None
         self.base_params=resolve_style_params(self.origin[1]) if self.ready else None
         self.cache=engine.RenderCache(max_bytes=5*1024**2)
@@ -178,7 +180,7 @@ class DragFeedback:
                 return "film"
             # A film response is not linear exposure. Use the same small
             # difference pass as skin edits, never the display-gain shortcut.
-            if local or not changed<=_FILM_DRAG:
+            if local or not (self.direction or changed<=_FILM_DRAG):
                 return
         return "delta"
 
@@ -207,6 +209,26 @@ class DragFeedback:
             self.film_endpoints[end]=(image-self.reference)*255.
         weight=np.float32((amount-start)/(end-start))
         return np.rint(self.film_endpoints[end]*weight).astype(np.int16)
+
+    def portrait(self,params,state,profile,clipping,cancel,render):
+        """Keep moving landmarks out of an additive, low-resolution pass."""
+        plan=self.plan(params,state)
+        if plan:
+            return self.estimate(plan,params,state,profile,clipping,cancel)
+        # Geometry or more than one person may move during this gesture.
+        # Only use a complete image at the current pixel grid. Never request
+        # a second camera-size decode or stretch a draft into the loupe.
+        doc=self.origin[3]
+        if doc.width*doc.height>1800**2 or cancel():
+            return
+        rgb,alpha=render(doc,params,state)
+        if (cancel() or alpha is not None or
+                rgb.shape[:2]!=(self.source.height(),self.source.width())):
+            return
+        from .canvas import rgb_image
+        x0,y0,x1,y1=self.area
+        image=rgb_image(rgb[y0:y1,x0:x1])
+        return Patch(display_color.preview_image(image,profile,clipping),self.area)
 
     def _light_from_source(self,doc,params,check):
         """Use at most one visible tile of 16-bit indices, even at 100%."""
@@ -250,7 +272,7 @@ class DragFeedback:
                 return
         else:
             if self.reference is None:
-                if kind=="film":
+                if kind=="film" or self.direction:
                     self.proxy=engine.prepare_preview(self.owner,352)
                 self.reference=self._small(base,previous,cancel)
             check()

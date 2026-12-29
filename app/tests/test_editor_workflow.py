@@ -481,3 +481,106 @@ def test_failed_analysis_keeps_the_last_confirmed_edit_and_finishes_navigation(s
     click(w.dir_actions["full"])
     assert slider.value() == 92 and w._auto_current()
     assert w.snapshot() == first and w.history_index == 1
+
+
+def test_automatic_drag_is_only_a_paint_overlay_until_release(studio, tmp_path, monkeypatch):
+    from qingying import batch
+    from tests.test_library_review import wait_for
+
+    def adjust(doc, params, state, faces, **options):
+        patch = {"exposure": options["strength"] / 100}
+        return {**params, **patch}, state, {"patch": patch}
+
+    monkeypatch.setattr(batch, "auto_pair", adjust)
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    app = QApplication.instance()
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    slider = w.balanced_strength.slider
+    # Before first application, the control configures the preset cards.
+    slider.setSliderDown(True)
+    slider.setValue(81)
+    slider.setSliderDown(False)
+    settle(w)
+    assert w.canvas.interaction is None and w.history_index == 0
+    click(w.balanced_button)
+    settle(w)
+    precise, snapshot, revision = w.canvas.source_after, w.snapshot(), w.revision
+    slider.setSliderDown(True)
+    try:
+        slider.setValue(48)
+        wait_for(app, lambda: w.canvas.interaction is not None)
+        first = w.canvas.interaction
+        assert first.image != w.canvas.after and "松开" in w.preview_marker.text()
+        assert not w.canvas.edit_ready and w.canvas.source_after is precise
+        slider.setValue(25)
+        wait_for(app, lambda: w.canvas.interaction is not first)
+        assert w.canvas.interaction.image != first.image
+        assert w.snapshot() == snapshot and w.history_index == 1
+        assert w._last_auto[4]["strength"] == 81 and w.display_revision == w.revision == revision
+    finally:
+        slider.setSliderDown(False)
+    settle(w)
+    assert w.canvas.interaction is None and w.canvas.edit_ready
+    assert not w.preview_marker.text() and w.history_index == 2
+    assert w.params["exposure"] == .25 and w._last_auto[4]["strength"] == 25
+    click(w.undo_button)
+    settle(w)
+    assert w.snapshot() == snapshot and w.canvas.source_after == precise and slider.value() == 81
+
+
+def test_a_late_portrait_preview_is_discarded_while_the_last_value_commits(studio, tmp_path, monkeypatch):
+    from threading import Event
+    from qingying import batch
+    from qingying.live_preview import DragFeedback
+    from tests.test_library_review import wait_for
+
+    gate = Event()
+    entered = Event()
+    w = studio
+    app = QApplication.instance()
+    published = []
+    render = DragFeedback.portrait
+    show = w.canvas.set_feedback
+
+    def adjust(doc, params, state, faces, **options):
+        patch = {"exposure": options["strength"] / 100}
+        return {**params, **patch}, state, {"patch": patch}
+
+    def delayed(self, params, state, profile, clipping, cancel, precise):
+        result = render(self, params, state, profile, clipping, lambda: False, precise)
+        assert result is not None
+        entered.set()
+        assert gate.wait(8)
+        return result
+
+    def record(patch):
+        if patch is not None:
+            published.append(patch)
+        show(patch)
+
+    monkeypatch.setattr(batch, "auto_pair", adjust)
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    monkeypatch.setattr(DragFeedback, "portrait", delayed)
+    monkeypatch.setattr(w.canvas, "set_feedback", record)
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.balanced_button)
+    settle(w)
+    slider = w.balanced_strength.slider
+    slider.setSliderDown(True)
+    try:
+        slider.setValue(44)
+        wait_for(app, entered.is_set)
+        slider.setValue(63)
+        slider.setSliderDown(False)
+        assert w.locked() and not w.export_button.isEnabled()
+        click(w.dir_actions["film"])
+    finally:
+        gate.set()
+        slider.setSliderDown(False)
+    settle(w)
+    assert not published and not w.preview_marker.text() and w.canvas.interaction is None
+    assert w.direction_tab == "film" and w.params["exposure"] == .63
+    assert w.history_index == 2 and w.canvas.edit_ready and w.export_button.isEnabled()

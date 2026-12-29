@@ -1044,6 +1044,68 @@ class Directions:
         if ((self._auto_current() and self.direction_tab=="full")
                 or (self.direction_tab in ("shape","makeup") and self.portrait.get("face"))):
             self._auto_timer.start()
+            self._queue_direction_drag()
+        elif self.direction_tab=="full" and self._drag_session:
+            self.statusBar().showMessage("调整风格预览，点击应用后更新照片。",3500)
+
+    def _queue_direction_drag(self):
+        session=self._drag_session
+        controls=(self.balanced_strength.slider,self.auto_shape.slider,self.auto_paint.slider)
+        if (not session or session.slider not in controls or not session.slider.isSliderDown()
+                or self.display_revision!=self.revision):
+            return
+        session.direction=self.direction_tab
+        if not session.matches(self.canvas,self.preview):
+            self._preview_state("松开后应用精修")
+            return
+        # Coalesce pointer events. A short click needs only the final pass.
+        session.direction_pending=True
+        if not self.timer.isActive() and not self.active_job:
+            self.timer.start(32)
+        if self.canvas.interaction is None:
+            self._preview_state("正在预览精修力度")
+
+    def _direction_drag_job(self,session):
+        # The worker only sees a copy of the choices and the original
+        # baseline. Release is the sole writer of parameters and history.
+        session.direction_pending=False
+        if (session.direction!=self.direction_tab or not session.slider.isSliderDown()
+                or not session.matches(self.canvas,self.preview) or self.display_revision!=self.revision):
+            return
+        options=self._choices()
+        baseline=self._baseline(options["scope"])
+        faces=deepcopy(self.faces)
+        profile,clipping=self.display_profile,self.clipping
+        revision=self.revision
+        cache=self.render_cache
+        def cancelled():
+            return (self._disposed or self._drag_session is not session or self.jobs or self.needs_render
+                    or self.revision!=revision or session.owner is not self.preview
+                    or self.direction_tab!=session.direction or getattr(self,"_loading_path",None) is not None)
+        def precise(doc,p,state):
+            # Same serial worker and mask as the main preview. Reuse only
+            # fully rendered stages with matching document and signatures.
+            mask=self._cached_mask(doc,state,p,False)
+            return engine.render_with_alpha(doc,p,portrait_mask=mask,portrait_state=state,
+                                            cancel_check=cancelled,cache=cache)
+        def work():
+            try:
+                if cancelled():
+                    return
+                p,state,_=batch.auto_pair(session.owner,*baseline,faces,**options)
+                if not cancelled():
+                    return session.portrait(p,state,profile,clipping,cancelled,precise)
+            except (OSError,ValueError,RuntimeError,MemoryError):
+                # The authoritative analysis on release handles diagnostics.
+                return
+        def show(patch):
+            if (cancelled() or not session.matches(self.canvas,self.preview)
+                    or profile is not self.display_profile or clipping!=self.clipping):
+                return
+            self.canvas.set_feedback(patch)
+            self.canvas.edit_ready=patch is None
+            self._preview_state("快速预览 · 松开后应用" if patch else "松开后应用精修")
+        self._start_worker("render",work,show,"正在预览精修力度")
 
     def _commit_direction(self):
         # Mouse release, Return and double-click reset must win over the
