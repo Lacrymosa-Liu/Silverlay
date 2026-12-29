@@ -1,10 +1,23 @@
 """Hold or drag to compare two read-only frames in a common photo viewport."""
 from __future__ import annotations
-from PySide6.QtCore import QRect,Qt
+from PySide6.QtCore import QPointF,QRect,QRectF,Qt
 from PySide6.QtGui import QColor,QPainter,QPen
 from PySide6.QtWidgets import QSizePolicy,QWidget
 
 CENTER=Qt.AlignmentFlag.AlignCenter
+
+
+def draw_split(painter,x,area,focused=False):
+    """Keep the centre clear when inspecting eyes or texture at high zoom."""
+    painter.save()
+    painter.setPen(QPen(QColor("#F4F2EE"),1.5))
+    painter.drawLine(QPointF(x,area.top()),QPointF(x,area.bottom()))
+    y=max(area.center().y(),area.bottom()-32)
+    painter.setBrush(QColor("#34416B" if focused else "#141416"))
+    painter.drawEllipse(QPointF(x,y),13,13)
+    painter.setPen(QColor("#FFFFFF"))
+    painter.drawText(QRectF(x-13,y-13,26,26),CENTER,"↔")
+    painter.restore()
 
 
 class SplitPreview(QWidget):
@@ -16,6 +29,8 @@ class SplitPreview(QWidget):
         self.split = True
         self.hold = False
         self.rect_image = QRect()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleDescription("按 [ ] 移动分割线，双击居中。按住反斜杠查看左侧照片。")
         self.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
         self.setMinimumSize(220,180)
 
@@ -57,14 +72,11 @@ class SplitPreview(QWidget):
             x = area.left()+round(area.width()*self.fraction)
             p.save()
             p.setClipRect(QRect(area.left(),area.top(),x-area.left(),area.height()))
+            p.fillRect(area,QColor("#101114"))
             p.drawImage(area,self.before)
             p.restore()
-            y = area.center().y()
-            p.setPen(QPen(QColor(255,255,255,210),1))
-            p.drawLine(x,area.top(),x,area.bottom())
-            p.setBrush(QColor("#24262a"))
-            p.drawEllipse(x-11,y-11,22,22)
-            p.drawText(QRect(x-11,y-11,22,22),CENTER,"↔")
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            draw_split(p,x,area,self.hasFocus())
         p.end()
 
     def mousePressEvent(self,event):
@@ -76,6 +88,36 @@ class SplitPreview(QWidget):
             self._move(event)
 
     def _move(self,event):
-        self.fraction = max(.015,min(.985,(event.position().x()-self.rect_image.left()) /
-                                       max(1,self.rect_image.width())))
+        self._set_fraction((event.position().x()-self.rect_image.left()) / max(1,self.rect_image.width()))
+
+    def _set_fraction(self,fraction):
+        margin=min(.25,16/max(1,self.rect_image.width()))
+        self.fraction=max(margin,min(1-margin,fraction))
         self.update()
+
+    def mouseDoubleClickEvent(self,event):
+        if self.can_drag and event.button()==Qt.MouseButton.LeftButton:
+            self._set_fraction(.5)
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self,event):
+        key=event.key()
+        if event.modifiers()==Qt.KeyboardModifier.NoModifier:
+            if self.can_drag and key in (Qt.Key.Key_BracketLeft,Qt.Key.Key_BracketRight):
+                self._set_fraction(self.fraction+(-.05 if key==Qt.Key.Key_BracketLeft else .05))
+                return
+            if key==Qt.Key.Key_Backslash and self.before is not None:
+                self.show_before(True)
+                return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self,event):
+        if event.key()==Qt.Key.Key_Backslash and not event.isAutoRepeat():
+            self.show_before(False)
+            return
+        super().keyReleaseEvent(event)
+
+    def focusOutEvent(self,event):
+        self.show_before(False)
+        super().focusOutEvent(event)

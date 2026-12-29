@@ -9,6 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 from .gradient_handles import GradientHandles
+from .split_preview import draw_split
 
 LIQUIFY_TOOLS = ("push", "grow", "shrink", "restore", "protect", "unprotect")
 WARP_TOOLS = ("push", "grow", "shrink")
@@ -613,14 +614,7 @@ class PhotoCanvas(GradientHandles,QWidget):
             p.fillRect(rect, QColor("#c1c7ce"))
             p.drawImage(rect, self.before)
             p.restore()
-            p.setPen(QPen(QColor("#F4F2EE"), 1.5))
-            p.drawLine(QPointF(x, visible.top()), QPointF(x, visible.bottom()))
-            # Leave the middle of the loupe clear for eyes and skin detail.
-            y = max(visible.center().y(), visible.bottom()-32)
-            p.setBrush(QColor("#141416"))
-            p.drawEllipse(QPointF(x, y), 13, 13)
-            p.setPen(QColor("#ffffff"))
-            p.drawText(QRectF(x-13, y-13, 26, 26), Qt.AlignmentFlag.AlignCenter, "↔")
+            draw_split(p,x,visible)
         if self.show_hair_guide and self.hair_guide is not None and not self.original and not self.compare:
             p.drawImage(rect, self.hair_guide)
         if self.original:

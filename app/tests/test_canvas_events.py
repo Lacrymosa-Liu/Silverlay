@@ -32,3 +32,44 @@ def test_sampler_never_calls_type_on_a_non_event(app,studio):
     assert w.sample_info.text()
     assert w.sampler.eventFilter(w.canvas,QEvent(QEvent.Type.Leave)) is False
     assert not w.sample_info.text() and not errors
+
+
+def test_dialog_split_has_reachable_handle_hold_and_transparent_before(app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtTest import QTest
+
+    from qingying.split_preview import SplitPreview
+
+    image = QImage(300, 300, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    after = image.copy()
+    after.fill(QColor("#E8BA77"))
+    panel = SplitPreview()
+    panel.resize(420, 300)
+    panel.set_pair(image, after)
+    panel.show()
+    panel.setFocus()
+    app.processEvents()
+    result = panel.grab().toImage()
+    assert panel.rect_image.width() == 300
+    # Transparent pixels on the left show the same matte as a held original.
+    assert result.pixelColor(100, 90).name() == "#101114"
+    # A face in the centre has a hairline over it, not a circular button.
+    assert result.pixelColor(216, 150).name() == "#e8ba77"
+    QTest.keyClick(panel, Qt.Key.Key_BracketLeft)
+    assert panel.fraction == .45
+    QTest.keyClick(panel, Qt.Key.Key_BracketRight)
+    assert panel.fraction == .5
+    QTest.mouseClick(panel, Qt.MouseButton.LeftButton, pos=QPoint(1, 100))
+    assert panel.fraction * 300 >= 15
+    QTest.mouseDClick(panel, Qt.MouseButton.LeftButton, pos=QPoint(90, 110))
+    assert panel.fraction == .5
+    QTest.keyPress(panel, Qt.Key.Key_Backslash)
+    assert panel.hold and panel.grab().toImage().pixelColor(260, 90).name() == "#101114"
+    QTest.keyRelease(panel, Qt.Key.Key_Backslash)
+    assert not panel.hold
+    panel.set_split(False)
+    QTest.keyClick(panel, Qt.Key.Key_BracketLeft)
+    assert panel.fraction == .5
+    panel.close()
