@@ -1222,3 +1222,24 @@ previous export. This is an isolated surface comparison, not a new blind
 score. Six of seven scheduled full-size files completed before closeout.
 The highlight, skin quality, skin frequency, portrait finish and selected
 reflection regression tests passed (51 tests).
+
+### Preserve local patterns during spot repair
+
+For v3 faces with freckle protection enabled, count nearby distinct
+compact marks once each. Reduce repair of weak repeated candidates after
+selecting colour donors. Retained marks cannot become new donors for
+adjacent corrections. Isolated and locally prominent marks retain priority.
+The existing freckle control remains continuous and zero bypasses this step.
+
+Replayed 19 development inputs captured at the repair stage from native
+renders. On AQ04 the low-amplitude skin band retained 95.3% of source
+magnitude (85.9% previously). On AQ08 the five strongest red sample sites
+retained the previous mean correction to three decimals. These are
+intermediate measurements. The corresponding fresh full-export run was
+stopped at closeout before its first completed case. The four focused
+pattern checks passed. The two new test files passed together on the
+combined tree (9 tests).
+
+```sh
+python -m pytest -q tests/test_portrait_highlights.py tests/test_portrait_pigment.py
+```
