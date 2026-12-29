@@ -12,9 +12,14 @@ from PIL import Image
 
 from matrix import arguments
 
-# Hand-labelled targets. Four mid greys, bright to dark. Only
-# the second patch goes to the manual picker. The estimator sees no labels.
+# Lighting varies between the planes of a SpyderCube. Inspect them
+# separately. The lower white face on the lit side is clipped, so omit it.
+CUBE = {k: [(.562, .424), (.500, .421), (.580, .477)] for k in ("799", "800", "801")}
+
+# Hand-labelled targets. Four mid greys, bright to dark for flat targets.
+# Only the second patch goes to the picker. The estimator sees no labels.
 GREYS = {
+    **CUBE,
     "967": [(.4661, .5746), (.5064, .5746), (.5487, .5746), (.589, .5746)],
     "968": [(.4513, .5937), (.4873, .5937), (.5212, .5937), (.5572, .5937)],
     "1993": [(.3531, .8635), (.4171, .8635), (.481, .8635), (.5427, .8635)],
@@ -55,7 +60,7 @@ def patches(key, rgb):
     for u, v in GREYS[key]:
         x, y = round(u * (w - 1)), round(v * (h - 1))
         greys.append(np.median(rgb[y - 7:y + 8, x - 7:x + 8], axis=(0, 1)) * 255.)
-    if np.any(np.diff(np.mean(greys, axis=1)) >= 0):
+    if key not in CUBE and np.any(np.diff(np.mean(greys, axis=1)) >= 0):
         raise ValueError(f"Check target coordinates and tone order on {key}")
     return np.array(greys), float(np.ptp(greys, axis=1).mean())
 

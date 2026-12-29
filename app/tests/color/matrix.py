@@ -28,12 +28,13 @@ def arguments(*, charts=False):
     parser.add_argument("--ids", nargs="+", help="Optional subset within split")
     parser.add_argument("--native", action="store_true", help="Render at full resolution")
     if charts:
-        parser.add_argument("--split", choices=("chart", "proof", "cross"), default="chart")
+        parser.add_argument("--split", choices=("chart", "proof", "cross", "cube"), default="chart")
         parser.add_argument("--stress", action="store_true",
                             help="Also measure controlled gain and exposure changes after decoding")
     else:
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
-                                              "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
+                                              "chart", "proof", "mobile", "daylight", "mobile_check",
+                                              "cube", "formats"), default="dev")
         parser.add_argument("--sets", nargs="+", choices=("film", "reference", "legacy", "balance",
                                                           "adaptive", "film_meter", "finish", "stack", "bracket"),
                             default=["balance", "film", "reference"])

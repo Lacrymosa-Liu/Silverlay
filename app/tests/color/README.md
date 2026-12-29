@@ -801,3 +801,32 @@ median combined estimate took 43 ms against 18 ms for the spatial branch
 alone (35 camera files, five calls after warm-up, single-threaded OpenCV,
 other checks running). The dedicated metering, RAW balance, adaptive grade
 and film exposure suites passed 200 tests.
+
+### Desktop camera controls and additional format checks
+
+    python app/tests/color/interop.py ../input ../wb-1376 --id 1376 --depth 16 --edge 1180 --only base wb_auto wb_pick balance
+    python app/tests/color/neutral.py ../input ../indoor --split cube --stress
+
+Repeated the first command at 0423689 for 1376, 2238, 968 and 865. The
+desktop and stdio results matched throughout all 16 pairs. Auto WB on
+1376 used relative 15.4/8.3 despite no absolute Kelvin calibration.
+On 968, abstaining preserved the test's prior +5 temperature adjustment.
+Checked each full composition and the visible grey patches after export.
+MCP applies the desktop WB controls as parameters. Balance uses the MCP
+command that computes its own proposal.
+
+The three `cube` files are successive Canon 6D CR2 test photos of the
+same winter-daylight still life in RAW, mRAW and sRAW. Treat the three as
+one scene. Record the upper shaded grey, upper lit grey and lower shaded
+white faces of the neutral cube separately in `grey_rgb`. Omit the
+clipped white face. The 15×15 picker uses the upper lit grey and therefore
+does not necessarily neutralise the shaded planes. At 0423689 Auto WB
+abstained on all three. Mean channel spreads were 22.14, 23.24 and 22.25
+as shot versus 10.75, 8.58 and 9.11 with the picker. Preserve local colour
+and assess the fruit, blue bulb and cloth as well as the target.
+
+The additional `matrix.py --split formats` group comprises two views of
+a ceiling light (K-70 PEF and DNG) and dense autumn foliage (OM-5 ORF).
+All six new CC0 sources decoded successfully through the editor's 1800 px
+path. The K-70 DNG has no calibrated Kelvin estimate. The companion OM-5
+ORI is outside the product's supported extensions and is excluded.
