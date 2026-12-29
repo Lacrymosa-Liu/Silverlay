@@ -618,3 +618,33 @@ bdd4cdf. The whole picture still had 669 pixels over one RGB code at
 001 matched bdd4cdf to three decimals. Viewed the same pixels in all five
 portraits. The central trace on the arc and the backlit boundary miss
 remain. All 308 hair tests passed.
+
+### Native review of curls and bright wires
+
+Added six credited CC photographs. These groups are development examples.
+They include visible failure cases and are separate from the remaining
+unseen evaluation photographs. To replay 76903c4, run the matrix once
+per group in ledger order with `--record-rejections`.
+
+* **hard12** uses `--edge 1360 --looks silk50,silk`. Compared all 11
+  renderable portraits with 8729ae6. Fine curls in oblique sunlight and
+  strongly lit monochrome hair should remain individually recognisable.
+  Changes to the full frame are small. A large portion of the volume
+  in the soft, frizzy silhouettes is outside the interior matte.
+  003 is an orange and blue hairstyle viewed from behind. The original
+  MPO is rejected at import. The manifest specifies its first image
+  converted to PNG. This loaded but had no detected face. Both attempts
+  are coverage misses.
+* **curlnative** uses the same controls at `--edge 0`, followed by the
+  line and lock commands. The 7700 × 5133 frame at 006 shows why an
+  overall fine-detail measurement can be misleading. Two fine arcs cut
+  through the lock. At 50/100, they kept 67.4/43.2% and 70.8/48.3% of
+  their contrast. They remain especially visible at the lower end of
+  the loop. Two source hairs following the lock kept 93.5/87.3% and
+  100.7/100.9%. Inspect the upper turn for interruptions. On 003 the
+  short pale diagonal over the part kept 70.7/40.7%. On the two tight
+  curls in 001/002 the original edge strengths at 100 were 97.1/99.4%.
+* **part8** uses `--edge 0 --looks part35,part65,part100`. Seven paths
+  were accepted. 007 stayed byte-identical to the original at each
+  setting. Inspect the skin visible between both sides in 001/002 and
+  check the amber part of 003 separately after recompression as above.
