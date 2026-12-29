@@ -17,13 +17,14 @@ from PIL import Image
 APP = Path(__file__).resolve().parents[2]
 
 
-def open_source(args):
+def open_source(args, identifier=None):
     from qingying import engine
+    identifier = identifier or args.id
     with Path(__file__).with_name("sources.csv").open(encoding="utf8", newline="") as stream:
-        row = next(r for r in csv.DictReader(stream) if r["id"] == args.id)
+        row = next(r for r in csv.DictReader(stream) if r["id"] == identifier)
     path = (args.sources / row["file"]).resolve()
     if engine.hash_file(path) != row["sha256"]:
-        raise ValueError(f"Source digest mismatch on {args.id}")
+        raise ValueError(f"Source digest mismatch on {identifier}")
     return str(path), row["sha256"]
 
 

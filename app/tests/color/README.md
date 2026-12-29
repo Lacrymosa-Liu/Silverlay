@@ -267,3 +267,23 @@ RGB changes by stock ranged from 0.65 to 0.78 levels for grain, 0.005 to
 The reversal recipe ignored the paper switch. Inspected grain at 1:1.
 The film tests cover repeatability, midtone texture, red-biased edge glow,
 paper independence and unchanged EV trim. 72 tests plus 9 subtests passed.
+
+## Batch transfer across cameras
+
+```bash
+python app/tests/color/sync_photos.py ../input ../sync --ids w2 e4 j2 a1 3115 3068
+```
+
+With 40637e9, selected Cinema at 80 on the flash master and added +0.24 EV.
+Chose only 滤镜与 LUT in the desktop sync dialog. Independently saved only
+`look` through MCP and ran studio_batch.py in groups of two. The preset held
+the four expected fields. No manual exposure or Kelvin transferred. All
+five pairs matched exactly in tagged sRGB 16-bit PNG at 1200 px, including
+the Ricoh DNG and Fuji RAF. Inspected the three portraits, dunes and city.
+An earlier smoke run using the red-flower frame d1 also matched.
+
+Compared the six digital directions on w2, d4, e4, h2 and j2 via the
+matrix with and without `--native`, both at 1100 px. All five unedited
+pairs were identical. Rendering before or after resizing changed the mean
+absolute RGB difference by 0.01–0.28 code levels across the 30 graded
+pairs. Each 99th percentile was at most three levels.
