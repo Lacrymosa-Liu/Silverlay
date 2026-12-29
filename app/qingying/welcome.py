@@ -1,186 +1,218 @@
-"""Offline landing page. Only the bundled, credited examples are shown here."""
+"""Local import and film selection. Never load a photograph at startup."""
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
-
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QButtonGroup, QSizePolicy, QToolButton, QWidget
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import QAbstractButton, QSizePolicy
 
 from .film_presets import catalog
 from .shell import box, button, hline, label
 
-MEDIA = Path(__file__).resolve().parents[2] / "docs" / "media"
-# Layout and credit belong to these two specific published comparison plates.
-# Changing a plate must never silently relabel a different photograph or stock.
-PLATES = (
-    ("portrait-window.jpg", "d2b923d25841d809e6e35fda59e81b7c4a896ac38e2b6cabc2a9beb31e4712a9"),
-    ("film-six-looks.jpg", "8c204972ebe37a2d42abf3c6b133b4a4435e7a2554904685360c7b7112bdc9c1"),
-)
-STOCKS = ("portrait_portra", "air_400h", "gold_200", "day_250d", "night_500t", "chrome_100")
+
+# These are our own canister markings, not previews or manufacturer artwork.
+# Actual colour proofs are rendered only after the photographer selects a file.
+_STOCKS = {
+    "portrait_portra": ("400", "#edc4aa", "#bb624c"),
+    "air_400h": ("400H", "#bbd9cc", "#468b81"),
+    "gold_200": ("200", "#edc473", "#bc6243"),
+    "day_250d": ("250D", "#b3cdda", "#547c98"),
+    "night_500t": ("500T", "#c2bbdb", "#746793"),
+    "chrome_100": ("100F", "#b6c4a9", "#5d775e"),
+}
 
 
-def read_examples():
-    """Extract views in memory only. A minimal install can use the text picker."""
-    images = []
-    for name, expected in PLATES:
-        try:
-            data = (MEDIA / name).read_bytes()
-        except OSError:
-            return {}
-        if hashlib.sha256(data).hexdigest() != expected:
-            return {}
-        image = QImage.fromData(data, "JPEG")
-        if image.isNull():
-            return {}
-        images.append(image)
-    portrait, sheet = images
-    views = {"original": portrait.copy(20, 12, 560, 840), "portrait": portrait.copy(596, 12, 560, 840)}
-    for i, key in enumerate(STOCKS):
-        views[key] = sheet.copy(37 + 310 * (i % 3), 10 + 425 * (i // 3), 255, 383)
-    return views
+def _canister(p, stock):
+    marking, paper, ink = _STOCKS.get(stock, ("S", "#c2c6ce", "#646b82"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#090a0c"))
+    p.drawEllipse(QRectF(-36, 39, 81, 6))
+    # Exposed leader and sprocket holes.
+    p.setBrush(QColor("#744d36"))
+    p.drawRoundedRect(QRectF(12, -28, 34, 59), 2, 2)
+    p.setBrush(QColor("#30241d"))
+    p.drawRect(QRectF(20, -20, 26, 43))
+    for x in (31, 38):
+        for y in (-26, 25):
+            p.drawRoundedRect(QRectF(x, y, 4, 4), .7, .7)
+    body = QLinearGradient(-35, 0, 28, 0)
+    for t, tone in ((0, "#17191c"), (.22, "#55585d"), (.42, "#303236"),
+                    (.88, "#0d0e11"), (1, "#2a2b2e")):
+        body.setColorAt(t, QColor(tone))
+    p.setBrush(body)
+    p.drawRoundedRect(QRectF(-16, -46, 25, 10), 2, 2)
+    p.drawRoundedRect(QRectF(-35, -39, 63, 81), 3, 3)
+    p.drawRoundedRect(QRectF(-37, -38, 67, 5), 2, 2)
+    p.drawRoundedRect(QRectF(-37, 36, 67, 5), 2, 2)
+    p.setBrush(QColor(paper))
+    p.drawRect(QRectF(-34, -30, 60, 63))
+    p.setBrush(QColor(ink))
+    p.drawRect(QRectF(-34, -30, 60, 7))
+    p.drawRect(QRectF(-34, 19, 60, 3))
+    for i, width in enumerate((1, 2, 1, 3, 1, 2, 1, 1, 2)):
+        p.drawRect(QRectF(-21+i*4, 25, width, 5))
+    font = QFont(p.font())
+    font.setPixelSize(9)
+    font.setWeight(QFont.Weight.DemiBold)
+    p.setFont(font)
+    p.setPen(QColor("#2d2c2b"))
+    p.drawText(QRectF(-34, -20, 60, 12), Qt.AlignmentFlag.AlignCenter, "SILVERLAY")
+    font.setPixelSize(17)
+    font.setWeight(QFont.Weight.Bold)
+    p.setFont(font)
+    p.drawText(QRectF(-34, -9, 60, 24), Qt.AlignmentFlag.AlignCenter, marking)
+    shade = QLinearGradient(-34, 0, 26, 0)
+    for t, tone in ((0, "#64000000"), (.22, "#38ffffff"), (.50, "#00ffffff"),
+                    (.90, "#47000000"), (1, "#20000000")):
+        shade.setColorAt(t, QColor(tone))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(shade)
+    p.drawRect(QRectF(-34, -30, 60, 63))
 
 
-class Sample(QWidget):
-    def __init__(self, views):
+class FilmChoice(QAbstractButton):
+    """An illustrated stock selector. A second click returns to preview only."""
+
+    def __init__(self, item):
         super().__init__()
-        self.views = views
-        self.active = "portrait"
-        self.show_original = False
-        self.setMinimumHeight(220)
-        self.setMaximumHeight(750)
-        self.setAccessibleName("窗边人像示例")
+        self.key = item["id"]
+        self.caption, _, name = item["name"].partition(" · ")
+        self.setText(name or self.caption)
+        self.setToolTip(item["description"])
+        self.setAccessibleName(item["name"])
+        self.setAccessibleDescription(item["description"])
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-    def compare(self, pressed):
-        self.show_original = pressed
+    def sizeHint(self):
+        return QSize(128, 176)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
         self.update()
 
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.click()
+            return
+        super().keyPressEvent(event)
+
     def paintEvent(self, event):
-        image = self.views["original" if self.show_original else self.active]
-        fit = image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        target = QRect(self.rect())
-        target.setSize(fit)
-        target.moveCenter(self.rect().center())
-        painter.drawImage(target, image)
-        painter.end()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        hot = self.underMouse() or self.hasFocus()
+        if not self.isEnabled():
+            p.setOpacity(.42)
+        if hot or on:
+            p.setPen(QPen(QColor("#aabaff" if on or self.hasFocus() else "#383b44"), 1.4))
+            p.setBrush(QColor("#252b3d" if on else "#202226"))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 6, 6)
+        p.save()
+        p.translate(self.width()/2-3, 64 if self.isDown() else 62)
+        _canister(p, self.key)
+        p.restore()
+        font = QFont(self.font())
+        font.setPixelSize(14)
+        font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(font)
+        p.setPen(QColor("#c7d3ff" if on else "#f0f1f4"))
+        p.drawText(QRectF(0, 114, self.width(), 23), Qt.AlignmentFlag.AlignCenter, self.text())
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Normal)
+        p.setFont(font)
+        p.setPen(QColor("#bac8fc" if on else "#abaeb6"))
+        p.drawText(QRectF(0, 137, self.width(), 22), Qt.AlignmentFlag.AlignCenter, self.caption)
+        if on:
+            p.setPen(QPen(QColor("#bac8ff"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(12, 16), QPointF(16, 20))
+            p.drawLine(QPointF(16, 20), QPointF(23, 12))
+        p.end()
 
 
 def welcome(owner):
-    views = read_examples()
-    root, layout = box("empty", margins=(32, 28, 32, 28), gap=0)
+    root, layout = box("empty", margins=(32, 24, 32, 24))
     layout.addStretch()
-    if views:
-        left, column = box("examples", True, gap=11)
-        left.setMaximumWidth(500)
-        preview = Sample(views)
-        column.addWidget(preview, 1)
-        credit = label("摄影   Hongwei FAN   /   Unsplash", "hint")
-        credit.setToolTip("https://unsplash.com/photos/q09L6bHRdYo")
-        column.addWidget(credit, 0, Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(left, 8)
-        layout.addSpacing(54)
-
     panel, content = box("welcomeActions", True, gap=10)
-    panel.setFixedWidth(536)
+    panel.setFixedWidth(824)
     layout.addWidget(panel)
     layout.addStretch()
     content.addStretch()
-    content.addWidget(label("开始修片", "welcomeTitle"))
-    content.addWidget(label("将照片或文件夹拖到这里。所有调整都在本机完成，原片保持不变。"))
-    content.addSpacing(10)
-    actions, row = box("actions", gap=10)
-    owner.start_import = button("导入照片", owner.open_dialog, "in", "primary", "导入照片  Ctrl+O")
-    owner.start_import.setMinimumHeight(40)
-    row.addWidget(owner.start_import, 1)
-    folders = button("导入文件夹", owner.open_folder, "folderadd", "normal", "导入文件夹  Ctrl+Shift+O")
-    folders.setMinimumHeight(40)
-    row.addWidget(folders, 1)
-    content.addWidget(actions)
 
+    actions, row = box("actions", gap=10)
+    row.addWidget(label("开始修片", "welcomeTitle"))
+    row.addStretch()
+    owner.start_import = button("导入照片", owner.open_dialog, "in", "primary", "导入照片  Ctrl+O")
+    folders = button("导入文件夹", owner.open_folder, "folderadd", "normal", "导入文件夹  Ctrl+Shift+O")
+    for action in (folders, owner.start_import):
+        action.setFixedSize(146, 40)
+        row.addWidget(action)
+    content.addWidget(actions)
     projects, row = box("actions", gap=12)
+    row.addWidget(label("拖入照片或文件夹即可开始。所有调整都在本机完成，原片保持不变。", "welcomeIntro"))
+    row.addStretch()
     row.addWidget(button("打开项目", owner.open_studio_dialog, "open", tip="打开项目  Ctrl+Alt+O"))
     owner.recent_button = button("最近项目与恢复", owner.recent_menu, "history")
     row.addWidget(owner.recent_button)
-    row.addStretch()
-    row.addWidget(label("JPEG    PNG    TIFF    RAW", "hint"))
     content.addWidget(projects)
-    content.addSpacing(16)
+    content.addSpacing(25)
     content.addWidget(hline())
-    content.addSpacing(10)
+    content.addSpacing(19)
 
-    title, row = box("actions", gap=8)
+    title, row = box("actions", gap=10)
+    title.setFixedHeight(34)
     row.addWidget(label("胶片预设", "sectionTitle"))
     row.addStretch()
-    group = QButtonGroup(root)
-    if views:
-        portrait = button("精修示例", style="seg", check=True)
-        portrait.setChecked(True)
-        group.addButton(portrait)
-        row.addWidget(portrait)
-        original = button("按住看原图", glyph="compare")
-        row.addWidget(original)
-        owner.start_original = original
+    clear = button("清除选择")
+    row.addWidget(clear)
     content.addWidget(title)
-    tray, row = box("stocks", gap=6)
+    tray, row = box("stocks", gap=8)
     content.addWidget(tray)
+    content.addSpacing(8)
+    footer, actions = box("actions", gap=16)
     description = label("", "count")
-    content.addWidget(description)
-    content.addSpacing(4)
+    description.setWordWrap(True)
+    actions.addWidget(description, 1)
     apply = button("", style="normal")
-    apply.setMinimumHeight(36)
-    apply.setToolTip("选择一张照片，在精修页应用胶片预设。可调强度或撤销。")
-    content.addWidget(apply)
+    apply.setFixedSize(234, 38)
+    actions.addWidget(apply)
+    content.addWidget(footer)
     content.addStretch()
     owner.start_films = {}
+    owner.start_film_bar = tray
+    owner.start_film_status = description
     owner.start_apply = apply
     selected = None
 
     def choose(item=None):
         nonlocal selected
         selected = item["id"] if item else None
-        if views:
-            preview.active = selected or "portrait"
-            preview.setAccessibleName(item["name"] if item else "窗边人像精修示例")
-            preview.update()
+        for key, stock in owner.start_films.items():
+            stock.setChecked(selected == key)
+        clear.setVisible(item is not None)
         if item:
-            description.setText(item["name"].split(" · ")[0] + "    " + item["description"])
-            apply.setText("导入一张并应用   " + item["name"].split(" · ")[-1])
+            description.setText(item["description"])
+            apply.setText("导入并应用   " + owner.start_films[selected].text())
+            apply.setToolTip("仅应用在新导入的这一张。可以调节强度或撤销。")
         else:
-            description.setText("点击胶片查看同一张照片的冲印效果。")
-            apply.setText("导入照片并预览六款胶片")
+            description.setText("先选一款随照片导入，或用自己的照片比较六款效果。")
+            apply.setText("选择照片预览六款胶片")
+            apply.setToolTip("导入一张照片，用相同的原片预览六种冲印效果。")
         apply.setAccessibleName(apply.text())
 
-    if views:
-        original.pressed.connect(lambda: preview.compare(True))
-        original.released.connect(lambda: preview.compare(False))
-        portrait.clicked.connect(lambda: choose())
-
-    items = catalog()
-    for item in items:
-        key = item["id"]
-        stock = QToolButton()
-        stock.setObjectName("stock")
-        stock.setCheckable(True)
-        stock.setText(item["name"].split(" · ")[-1])
-        stock.setAccessibleName(item["name"])
-        stock.setToolTip(item["description"])
-        stock.setCursor(Qt.CursorShape.PointingHandCursor)
-        stock.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        stock.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        if key in views:
-            stock.setIcon(QIcon(QPixmap.fromImage(views[key])))
-            stock.setIconSize(QSize(75, 113))
-        else:
-            stock.setMinimumHeight(42)
-        group.addButton(stock)
-        owner.start_films[key] = stock
-        stock.clicked.connect(lambda checked=False, item=item: choose(item))
+    for item in catalog():
+        stock = FilmChoice(item)
+        owner.start_films[item["id"]] = stock
+        stock.clicked.connect(lambda checked, item=item: choose(item if checked else None))
         row.addWidget(stock, 1)
+    clear.clicked.connect(lambda: choose())
+    owner.canvas_stack.currentChanged.connect(
+        lambda _: choose() if owner.canvas_stack.currentWidget() is not root else None)
     choose()
-    if not views:
-        description.setText("选择一款胶片，或导入照片查看全部冲印效果。")
     apply.clicked.connect(lambda: owner.open_with_film(selected))
     return root

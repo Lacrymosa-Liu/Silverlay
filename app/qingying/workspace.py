@@ -216,7 +216,9 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self._sync_strip()
         if home:
             self.start_apply.setEnabled(self.film_available)
+            self.start_film_bar.setEnabled(self.film_available)
             if not self.film_available:
+                self.start_film_status.setText("本机胶片组件不可用。仍可导入照片进行精修。")
                 self.start_apply.setToolTip(self.film_backend_text)
 
     def _selection_ui(self,origin=None):

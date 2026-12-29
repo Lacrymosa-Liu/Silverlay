@@ -188,7 +188,8 @@ ICONS = {
 }
 
 
-def icon(name: str, color: str = TEXT_3, size: int = 22, active: str | None = None) -> QIcon:
+def icon(name: str, color: str = TEXT_3, size: int = 22, active: str | None = None,
+         *, hover: str = TEXT) -> QIcon:
     """Line icon from ICONS; ``active`` colours the checked/on state."""
     from PySide6.QtSvg import QSvgRenderer
 
@@ -207,7 +208,7 @@ def icon(name: str, color: str = TEXT_3, size: int = 22, active: str | None = No
     result = QIcon()
     result.addPixmap(pixmap(color), QIcon.Mode.Normal, QIcon.State.Off)
     result.addPixmap(pixmap(active or TEXT), QIcon.Mode.Normal, QIcon.State.On)
-    result.addPixmap(pixmap(TEXT), QIcon.Mode.Active, QIcon.State.Off)
+    result.addPixmap(pixmap(hover), QIcon.Mode.Active, QIcon.State.Off)
     return result
 
 

@@ -829,7 +829,7 @@ class Directions:
                                      "应用推荐" if full and available and self._follow_subject else "一键精修")
         glyph="tune" if rollback else "auto"
         if self.balanced_button.property("glyph")!=glyph:
-            self.balanced_button.setIcon(icon(glyph,"#172143",18))
+            self.balanced_button.setIcon(icon(glyph,"#172143",18,hover="#111932"))
             self.balanced_button.setProperty("glyph",glyph)
         self.balanced_button.setAccessibleName(self.balanced_button.text())
         self.balanced_button.setToolTip("按肤质、五官、妆容等分组微调，拖动查看前后差别。" if rollback else

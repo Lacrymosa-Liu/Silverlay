@@ -62,7 +62,10 @@ def button(text,action=None,glyph=None,style="quiet",tip=None,check=False):
     if action is not None:
         w.clicked.connect(lambda _=False:action())
     if glyph:
-        w.setIcon(icon(glyph,"#172143" if style=="primary" else "#C3C6CF",18,theme.ACCENT))
+        if style=="primary":
+            w.setIcon(icon(glyph,"#172143",18,hover="#111932"))
+        else:
+            w.setIcon(icon(glyph,"#C3C6CF",18,theme.ACCENT))
         w.setIconSize(QSize(17,17))
     if tip:
         w.setToolTip(tip)

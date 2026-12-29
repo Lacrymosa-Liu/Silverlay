@@ -1,5 +1,6 @@
 """Workflow checks at the supported laptop size, including actual Qt events."""
 import os
+from pathlib import Path
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,7 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from qingying import film_presets, welcome
+from qingying import film_presets
 from qingying.ui import MainWindow
 
 
@@ -61,39 +62,61 @@ def photo(tmp_path, name="a.png"):
     return str(path)
 
 
-def test_empty_workspace_switches_examples_without_edits(studio):
+def portrait_fixture(path):
+    """Existing licensed test plate, never a dependency of the startup UI."""
+    from PySide6.QtGui import QImage
+
+    asset = Path(__file__).resolve().parents[2] / "docs/media/portrait-window.jpg"
+    if not asset.is_file():
+        pytest.skip("Optional real portrait test fixture unavailable")
+    assert QImage(str(asset)).copy(20, 12, 560, 840).save(str(path))
+
+
+def test_empty_workspace_has_no_photos_and_choosing_a_stock_is_reversible(studio):
+    from PySide6.QtWidgets import QLabel
+
     w = studio
     assert w.welcome.isVisible() and w.start_import.isVisible()
     assert all(b.isHidden() for b in (w.export_button, w.sidebar, w.tool_rail, w.strip, w.canvas_toolbar))
     assert tuple(w.start_films) == tuple(film_presets.PRESETS)
-    sample = w.welcome.findChild(welcome.Sample)
-    assert sample and not sample.views["portrait"].isNull()
-    original = w.signature()
+    assert all(label.pixmap().isNull() for label in w.welcome.findChildren(QLabel))
+    original, preview = w.signature(), w.start_apply.text()
     for key, stock in w.start_films.items():
         click(stock)
-        assert sample.active == key
-        assert sample.views[key].size().toTuple() == (255, 383)
         assert stock.isChecked() and stock.text() in w.start_apply.text()
         assert stock.width() >= stock.fontMetrics().horizontalAdvance(stock.text())
-    QTest.mousePress(w.start_original, Qt.MouseButton.LeftButton)
-    assert sample.show_original
-    QTest.mouseRelease(w.start_original, Qt.MouseButton.LeftButton)
-    assert not sample.show_original and sample.active == key
+        assert sum(b.isChecked() for b in w.start_films.values()) == 1
+    QTest.keyClick(stock, Qt.Key.Key_Return)
+    assert not stock.isChecked() and w.start_apply.text() == preview
     assert w.doc is None and not w.paths and w.signature() == original
 
 
-def test_missing_examples_leave_all_six_offline_actions(app, tmp_path, monkeypatch):
-    monkeypatch.setattr(welcome, "MEDIA", tmp_path)
-    w = MainWindow()
-    w.show()
-    try:
-        assert not w.welcome.findChild(welcome.Sample)
-        assert w.start_import.isVisible()
-        for stock in w.start_films.values():
+def test_welcome_film_controls_do_not_move_on_selection_or_need_external_images(studio):
+    from PySide6.QtCore import QPoint
+
+    w = studio
+    stock = w.start_films["night_500t"]
+    for size in ((1060, 690), (1366, 768), (1920, 1080), (2560, 1440), (1060, 1100)):
+        w.resize(*size)
+        QTest.qWait(35)
+        origin = stock.mapTo(w, QPoint())
+        for state in (True, False):
             click(stock)
-            assert stock.text() in w.start_apply.text()
-    finally:
-        w.close()
+            QTest.qWait(10)
+            assert stock.isChecked() == state and stock.mapTo(w, QPoint()) == origin
+            for widget in (stock, w.start_import, w.start_apply):
+                assert widget.visibleRegion().boundingRect().height() == widget.height()
+            assert w.doc is None
+
+
+def test_missing_film_backend_explains_why_without_blocking_normal_import(studio):
+    w = studio
+    w.film_available = False
+    w.film_backend_text = "component offline"
+    w._workspace_chrome()
+    assert not w.start_apply.isEnabled() and w.start_apply.toolTip() == w.film_backend_text
+    assert not any(button.isEnabled() for button in w.start_films.values())
+    assert "不可用" in w.start_film_status.text() and w.start_import.isEnabled()
 
 
 def test_welcome_film_is_scoped_to_one_verified_photo_and_is_undoable(studio, tmp_path, monkeypatch):
@@ -112,6 +135,7 @@ def test_welcome_film_is_scoped_to_one_verified_photo_and_is_undoable(studio, tm
     assert not w.welcome.isVisible() and w.sidebar.isVisible()
     w._reset_workspace()
     w.set_workspace(1)
+    assert not any(b.isChecked() for b in w.start_films.values())
     click(w.start_films["gold_200"])
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (path, ""))
     click(w.start_apply)
@@ -263,7 +287,7 @@ def test_temporarily_showing_the_original_cannot_paint_over_hidden_edits(app):
 def test_small_screen_can_adjust_a_portrait_and_see_the_scope_without_scrolling(studio, tmp_path):
     w = studio
     source = tmp_path / "portrait.png"
-    assert welcome.read_examples()["original"].save(str(source))
+    portrait_fixture(source)
     w.open_paths([str(source)])
     settle(w)
     if w.analysis_error:
@@ -381,7 +405,7 @@ def test_releasing_strength_before_switch_applies_once_and_blocks_stale_export(s
 def test_history_restores_portrait_strength_scope_and_report_across_photos(studio, tmp_path):
     w = studio
     source = tmp_path / "portrait.png"
-    assert welcome.read_examples()["original"].save(str(source))
+    portrait_fixture(source)
     w.open_paths([str(source)])
     settle(w)
     if w.analysis_error:
@@ -639,7 +663,7 @@ def test_paired_trims_and_long_names_remain_accessible_at_both_densities(studio,
 
     w = studio
     source = tmp_path / "portrait.png"
-    assert welcome.read_examples()["original"].save(str(source))
+    portrait_fixture(source)
     w.open_paths([str(source)])
     settle(w)
     if w.analysis_error:
