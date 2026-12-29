@@ -209,3 +209,26 @@ RAW white balance and existing filters. On the Linux CPU, odd-width strips
 and full-frame colour matched exactly in all six directions, including
 the 16-bit comparison. The existing sixteen filters and six film recipes
 were left intact.
+
+## Desktop and MCP export parity
+
+```bash
+python app/tests/color/interop.py ../input ../qt-mcp-full --id w1
+python app/tests/color/interop.py ../input ../qt-mcp-16 --id w2 --depth 16 --edge 1400 --only balance
+```
+
+The script drives the offscreen Qt application, checks the default home
+film selector, clicks actual cards with QtTest, fills the export dialog and
+waits for the delivery queue. In parallel it maintains a separate stdio
+session against mcp_main.py, enumerates styles, applies the same controls
+and calls export_photo. Each pair is decoded and compared as full RGB with
+an embedded profile. The script checks source hashes before and after.
+The opt-in test relies on the pytest suite's StdioRPC client.
+
+On Linux CPU with the candidate from 7dd7cf5, all 13 pairs matched on w1
+at 2944×4416, sRGB 8-bit PNG. This covers six digital directions, six
+canonical film recipes and Balance with only light and colour at 85%.
+Examined native eye, cheek, hair-edge and high-key background details.
+On w2, two 910 px exports (Air and Portra) and one 1400 px 16-bit Balance
+export also matched. Qt offscreen does not exercise the Windows installer,
+display driver, GPU acceleration or optional native film backend.
