@@ -166,3 +166,20 @@ def test_partial_shape_tile_and_zero_reset_preserve_unrelated_edits(masked_photo
     kept, _, report = batch.auto_pair(doc, p, s, **options)
     assert report["measurements"]["shape_ok"] and not report["fit"]["applied"]
     assert all(kept[k] == p[k] for k in geometry.ALL_FACE_KEYS)
+
+
+def test_small_fringe_above_iris_can_clip_the_warp_with_both_corners_visible():
+    stack, face = _mask("clear"), _face()
+    x, y = np.rint(np.array(face["landmarks"][468])*470).astype(int)
+    # The edge lies above the pupil. Neither eye corner is obstructed.
+    patch = stack[y-23:y-10, x-8:x+8]
+    patch[:] = 0
+    patch[..., 1] = 222
+    stats = _signals(face, stack)
+    assert stats["support_left_eye"] > .65
+    assert stats["covered_left_eye"] and not stats["covered_right_eye"]
+    local, info = _partial(face, stats)
+    assert info["partial"] and "eye_size" not in local and local["nose_width"] < -5.
+    patch[:] = 0
+    patch[..., 1] = 90
+    assert not _signals(face, stack)["covered_left_eye"]

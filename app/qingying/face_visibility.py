@@ -13,6 +13,27 @@ _SITES = {
 }
 
 
+def _iris_obstruction(stack, iris, span):
+    """Check room for an iris and its falloff, even with both canthi visible."""
+    if len(iris) < 5:
+        return False
+    centre = iris[0]
+    radius = float(np.median(np.linalg.norm(iris[1:]-centre, axis=1)))
+    if not .015*span < radius < .085*span:
+        return False
+    radius *= 1.5
+    x0, y0 = np.maximum(0, np.floor(centre-radius).astype(int))
+    x1, y1 = np.maximum(0, np.ceil(centre+radius).astype(int)+1)
+    tile = stack[y0:y1, x0:x1]
+    if not tile.size:
+        return False
+    y, x = np.ogrid[y0:y0+tile.shape[0], x0:x0+tile.shape[1]]
+    disk = (x-centre[0])**2 + (y-centre[1])**2 <= radius**2
+    # Match the interior material stops used by portrait_boundary.
+    blocked = tile[..., (1, 2, 4, 5)].max(axis=2) > 160
+    return np.count_nonzero(blocked & disk) >= max(2., .02*disk.sum())
+
+
 def observe(stack, face):
     """Sample small patches in the unedited, source-aligned confidence map.
 
@@ -22,7 +43,8 @@ def observe(stack, face):
     """
     h, w = stack.shape[:2]
     p = np.asarray(face["landmarks"], np.float32) * np.float32([w-1, h-1])
-    radius = np.clip(np.linalg.norm(p[454] - p[234]) * .012, 1., 6.)
+    span = float(np.linalg.norm(p[454] - p[234]))
+    radius = np.clip(span * .012, 1., 6.)
     offsets = np.float32([(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1)]) * radius
     result = {}
     for zone, ids in _SITES.items():
@@ -38,6 +60,9 @@ def observe(stack, face):
         covered = (other > .46) & (other - skin > .20)
         result["support_" + zone] = float(skin.mean())
         result["covered_" + zone] = bool(np.count_nonzero(covered) >= 3)
+    for offset, side in ((468, "left_eye"), (473, "right_eye")):
+        if _iris_obstruction(stack, p[offset:offset+5], span):
+            result["covered_" + side] = True
     return result
 
 

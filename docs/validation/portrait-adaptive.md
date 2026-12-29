@@ -414,3 +414,18 @@ of one means unchanged energy in that band. They cannot diagnose real pores
 versus noise or judge the result at print size. Inspect the eye, cheek, nose
 and lip crops from a separate `--edge 0` export. Seven benchmark regressions
 passed, including isolation and a deliberately changed covering.
+
+### Iris near a fringe
+
+The eye corners can be visible while a protected fringe crosses the iris.
+Check for supported material around the iris ring, including clearance
+for the local falloff. Six development cases switched to nose and lip
+adjustments only. In a cached 145-primary-face reprojection at 896 px,
+120 remained eligible for at least one local control. The highest measured
+change in iris aspect at 98 fell from 4.73% to 1.89%. At 74 the maximum
+fell from 4.15% to 1.27%. Safety scale stayed at 1. No measured eye width,
+lid height or alar width regressed in absolute magnitude by more than
+0.1 percentage point from 74 to 98. This isolates the geometric change
+using the earlier analysis measurements. It omits the new hand-nose
+check and is separate from end-to-end validation. The 22 occlusion
+tests passed, including one with an exposed pupil and both canthi.
