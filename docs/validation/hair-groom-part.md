@@ -540,3 +540,36 @@ Medians over the same 11 detected protected portraits at original size:
 In 9ff7d49, the bright lines in 001 and 010 became too even, 005 lost
 fine grain and 009 showed excess edge contrast. The isolated crossing
 gains above do not justify those changes to already aligned hair.
+
+### Protecting coherent hair in a broad reflection
+
+Use a second orientation vote on sensor-scale texture. A bright band can
+otherwise dominate a large lock in a high-resolution export. Gate the
+correction by sustained signed support or a local change of axis. Measure
+direction disagreement *before* pooling, so a coherent rotation of a curl
+does not look like random texture. Replace the previous contrast gain
+with a comparison of the two ends of an interrupted lock. Measure each
+relative to its own two neighbours, keeping changes in illumination
+common to adjacent locks.
+
+| Protected, 11 native | Fibre / correlation | Along / correlation | Edge | Bright links | Mean absolute ΔL* |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Silk 50 | .980 / .996 | .930 / .990 | .993 | .998 | .059 |
+| Silk 100 | .964 / .984 | .882 / .963 | .987 | .996 | .128 |
+
+The fine irregularities in 004, 005, 010 and 011 stayed visible. The
+highlights in 002 were still distorted in the original. Neither import
+nor detection was changed. On the eight solo photos at 100, the brown
+diagonal retained 9.3%, its two arcs 22.0% and 36.2%, the three dark
+crossings 12.4–21.8% and the six marked protected lines 89.8–101.7%.
+The short loose arc retained 60.0%. The copper fringe lost less of its
+natural grain, but the right crossing retained 57.0%. Improvement in
+both short cuts and the curls at full composition remained subtle.
+The eight original and eight isolated lustre pixel hashes matched 9ff7d49.
+
+The earlier synthetic clean-lock test required an increase in contrast
+even without a defect. It now bounds RMS and absolute error on both bright
+and dark crests. Tests for direction sign and person separation use genuine
+interruptions in their fixtures. Four additional scales check phase, edges
+and light continuity on a curved, irregular specular band at 0/50/100.
+The hair suite passed 304 tests on CPU.

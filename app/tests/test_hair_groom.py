@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from qingying import hair_colour as hair, hair_view
+from tests.hair_groom_locks import measure_lock
 
 
 GROOM = {"hair_silk": 100., "hair_strand": 100.}
@@ -43,7 +44,7 @@ def test_bending_fibres_survive_while_uncorrelated_noise_falls(scale, angle):
     assert np.sqrt(np.mean(error ** 2)) < 1.25
 
 
-def test_silk_models_light_and_shade_of_locks_without_lifting_the_head():
+def test_silk_keeps_light_and_shade_of_uninterrupted_locks():
     y, x = np.indices((160, 280), dtype=np.float32)
     x += 5. * np.sin(.04 * y)
     bundle = 6. * np.cos(.237 * x)
@@ -52,10 +53,35 @@ def test_silk_models_light_and_shade_of_locks_without_lifting_the_head():
     half = _flow(source, values={"hair_silk": 50.})
     interior = np.s_[15:-15, 23:-23]
     delta = (full - source)[interior]
-    assert delta[bundle[interior] > 4.].mean() > .8
-    assert delta[bundle[interior] < -4.].mean() < -.8
-    assert abs(delta.mean()) < .15
+    assert abs(delta[bundle[interior] > 4.]).mean() < .05
+    assert abs(delta[bundle[interior] < -4.]).mean() < .05
+    assert np.sqrt(np.mean(delta ** 2)) < .1
     np.testing.assert_allclose(half, (full + source) * .5, atol=1.e-5)
+
+
+@pytest.mark.parametrize("scale, angle", [(.68, .6), (1., -.33), (2.25, .94), (3.7, -.17)])
+def test_undisturbed_irregular_fibres_in_a_curved_sunlit_ribbon(scale, angle):
+    y, x = np.indices((187, 232), np.float32)
+    u = (x - 115.) * np.cos(angle) + (y - 93.) * np.sin(angle)
+    v = (y - 93.) * np.cos(angle) - (x - 115.) * np.sin(angle)
+    u += 9. * scale * np.sin(v / (47. * scale))
+    # The width, position and texture of the reflection change independently.
+    width = 23. + 10. * np.cos(u / 27.)
+    light = np.exp(-.5 * np.square((v + 11. * np.sin(u / 43.)) / width))
+    fibres = 1.6 * np.sin(2.26 * u + .65 * np.cos(.04 * v)) + 1.2 * np.sin(1.11 * u)
+    fibres += 1.7 * np.sin(.67 * u / scale) + .7 * np.cos(.215 * u * np.cos(.005 * v))
+    src = 11. + 19. * light + 3.1 * np.cos(.21 * u / scale) + fibres * (.97 + 1.8 * light)
+    src = np.float32(src + np.random.default_rng(993).normal(0., .35, src.shape))
+    for amount in (0., 50., 100.):
+        out = _flow(src, scale=scale, values={"hair_silk": amount})
+        if not amount:
+            np.testing.assert_array_equal(src, out)
+        metrics = measure_lock(src, out)
+        assert .94 < metrics["fibre"] < 1.06
+        assert metrics["fibre_corr"] > .98
+        assert .94 < metrics["edge"] < 1.06
+        assert metrics["bright_links"] > .975
+        assert abs(metrics["dL"]) < .08
 
 
 @pytest.mark.parametrize("scale, angle, sign", [
@@ -202,13 +228,18 @@ def test_streamline_tracing_is_independent_of_eigenvector_sign():
     guide = hair._luma_guide(source, 1.)
     # A high-frequency pattern alone does not establish a broad lock.
     assert np.std(hair._lock_relief(source, np.ones_like(source), 1., guide)) < .1
-    source += 4. * np.cos(.21 * x + 1.2 * np.sin(.1 * y))
+    # Interrupt a visible lock. Its endpoints should reconnect from
+    # both directions, regardless of the orientation convention.
+    crest = 7. * np.cos(.21 * x + .61 * np.sin(.1 * y))
+    gap = np.exp(-.5 * ((y - 85.) / 2.7)**2)
+    source += crest * (1. - gap)
     tx, ty, coherence = hair._bundle_field(source, np.ones_like(source), 1.)
     sign = np.float32(np.where((x + y) % 2, 1., -1.))
     mask = np.ones_like(source)
     first = hair._lock_relief(source, mask, 1., (tx, ty, coherence))
     second = hair._lock_relief(source, mask, 1., (sign * tx, sign * ty, coherence))
-    assert np.std(first) > .2
+    centre = (gap > .82) & (abs(crest) > 5.) & (x > 20) & (x < 200)
+    assert np.mean((np.sign(crest) * first)[centre]) > .4
     np.testing.assert_allclose(first, second, atol=1.e-5)
 
 
@@ -260,6 +291,10 @@ def test_groom_keeps_occluded_ends_but_skips_a_detached_second_head(monkeypatch,
                               matte=matte, progress=np.zeros_like(matte))
     monkeypatch.setattr(hair, "_support", lambda *args: support)
     light = .31 + .06 * np.sin(27. * x - 8. * y) + .025 * np.sin(112. * x)
+    # Each component contains a transverse interruption. The selected
+    # locks should respond even when the lower lock is disconnected.
+    for location in (-.55, 1.03):
+        light += .145 * np.exp(-.5 * np.square((y - location) * 135.))
     src = np.dstack((light, .9 * light, .7 * light))
 
     def finish(settings):

@@ -405,6 +405,20 @@ def _bundle_field(y, mask, scale):
     a, b = cv2.split(ring)
     follow = .12 + .50 * view.smooth((u * a + v * b - .05) / .35)
     x, z = a + follow * (u-a), b + follow * (v-b)
+    # A broad reflection can turn the low-frequency gradient across an
+    # entire lock. Vote independently with the finest resolved texture.
+    fine = y - cv2.GaussianBlur(y, (0, 0), 1.76)
+    sx = cv2.Sobel(fine, -1, 1, 0, scale=.125)
+    sy = cv2.Sobel(fine, -1, 0, 1, scale=.125)
+    power = sx * sx + sy * sy
+    mass = mask * mask / (power + .12)
+    feature = np.dstack(((sx * sx - sy * sy) * mass, 2. * sx * sy * mass, power * mass))
+    fx, fy, energy = cv2.split(average(feature, round(1.47 * radius)))
+    agreement = cv2.magnitude(fx, fy)
+    level = agreement / (energy + .05)
+    mix = .70 * view.smooth((level - .35) / .28)
+    x += mix * (fx / (agreement + .035) - x)
+    z += mix * (fy / (agreement + .035) - z)
     angle = .5 * cv2.phase(x, z)
     return -np.sin(angle), np.cos(angle), cv2.magnitude(x, z)
 
@@ -458,7 +472,7 @@ def _crossing_delta(y, mask, scale, field):
     confidence *= view.smooth((coverage - .04) / .50)
     confidence *= view.smooth((cv2.boxFilter(mask, -1, (13, 13)) - .82) / .17)
     mix = agreement * confidence * view.smooth((mask - .65) / .30)
-    return -residual * mix, mix, 1.66 * step
+    return -residual * mix, mix, 1.66 * step, abs(support)
 
 
 def _slant_support(y, mask, scale, field):
@@ -508,12 +522,18 @@ def _slant_support(y, mask, scale, field):
     vy /= norm
     sine = abs(ax * vy - ay * vx)
     info = np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
-    return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62))
+    return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62)), local * abs(ax * ty - ay * tx)
 
 
-def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step):
+def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     """Connect the two ends of a hidden fibre, including its colour."""
-    support, u, r, rate = _slant_support(y, mask, scale, field)
+    (support, u, r, rate), transverse = _slant_support(y, mask, scale, field)
+    # A real crossing changes the measured orientation or has strong
+    # signed support over consecutive pixels. A noisy highlight can be
+    # a local extremum yet agree with its parent lock.
+    picked = np.maximum(view.smooth((transverse - .085) / .28), view.smooth((vote - .54) / .33))
+    base = base * picked
+    opacity = opacity * picked
     guard = cv2.erode(mask, np.ones((35, 35), np.uint8))
     blend = view.smooth((support - .035) / .12) * view.smooth((guard - .1) / .5)
     tx, ty, _ = field
@@ -550,7 +570,7 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step):
     return base + blend * (delta[..., 0] - base), chroma
 
 
-def _fibre_delta(y, mask, scale):
+def _fibre_delta(y, mask, scale, field):
     """Repair short discontinuities only where local fibres predict them."""
     tx, ty, coherence = _luma_guide(y, min(1.15, scale))
     h, w = y.shape
@@ -586,11 +606,34 @@ def _fibre_delta(y, mask, scale):
     gain = significant * (.16 + .72 * evidence) + .36 * isolated
     gain *= (.10 + .88 * view.smooth((coherence - .08) / .52)) / (1. + np.square(side / 7.))
     gain *= view.smooth((cv2.boxFilter(mask, -1, (11, 11)) - .78) / .20)
-    return np.minimum(gain * view.smooth((mask - .58) / .40), .86) * correction
+
+    gain = np.minimum(gain * view.smooth((mask - .58) / .40), .86)
+    bx, by, coarse = field
+    oblique = abs(bx * ty - by * tx)
+    side_energy = np.square(coherence * oblique)
+    # A curl can rotate the whole field. Compare axes at the same
+    # position before pooling to avoid treating that turn as disorder.
+    span = max(8, round(10. * scale))
+
+    def avg(a):
+        return cv2.boxFilter(a, -1, (2 * span + 1,) * 2)
+
+    spread = avg(mask * side_energy) / (avg(mask * coherence * coherence) + .025)
+    reliable = view.smooth((coarse - .06) / .23)
+    conflict = view.smooth((oblique * coherence - .08) / .28)
+    outlier = view.smooth((abs(correction) - 1.42 * deviation - .41 * side) / (.92 * deviation + .33))
+    picked = np.maximum(conflict, outlier)
+    disorder = view.smooth((spread - .011) / .024) * reliable
+    # An uncorrelated fluctuation on a well resolved fibre recurs in
+    # the prediction error. It need not be a transverse hair.
+    grain = view.smooth((local(evidence) - .5) / .33)
+    grain *= view.smooth((local(coarse + coherence) - 1.14) / .26)
+    gain *= np.maximum(grain, .06 + .94 * np.maximum(.72 * picked, disorder))
+    return gain * correction, disorder
 
 
-def _lock_relief(y, mask, scale, field, repaired=None):
-    """Model light and shade along existing locks, preserving transverse light."""
+def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
+    """Close a gap if two ends agree on a departure from the local light."""
     tx, ty, coherence = field
     h, w = y.shape
     xx = np.arange(w, dtype=np.float32)
@@ -607,15 +650,22 @@ def _lock_relief(y, mask, scale, field, repaired=None):
             band = cv2.boxFilter(band, -1, (size, size))
         return band[..., 0] / np.maximum(band[..., 1], .01), band[..., 1]
 
-    # Avoid modelling the removed strand as a bright crest. Keep the
-    # broad reference tied to the unmodified exposure.
-    body, coverage = blur(y if repaired is None else repaired, max(1.85, 3.1 * scale))
-    donors = np.dstack((body, coverage))
-    broad, mass = blur(y, max(7., 12. * scale))
+    # Avoid measuring the removed strand as a bright crest.
+    body, coverage = blur(y if repaired is None else repaired, max(2.15, 2.55 * scale))
     axes = np.dstack((tx * tx, tx * ty, coherence))
 
     def sample(image, dx, dy):
         return cv2.remap(image, xx + dx, yy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    # Measure the crest relative to nearby hair on both sides.
+    # A wide specular band may interrupt many locks at once.
+    radius = max(6., 6. * scale)
+    band = np.dstack((body, coverage))
+    a, p = cv2.split(sample(band, -ty * radius, tx * radius))
+    b, q = cv2.split(sample(band, ty * radius, -tx * radius))
+    mass = np.minimum(coverage, np.minimum(p, q))
+    centre = body - .5 * (a + b)
+    donors = np.dstack((centre, mass))
 
     def follow(step):
         # Integrate to the midpoint using t t^T. Interpolating signed
@@ -628,29 +678,20 @@ def _lock_relief(y, mask, scale, field, repaired=None):
         weight = view.smooth((bend - .58) / .34) * view.smooth((c - .02) / .35)
         return value, weight * view.smooth((support - .56) / .37)
 
-    first, p = follow(-5.2 * scale)
-    last, q = follow(5.2 * scale)
-    consistent = view.smooth((coherence - .03) / .42)
-    track = np.sqrt(p * q) * consistent
-    change = (.5 * (first + last) - body) / (1. + np.square((first - last) / 10.))
-    centre = body + .59 * track * change
-    left, ml = cv2.split(sample(donors, -11.5 * scale * ty, 11.5 * scale * tx))
-    right, mr = cv2.split(sample(donors, 11.5 * scale * ty, -11.5 * scale * tx))
-    transverse = (centre - .5 * (left + right)) * view.smooth((np.minimum(ml, mr) - .56) / .37)
-    across = transverse / (1. + np.square((left - right) / (8. + abs(transverse))))
-    central = centre - broad
-    # Existing light bands running across the fibres have little transverse
-    # relief. Reserve stronger modelling for long crests and valleys.
-    strength = view.smooth((abs(across) + .1) / (abs(central) + .7))
-    focus = (.12 + .88 * strength) * (.32 + .68 * consistent)
-    lock = .22 * across + .78 * central
-    shadow = 1. / (1. + np.square(broad / 11.))
-    relief = lock * (.87 + 1.77 * shadow) / (1. + np.square(lock / (15. - 8.4 * shadow)))
-    relief *= focus * (1. + .44 * shadow * view.smooth(relief / 1.8))
-    relief += .54 * track * change
-    valid = view.smooth((mass - .61) / .32) * view.smooth((mask - .67) / .32)
-    valid *= view.smooth((92. - body) / 30.) * view.smooth(body / 1.75)
-    return valid * np.clip(relief, -.285 * y, .43 * y + .6)
+    first, p = follow(-3.80 * scale)
+    last, q = follow(3.80 * scale)
+    steady = view.smooth((coherence - .05) / .36) * np.sqrt(p * q)
+    # Preserve the original base illumination. Match signed departures
+    # from that base on the two ends of the same lock.
+    middle = .5 * (first + last)
+    delta = middle - centre
+    side = abs(first - last)
+    consistent = 1. / (1. + np.square(side / (2.4 + .65 * abs(middle))))
+    valid = view.smooth((mass - .66) / .30) * view.smooth((mask - .65) / .32)
+    stable = steady * valid * consistent * view.smooth((abs(middle) - .15) / .85)
+    intent = view.smooth((abs(delta) - .24 * side - .11) / (.39 * abs(middle) + .7))
+    gap = np.clip(delta * stable * intent, -.32 * y, .35 * y + .4)
+    return gap * (.14 + .78 * disorder)
 
 
 def _detached_heads(matte, frame, rect, landmarks):
@@ -719,16 +760,16 @@ def _flow(lab,mask,scale,values,exclude=None):
         target = mask if exclude is None else np.where(exclude, 0., mask)
         clean = np.where(target > 0., y, 0.)
         field = _bundle_field(clean, target, scale)
-        crossing, opacity, stride = _crossing_delta(clean, target, scale, field)
+        crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
         # Both settings can clear an interruption. Reconstruct it once.
         delta = (silk + stray - silk * stray) * crossing
         if silk:
-            bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride)
+            bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride, vote)
             delta += silk * (bridge - crossing)
             lab[..., 1:] += silk * chroma
             repaired = clean + bridge
-            delta += silk * (_fibre_delta(repaired, target, scale)
-                             + _lock_relief(clean, target, scale, field, repaired))
+            fine, disorder = _fibre_delta(repaired, target, scale, field)
+            delta += silk * (fine + _lock_relief(clean, target, scale, field, repaired, disorder))
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
             cross, trust = _cross_flow(clean, target, scale, *fine)
@@ -788,8 +829,8 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         if not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
             m[exclude] = 0
             exclude = None
-    # The field and line vote feed the fine predictor and the two side
-    # samples of the repaired body. The broad surround is independent.
+    # Allow for the field, ridge detector, side samples and both ends
+    # of the repaired lock.
     pad = round(scale * (42 if values.get("hair_lustre") else 26)) + 4
     if groom:
         pad = max(pad, 32, round(35 * scale) + 4)
