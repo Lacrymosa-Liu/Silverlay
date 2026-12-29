@@ -920,3 +920,33 @@ All five desktop checks listed for 5054aab passed again, as did the strong
 combined look on dev18/001, dev29/004 and protected/011 and the medium
 look on dev18/005 and dev29/005. Eight native lustre-only PNG files again
 matched 5054aab byte for byte. These were Linux offscreen CPU checks.
+
+### Reuse during silk slider changes
+
+Cache the response at unit strength before the strand and lustre mix.
+Use the complete current Lab tile, effective floating matte, dimensions
+and scale as the key. Compact the five response channels to active pixels
+and evict at 48 MiB or 24 entries. No files, image objects, RGB arrays,
+or references to a document are kept. A render above 1800 px on the long
+side bypasses this cache. Clearing the models also drops the plans.
+
+In a separate CPU process with one OpenCV thread, load the source once,
+detect with `batch._detect`, prepare the preview and warm
+`engine.render` at silk 20. For each of 31, 54, 87 and 100, render once
+with `hair_colour._clear_silk()` immediately before timing, and once
+with the existing plan, alternating which runs first. Other controls are
+zero. The following are medians of the four measurements, in seconds.
+The source for dev18/002 is only 1024 px long.
+
+| Photo | 960 new | 960 reuse | 1800 new | 1800 reuse |
+| --- | ---: | ---: | ---: | ---: |
+| dev18/002 | .240 | .021 | .214 | .021 |
+| protected/011 | 1.418 | .079 | 3.534 | .251 |
+| dev29/005 | 1.072 | .064 | 4.206 | .225 |
+
+The largest difference between paired float RGB renders was 9e−8.
+8-bit pixels matched for every pair. Timings exclude file load, face
+detection, analysis and GUI display. Changing an earlier adjustment
+or a mask can require the full search again. The first render on a
+large hair region remains slow. The 346 hair tests passed, including
+invalidation, release of the image, eviction and a clear during a render.

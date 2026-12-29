@@ -5,11 +5,15 @@ source. Apply independent, band-limited edits to the user's current pixels.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
+from threading import RLock
+import hashlib
+
 import cv2
 import numpy as np
 
-from . import hair_specs as spec,hair_view as view
+from . import hair_specs as spec,hair_view as view,model_runtime
 from .portrait import _LEFT_BROW,_RIGHT_BROW,_LEFT_EYE,_RIGHT_EYE,_LIPS,_LOWER_NOSE,_OVAL
 
 
@@ -1105,7 +1109,65 @@ def _groom_exclusion(source, face, others):
         return _detached_heads(d.matte, d.frame, d.rect, face["landmarks"])
 
 
-def _flow(lab,mask,scale,values,exclude=None):
+# Slider changes share the same direction and donor search. Bound these
+# fields separately from the analysis masks. Never keep a document or RGB.
+_SILK_BYTES = 48 * 1024 * 1024
+_silk_plans = OrderedDict()
+_silk_lock = RLock()
+
+
+def _clear_silk():
+    # In-flight renders may still hold the old dictionary.
+    global _silk_plans
+    with _silk_lock:
+        _silk_plans = OrderedDict()
+
+
+model_runtime.register_close(_clear_silk)
+
+
+def _silk_plan(lab, clean, target, scale, reuse):
+    use = slice(None)
+    if reuse:
+        # Earlier edits (including a scalp fill), the exact active mask
+        # and the sampling scale all affect the search. Source identity
+        # alone cannot distinguish two versions of an upstream edit.
+        stamp = hashlib.sha256(np.ascontiguousarray(lab))
+        stamp.update(np.ascontiguousarray(target))
+        key = (clean.shape, scale, stamp.digest())
+        use = target > 0.
+        with _silk_lock:
+            cache = _silk_plans
+            if key in cache:
+                cache.move_to_end(key)
+                return use, cache[key]
+
+    field = _bundle_field(clean, target, scale)
+    crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
+    bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride, vote)
+    repaired = clean + bridge
+    fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
+    lock = _lock_relief(clean, target, scale, field, repaired, disorder)
+    profile = _profile_delta(clean, target, scale, field, bridge, disorder)
+    available = np.maximum(0., repaired + fine + lock)
+    profile *= view.smooth((clean - .8) / 5.)
+    profile = np.clip(profile, -.33 * available, .36 * available + .4)
+    plan = crossing, resolved, bridge + fine + lock + profile, chroma
+    if not reuse:
+        return use, plan
+
+    compact = tuple(a[use] for a in plan)
+    for a in compact:
+        a.flags.writeable = False
+    with _silk_lock:
+        cache[key] = compact
+        cache.move_to_end(key)
+        while len(cache) > 24 or sum(a.nbytes for p in cache.values() for a in p) > _SILK_BYTES:
+            cache.popitem(last=False)
+    return use, compact
+
+
+def _flow(lab,mask,scale,values,exclude=None,reuse=False):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
     gloss=values.get("hair_lustre",0.)*.01
@@ -1117,21 +1179,17 @@ def _flow(lab,mask,scale,values,exclude=None):
     if silk or stray:
         target = mask if exclude is None else np.where(exclude, 0., mask)
         clean = np.where(target > 0., y, 0.)
-        field = _bundle_field(clean, target, scale)
-        crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
-        # Both settings can clear an interruption. Reconstruct it once.
-        delta = (1. - silk) * stray * crossing
         if silk:
-            bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride, vote)
-            repaired = clean + bridge
-            fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
-            lock = _lock_relief(clean, target, scale, field, repaired, disorder)
-            profile = _profile_delta(clean, target, scale, field, bridge, disorder)
-            available = np.maximum(0., repaired + fine + lock)
-            profile *= view.smooth((clean - .8) / 5.)
-            profile = np.clip(profile, -.33 * available, .36 * available + .4)
-            delta += silk * resolved * (bridge + fine + lock + profile)
-            lab[..., 1:] += (silk * resolved)[..., None] * chroma
+            use, plan = _silk_plan(lab, clean, target, scale, reuse)
+            crossing, resolved, response, chroma = plan
+            # Both settings can clear an interruption. Reconstruct it once.
+            factor = silk * resolved
+            delta[use] = (1. - silk) * stray * crossing + factor * response
+            lab[..., 1:][use] += factor[..., None] * chroma
+        else:
+            field = _bundle_field(clean, target, scale)
+            crossing, _, _, _ = _crossing_delta(clean, target, scale, field)
+            delta = stray * crossing
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
             cross, trust = _cross_flow(clean, target, scale, *fine)
@@ -1142,13 +1200,13 @@ def _flow(lab,mask,scale,values,exclude=None):
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 
-def _tile(img,mask,t,d,p,scale,exclude=None):
+def _tile(img,mask,t,d,p,scale,exclude=None,reuse=False):
     lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
     # A pure grooming pass should add its own lightness change only.
     # Cancel OpenCV's RGB -> Lab lattice rounding in flat or protected areas.
     groom_only = not spec.active(p, ("hair_lustre", "hair_root_balance", "hair_dye_amount"))
     reference = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) if groom_only else img
-    _flow(lab,mask,scale,p,exclude)
+    _flow(lab,mask,scale,p,exclude,reuse)
     _recolour(lab,t,d,p)
     converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
     if groom_only:
@@ -1212,6 +1270,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     # Balance both dimensions for the longer tracing halo. Bound the
     # largest padded tile by the old 416 by 1152 tile at maximum scale.
     silk = bool(values.get("hair_silk"))
+    reuse = silk and max(rgb.shape[:2]) <= 1800
     snap = _profile_step(scale) if silk else 1
     rows = _tile_extent(h, 816) if silk else 416
     for row in range(0, h, rows):
@@ -1258,7 +1317,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
                 sl = np.s_[b:end_y, a:end_x]
                 edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
                                t[sl].astype(np.float32) / 255., d, values, scale,
-                               None if exclude is None else exclude[sl])
+                               None if exclude is None else exclude[sl], reuse)
                 out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
     return out
 
