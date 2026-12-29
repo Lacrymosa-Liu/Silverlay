@@ -296,3 +296,28 @@ PNG. At 8d3678a an additional two desktop and stdio exports on dp087
 matched at 4208 × 3120, including the fixed window with Studio at 80%.
 Replaying the 20 native detail cases above at this strength across
 275,279,868 pixels added no new black or peak pixels at 8 or 16 bits.
+
+## Additional cameras and coloured lights
+
+    python app/tests/color/matrix.py ../input ../variety --split variety --input-ev 0 --edge 720 --sets balance adaptive
+    python app/tests/color/native_balance.py ../input ../variety-full --split variety
+
+The variety development split adds 24 first-frame DNGs from 15 burst
+prefixes in the same licensed HDR+ dataset. They do not share a prefix
+with mobile_check or shade_check, or a burst with an earlier sample.
+DNG model tags include Nexus 5, Nexus 6, Nexus 6P, Pixel XL and device
+codenames. No device identifier is used for tuning. The set includes
+car, window, stage and outdoor portraits, a fruit display, neon lights,
+a snowfield, foam, white crockery and an aircraft against the sky.
+
+On 8d3678a, inspected 192 preview images. Balance 85 and the six separate
+grades at 80% had no added black or peak pixels in these previews. Check
+vp003 and vp065 for low contrast after fill, vp103 for silhouettes, and
+vp125 for noise and the effect of coloured backlight.
+
+At native size the Balance patch from the editor preview produced 11
+new peak pixels at **each** depth across 281,323,328 pixels, zero new
+black pixels. The first affected positions were (2243, 2247) on a pale
+rock in vp121, (2207, 1370) on sea spray in vp148 and (3466, 1417) on
+a reflective backpack strap in vp152. These are 5, 3 and 3 pixels
+respectively. Check the native frames even when the preview looks fine.
