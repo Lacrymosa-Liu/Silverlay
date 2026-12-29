@@ -74,7 +74,8 @@ def _isolated(gray, q, sign):
     return outer.min() > .40*peak
 
 
-def _step(q, gray, domain, sign, sigma, contrast, grain, length):
+def continuation(q, gray, domain, sign, sigma, contrast, grain, length):
+    """Measure one tentative continuation. Callers must verify the banks."""
     t = q[-1]-q[-min(len(q), 13)]
     norm = np.linalg.norm(t)
     if norm < 4.:
@@ -124,8 +125,7 @@ def _step(q, gray, domain, sign, sigma, contrast, grain, length):
         return
     lateral = (drift-len(central)//2)*.5
     tail = base[k]+normal*lateral[:, None].astype(np.float32)
-    if _isolated(gray, tail, sign):
-        return tail, good
+    return tail, good
 
 
 def follow(gray, domain, line, pixel, maximum):
@@ -138,11 +138,13 @@ def follow(gray, domain, line, pixel, maximum):
         sections, reliable = [], []
         for left in range(0, maximum, 44):
             length = min(44, maximum-left)
-            result = _step(q, gray, domain, line.sign, line.sigma*pixel,
-                           line.contrast, line.grain, length)
+            result = continuation(q, gray, domain, line.sign, line.sigma*pixel,
+                                  line.contrast, line.grain, length)
             if result is None:
                 break
             q, good = result
+            if not _isolated(gray, q, line.sign):
+                break
             sections.append(q)
             reliable.append(good)
             if len(q) < length:

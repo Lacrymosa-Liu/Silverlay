@@ -291,7 +291,8 @@ def _wisps(window, masks, size, rgb, gray):
             yield path
 
 
-def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=False, wisp=False):
+def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *,
+            trim=False, wisp=False, extended=False):
     q, contrast = line.points, line.contrast
     radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))*pixel
     temple = wisp and kind == _FACE
@@ -301,6 +302,10 @@ def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=F
         visible = np.clip((contrast-20.)/30., 0., 1.)
         radius = float(max(1.85, 2.4*line.sigma+.5*visible))*pixel
     step = max(3.8*pixel, radius+pixel)
+    if extended:
+        # Match the verified inner banks at the mixed root, outside the
+        # brush radius. A more distant sample may be on the next strand.
+        step = max(3.2, radius+.5)
     limit = np.array(material.shape[::-1])-1
     left = np.clip(np.rint(q+step*line.normal).astype(int), 0, limit)
     right = np.clip(np.rint(q-step*line.normal).astype(int), 0, limit)
@@ -345,7 +350,9 @@ def _stroke(line, material, size, rgb, gray, kind, anchored, pixel=1., *, trim=F
     # Luminance alone misses a colour boundary with equal brightness.
     if (np.median(np.ptp(delta, axis=1)) > max(11., contrast*.44) and
             np.ptp(np.median(delta, axis=0)) > max(7., contrast*.32)):
-        return
+        if (not extended or np.ptp(np.median(delta, axis=0)) > .65*contrast
+                or not stray_shoulder._narrow(rgb, gray, q, stray_lines.normals(q, 2.4), contrast)):
+            return
     # Taper at a bundle or a veto. A short crossing can be bridged only
     # inside the same material. Never use the coarse segmentation as ink.
     trust = cv2.GaussianBlur(reliable.astype(np.float32)[:, None], (1, 17), 3.).ravel()
@@ -568,15 +575,31 @@ def _central(source, fr, masks, face):
     return fr, material, active, count
 
 
-def _shoulder(fr, rgb, gray, cloth, distance, existing):
+def _shoulder(fr, rgb, gray, cloth, distance, mixed, existing):
     material = np.uint8(cloth)*_CLOTH
     tips = []
+    permitted = mixed_material = corridor = None
     for line in stray_shoulder.paired(rgb, gray, cloth, distance, fr.unit):
+        if permitted is None:
+            edge = cv2.distanceTransform(np.uint8(~cloth), cv2.DIST_L2, 5)
+            permitted = cloth | (mixed & (edge < .022*fr.unit))
+            mixed_material = np.uint8(permitted)*_CLOTH
+            corridor = np.zeros_like(material)
+        longer = stray_shoulder.extend(line, rgb, gray, cloth, distance, permitted, fr.unit)
+        if longer is not None:
+            path = _stroke(longer, mixed_material, fr.unit, rgb, gray, _CLOTH, True,
+                           trim=True, wisp=True, extended=True)
+            if path is not None and len(path.points) > len(line.points):
+                q = np.rint(path.points).astype(np.int32)
+                cv2.polylines(corridor, [q], False, 1, math.ceil(path.radius*5.))
+                tips.append(path)
+                continue
         path = _stroke(line, material, fr.unit, rgb, gray, _CLOTH, True, trim=True, wisp=True)
         if path is not None:
             tips.append(path)
     if not tips:
         return
+    material[(corridor > 0) & permitted] = _CLOTH
     # The main pass has precedence. Exclude its centres and donor edges
     # from this search on the original (not a previously retouched) shot.
     for region, _, paths, _ in existing:

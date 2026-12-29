@@ -11,16 +11,22 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from . import hair_view as view, stray_detail, stray_lines, stray_textile
+from . import hair_view as view, stray_detail, stray_follow, stray_lines, stray_textile
 
 
 def _distance(mask, size):
     return cv2.distanceTransform(np.uint8(~mask), cv2.DIST_L2, 5)/size
 
 
-def _cloth(fr, stack, hair):
-    return ((fr.sample(stack, 4) > 96) & (hair < 147) & (fr.sample(stack, 2) < 34)
-            & (fr.sample(stack, 5) < 18) & (fr.sample(stack, 3) < 30) & (fr.sample(stack, 0) < 32))
+def _cloth(fr, stack, hair, *, transition=False):
+    fabric, body, accessory, skin, bg = (fr.sample(stack, i) for i in (4, 2, 5, 3, 0))
+    solid = ((fabric > 96) & (hair < 147) & (body < 34)
+             & (accessory < 18) & (skin < 30) & (bg < 32))
+    if not transition:
+        return solid
+    mixed = ((fabric > 42) & (hair < 180) & (body < 25)
+             & (accessory < 14) & (skin < 24) & (bg < 26))
+    return solid, mixed
 
 
 def _patches(source, face, stack):
@@ -69,15 +75,17 @@ def windows(source, face, others, stack, protect):
     for fr in _patches(source, face, stack):
         hair = fr.sample(stack, 1)
         u, v = fr.grid()
-        cloth = (_cloth(fr, stack, hair) & (abs(u) > .23) & (abs(u) < 1.60)
-                 & (v > .59) & (v < 2.12))
-        cloth &= (view.avoid(fr, source, face, others) | fr.sample(protect)) == 0
+        cloth, mixed = _cloth(fr, stack, hair, transition=True)
+        allowed = (abs(u) > .23) & (abs(u) < 1.60) & (v > .59) & (v < 2.12)
+        allowed &= (view.avoid(fr, source, face, others) | fr.sample(protect)) == 0
+        cloth &= allowed
         if not cloth.any():
             continue
+        mixed &= allowed & ~cloth
         distance = _distance(hair >= 124, fr.unit)
         rgb = fr.photo(source)
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
-        yield fr, rgb, gray, cloth, distance
+        yield fr, rgb, gray, cloth, distance, mixed
 
 
 def _profile(rgb, gray, domain, distance, size, xy):
@@ -161,6 +169,57 @@ def paired(rgb, gray, cloth, distance, size):
             peers = roots
         if _neighbours(line, peers, cloth, min(22., .044*size)) is not None:
             yield line
+
+
+def extend(line, rgb, gray, cloth, distance, permitted, size):
+    """Trace an exposed tip a short way back toward its mixed root.
+
+    A far bank may encounter a parallel tip. Instead of relying on that
+    bank, require a narrow peak with two distinct RGB flanks at close range.
+    """
+    if (len(line.points) > .11*size or line.signal < 6. or line.contrast < 12.
+            or stray_textile._embellished(rgb, line.points)):
+        return
+    x, y = np.rint(line.points[[0, -1]]).astype(int).T
+    near = distance[y, x]
+    if near.min() > .012:
+        return
+    direction = 1 if near[-1] <= near[0] else -1
+    seed = line.points[::direction]
+    length = min(24, round(.029*size), round(1.25*len(seed)))
+    step = stray_follow.continuation(seed, gray, permitted, line.sign, line.sigma,
+                                     line.contrast, line.grain, length)
+    if step is None:
+        return
+    tail, reliable = step
+    if len(tail) < 8 or reliable.mean() < .80:
+        return
+    points = stray_lines._smooth(np.concatenate((seed, tail)), 1.)
+    normal = stray_lines.normals(points, 2.4)
+    p, n = points[len(seed):], normal[len(seed):]
+    x, y = np.rint(p).astype(int).T
+    if (cloth[y, x].all() or not permitted[y, x].all()
+            or np.linalg.norm(n-normal[len(seed)-5], axis=1).max() > .39
+            or np.linalg.norm(normal[6:]-normal[:-6], axis=1).max() > .43):
+        return
+    if not _narrow(rgb, gray, p, n, line.contrast):
+        return
+    return replace(line, points=points, normal=normal,
+                   reliable=np.concatenate((line.reliable[::direction], reliable)))
+
+
+def _narrow(rgb, gray, q, normal, contrast):
+    strip = stray_lines.sample(rgb, q, normal, [-3.2, 0., 3.2])*255.
+    peaks = strip[:, 1:2]-strip[:, [0, 2]]
+    level = np.median(peaks.mean(1), axis=0)
+    high = level.mean()
+    if (high < max(8., .48*contrast) or high > 1.75*contrast or np.ptp(level) > .37*high
+            or np.median(peaks.min(1), axis=0).min() < .43*high
+            or (peaks.min((1, 2)) > 3.).mean() < .72):
+        return False
+    a, l, mid, r, b = stray_lines.sample(gray, q, normal, [-3., -1., 0., 1., 3.]).T
+    return (np.median(mid-.5*(l+r)) > .13*high
+            and np.median(abs(a-b)) < .62*np.median(mid-.5*(a+b)))
 
 
 def locks(rgb):

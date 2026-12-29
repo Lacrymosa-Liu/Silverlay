@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 import pytest
 
-from qingying import engine, hand_masks, segmentation, stray_shoulder, stray_skin
+from qingying import engine, hand_masks, segmentation, stray_lines, stray_shoulder, stray_skin
 from tests.test_hair_masks import _face
 
 
@@ -94,3 +94,42 @@ def test_protect_a_chromatic_lock_without_rejecting_an_isolated_highlight(angle)
     clearance = stray_shoulder.locks(cloth)
     assert clearance is not None and clearance[97, 114] < 6.
     assert clearance[abs(axis) > 52.].min() > 12.
+
+
+@pytest.mark.parametrize('case', ['valid', 'short', 'step', 'tinted', 'dim', 'wide',
+                                  'remote', 'barrier', 'pure'])
+def test_tip_extension_needs_an_unbroken_narrow_peak_in_a_mixed_band(case):
+    y, x = np.indices((128, 138), np.float32)
+    t = np.arange(46, 104, dtype=np.float32)
+    q = np.column_stack((np.full_like(t, 61.), t))
+    aperture = y >= (42 if case == 'short' else 25)
+    delta = aperture*np.exp(-.5*((x-61.)/1.1)**2)
+    level = np.full(x.shape+(3,), .153, np.float32)
+    if case == 'step':
+        level[(x > 61) & (y < 46)] += .13
+    image = level+.11*delta[..., None]
+    root = y < 46
+    if case == 'tinted':
+        image[root, 2] = level[root, 2]
+    if case == 'dim':
+        image[root] = level[root]+.01*delta[root, None]
+    if case == 'wide':
+        image[root] = level[root]+.11*np.exp(-.5*((x[root, None]-61.)/3.5)**2)
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)*255.
+    allowed = y >= 26
+    solid = allowed if case == 'pure' else ~root
+    distance = np.maximum(0., y-46)/795.
+    if case == 'barrier':
+        allowed[40] = False
+    if case == 'remote':
+        distance += .045
+    for seed in (q, q[::-1]):
+        line = stray_lines.Profile(seed, stray_lines.normals(seed, 2.4), -1., 27., 1.,
+                                   14., 1., 1., 1., 0., np.ones(len(t), bool))
+        full = stray_shoulder.extend(line, image, gray, solid, distance, allowed, 795.)
+        if case == 'valid':
+            assert full is not None and 26 <= full.points[-1, 1] < 30
+            assert len(full.points) == len(full.reliable) == len(full.normal)
+            np.testing.assert_allclose(full.points[:, 0], 61., atol=.05)
+        else:
+            assert full is None
