@@ -46,7 +46,7 @@ def test_unresolved_marks_and_protected_paths_stay_in_denominators():
         assert list(group.values()) == [expected]
 
 
-@pytest.mark.parametrize('file_name', ['fine.json', 'cloth.json'])
+@pytest.mark.parametrize('file_name', ['fine.json', 'cloth.json', 'texture.json'])
 def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_name):
     data = Path(__file__).resolve().parents[2] / 'docs' / 'validation' / 'flyaways'
     ids, digests = {}, set()
@@ -57,8 +57,17 @@ def test_fine_annotations_are_unique_in_scope_and_cannot_straddle_splits(file_na
                 assert row['author'] and row['license'] and row['split'] in ('dev', 'holdout')
                 ids[row['id']] = row['split']
                 digests.add(row['sha256'])
-    for key, sample in json.loads((data/file_name).read_text(encoding='utf8')).items():
+    labels = json.loads((data/file_name).read_text(encoding='utf8'))
+    if file_name == 'texture.json':
+        with (data/'texture_sources.csv').open(encoding='utf8') as f:
+            assert set(labels) == {r['id'] for r in csv.DictReader(f) if r['split'] == 'dev'}
+    for key, sample in labels.items():
         assert key in ids
+        boxes = {}
+        for name, rect in sample.get('keep', []):
+            x0, y0, x1, y1 = rect
+            assert name not in boxes and 0 <= x0 < x1 and 0 <= y0 < y1
+            boxes[name] = rect
         tags = set()
         for tag, sign, radius, path in sample.get('remove', [])+sample.get('protect', []):
             assert tag not in tags and sign in ('bright', 'dark') and radius > 0

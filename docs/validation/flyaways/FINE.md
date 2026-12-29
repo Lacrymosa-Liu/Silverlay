@@ -364,3 +364,21 @@ python app/tools/check_flyaways.py "$PHOTOS" --annotations docs/validation/flyaw
 三份来源表共 141 个唯一 SHA-256，本地核过原文件。图片均不随代码提供。
 对照程序只在指定 `--annotations` 时加载补充表中有标注且分组吻合的图片，重复 ID 拒绝运行。
 原有开发组和 `--fine` 开发组仍分别为 34 和 18 张。6 项基准工具测试通过。
+
+[texture.json](texture.json) 以补充表的 20 张开发片为独立计分组。开发助手在原片上目视选线和
+极性，按前述方法沿邻域亮度细调、复看叠线和每个保护框。部分照片看过缩小版定位图，
+不可视为盲测，也未经独立人类修图师复核。69 段目标中亮 15、暗 54，短于 40 像素 7 段、
+40 至不足 80 像素 20 段。78 条保护线和 86 个框覆盖眼线、珠链、卷发、背景格线和纹身等。
+170 经过痣的暗丝分为上下两段，痣本身列为保护线及保护框。190 胸前网纱上有多处交叉。
+174 深色衣料和 157 绿叶上的浅丝反差不一。164 噪点密集，保留造型发绺和卷曲边缘。
+7 项测量测试通过，涵盖标注唯一性、取值和框坐标顺序，另核过各标点及框在原图内。
+用 e43c029 的手标处理固定参考，在仓库外从同一组原图复跑。
+
+```bash
+git worktree add --detach "$TEXTURE" e43c029
+python "$TEXTURE/app/tools/build_pixels.py" --target linux
+marks=docs/validation/flyaways/texture.json
+PYTHONPATH="$TEXTURE/app" python "$check" "$PHOTOS" --out "$RUN/tex-ref" --annotations "$marks" --crops
+PYTHONPATH="$BASE/app" python "$check" "$PHOTOS" --out "$RUN/tex-old" --annotations "$marks" --crops --baseline "$RUN/tex-ref"
+PYTHONPATH="$PWD/app" python "$check" "$PHOTOS" --out "$RUN/tex-new" --annotations "$marks" --crops --baseline "$RUN/tex-ref"
+```
