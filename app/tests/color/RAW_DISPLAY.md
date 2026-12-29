@@ -93,3 +93,49 @@ contain 1,178,221,752 pixels. Eight patches changed relative to 130df3d
 (dp007, dp008, dp085, dp101, dp146, mp013, mp045 and mp087). No new
 peaks or blacks at either depth in Balance alone. This does not include
 later sharpening or a digital grade.
+
+## Repeat a native window without cropping the input
+
+Run from the repository root. The same locations can be used with
+`--app ../previous/app` and a separate output directory. Coordinates
+are fractions of the oriented camera image. These are fixed review
+positions, never inputs to the renderer.
+
+    python app/tests/color/native_crop.py ../input ../detail --only auto_studio \
+        --site dp124 .472 .27 --site dp087 .51 .38 --site hp109 .626 .43 \
+        --site hp102 .55 .366 --site mp026 .55 .426 --site 6645 .56 .47 \
+        --site 6647 .64 .50 --site hp059 .50 .45 --site 3068 .47 .50 \
+        --site mp096 .235 .43 --site dp158 .62 .35 --site dp147 .65 .49 \
+        --site hp008 .55 .50 --site hp049 .593 .65 --site dp007 .60 .32 \
+        --site mp014 .40 .36 --site dp086 .135 .45 --site dp061 .49 .51 \
+        --site mp043 .48 .51 --site hp095 .55 .48
+
+The full document goes through `engine.render` with the original camera
+settings, no sharpening, and Studio at 80. Omit `--only auto_studio`
+for all six directions. For a stock comparison use `--sets film film_meter`
+with no `--only`. Only the 440 × 320 windows are saved as tagged 8-bit
+PNGs. Window statistics use floating display RGB before encoding. Report
+full-frame endpoints at both 8 and 16 bits using the same peak statistic
+as `native_balance.py`. Verify the original peak hash, native dimensions,
+window and original crop hash before comparing runs.
+
+Inside the window, compare CIE L* and the length of the a*b* vector
+against a Gaussian average (sigma 1.05 px). Take separate medians of
+the absolute L* residual and the length of the chromatic residual.
+Use only pixels selected on the unedited original, with L* between
+4 and 89 and absolute Laplacian of smoothed L* below 1.5. Fine texture,
+colour patterns and noise can all contribute. A smaller residual alone
+is insufficient evidence of better detail. Inspect the matching images.
+
+On dp087 the 440 × 320 window at (1926, 1025) covered 140,800 pixels.
+Checked it against the same rectangle from a full 4208 × 3120 Qt export,
+both original and Studio, on the candidate build. The 8-bit RGB values
+matched exactly. Invalid coordinates, duplicate or missing source IDs
+and output inside the checkout were rejected.
+
+The exposure series on ecd119b also remained monotone. For six midday
+inputs (dp007, dp086, dp087, dp124, dp147, dp158) there were 336 adjacent
+steps at the nine levels above, minimum +0.071 L*. The prior run on
+c6c5dba had two reversals. The seven-frame series from the main colour
+checks had 294 positive steps, minimum +0.146 L*. Use the same shared
+input mask in each before/after pair.
