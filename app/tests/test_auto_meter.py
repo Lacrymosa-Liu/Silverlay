@@ -146,6 +146,66 @@ def test_consistent_chromaticity_in_subdued_light_is_useful():
     assert confidence > .8 and temp > 10 and abs(tint) < 1
 
 
+@pytest.mark.parametrize("cast", [[1.06, 1., .94], [.94, 1., 1.06], [1., 1.05, 1.],
+                                  [1., .95, 1.], [1.06, 1.04, .94]])
+def test_repeated_raw_neutrals_survive_colour_clutter_and_exposure_shifts(cast):
+    # Only a fifth of the frame has a consistent, locally neutral material.
+    # The remaining objects include many pale colours in the same tones.
+    rgb = np.random.default_rng(455).uniform(.15, .65, (194, 278, 3)).astype("f4")
+    y, x = np.indices(rgb.shape[:2])
+    neutral = (y // 15 + x // 21) % 5 == 0
+    rgb[neutral] = ((.10 + .47 * x[neutral] / rgb.shape[1])[:, None] * cast)
+    reference = None
+    for gain in (.72, 1., 1.25):
+        doc = engine.Document("", rgb * gain, metadata={"raw": True})
+        patch, confidence = raw_balance.automatic(doc)
+        assert confidence > .6 and patch["raw_kelvin"] == 0
+        if reference is not None:
+            assert patch == pytest.approx(reference, abs=.2)
+        reference = patch
+        before = engine.render(doc, {})[neutral]
+        after = engine.render(doc, patch)[neutral]
+        assert np.ptp(after, axis=1).mean() < .6 * np.ptp(before, axis=1).mean()
+        controls = balance(doc, 100)["patch"]
+        for key in ("temperature", "tint"):
+            assert controls[key] == patch[key]
+
+
+@pytest.mark.parametrize("portion", [.08, .2, .35, .5])
+def test_second_coherent_light_vetoes_majority_cast_in_raw(portion):
+    # Each light illuminates a complete ramp. A spatial median alone can
+    # confidently choose the majority even if a second light is evident.
+    linear = ramp(.07, .68, (300, 425))
+    split = round(portion * len(linear))
+    linear[:split] *= [.91, 1., 1.09]
+    linear[split:] *= [1.09, 1., .91]
+    doc = engine.Document("", linear, metadata={"raw": True})
+    with pytest.raises(ValueError, match="可靠"):
+        raw_balance.automatic(doc)
+    assert not {"temperature", "tint"}.intersection(balance(doc)["patch"])
+
+
+def test_raw_evidence_does_not_remeter_manual_kelvin_or_a_rendered_rgb_layer():
+    linear = ramp(.08, .7) * np.array([1.08, .98, .92], np.float32)
+    spatial = auto_meter._cast(linear, np.ones(linear.shape[:2], bool))
+    for meta in ({}, {"raw": True, "raw_decoded_kelvin": 5500}):
+        assert auto_meter.white_balance(engine.Document("", linear, metadata=meta)) == spatial
+
+
+@pytest.mark.parametrize("channel", [0, 1, 2])
+def test_raw_neutral_bins_ignore_invisible_values_and_never_overrun_at_extreme_ratios(channel):
+    linear = ramp(.005, .98)
+    linear[..., channel] *= .65001
+    alpha = np.ones(linear.shape[:2], np.float32)
+    alpha[:35] = 0.
+    doc = engine.Document("", linear, alpha=alpha, metadata={"raw": True})
+    first = auto_meter.white_balance(doc)
+    linear[:35] = [.96, .91, .85]
+    assert first == auto_meter.white_balance(doc) == (0., 0., 0.)
+    alpha[:] = 0.
+    assert auto_meter.white_balance(doc) == (0., 0., 0.)
+
+
 @pytest.mark.parametrize("strength", [10, 35, 85, 100])
 @pytest.mark.parametrize("light", [[.997, .72, .68], [.69, .997, .72], [.71, .67, .997], [.01, .19, .995]])
 def test_final_editable_stack_reserves_single_channel_speculars(strength, light):

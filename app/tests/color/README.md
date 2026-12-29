@@ -772,3 +772,32 @@ seven exposures including as shot. The final column gives the maximum
 over all eight files. The more cautious d38d276 response avoided several
 large errors but missed many actual casts and sometimes changed its
 recommendation sharply between adjacent exposures.
+
+### Repeated neutral colour in camera files
+
+As-shot RAW metering can use a recurring log chromaticity across multiple
+tones when the spatial estimate alone is uncertain. Colour and support
+are measured on the unedited 520 px working sample. A second concentrated
+colour can veto a majority vote. The extra evidence is confined to Auto WB
+and standalone Balance. It does not touch relative trims in saved edits,
+manual Kelvin development, JPEG metering or the digital style renderer.
+
+Repeated `neutral.py --stress` on all eight development files. Mean spread
+fell from 4.61 at d38d276 to 4.08 on the editor proxies, and from 4.97 to
+4.23 on separate `--native` decodes. The 80 controlled gains averaged
+7.113 (61 improved, none worse by more than 0.1, largest increase 0.093).
+The 48 exposure variants averaged 4.096 (42 improved, none worse). Maximum
+temperature and tint spans over a seven-exposure series were 3.2 and 4.2.
+The native Pentax went from 5.58 to 2.63, but the Nikon 2238 on warm wood
+still scored 12.00 against 1.28 picked. Inspected the four original-size
+patches from each camera and the full frames.
+
+Of 27 unmodified non-chart RAW editor proxies in the raw, scene, sensor,
+mobile and daylight sets, 25 still abstained. All 27 unedited or corrected
+Auto WB renders matched d38d276. Retained camera colour on the two X-T30
+frames with a roughly 0.3 stop difference. An earlier variant overreacted
+to the buildings and pulled the two skies apart. On this cloud CPU the
+median combined estimate took 43 ms against 18 ms for the spatial branch
+alone (35 camera files, five calls after warm-up, single-threaded OpenCV,
+other checks running). The dedicated metering, RAW balance, adaptive grade
+and film exposure suites passed 200 tests.

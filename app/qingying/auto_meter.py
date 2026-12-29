@@ -180,8 +180,98 @@ def _sample(doc):
     return preview.rgb, valid
 
 
+def _meter_cast(doc, linear, valid):
+    """Look for repeated neutral colours across tones in an as-shot RAW.
+
+    A large pale wall can outvote smaller areas of neutral material in a
+    spatial average. Look for a second kind of support in the camera image.
+    Do not infer the illuminant of an already graded RGB layer this way.
+    """
+    spatial = _cast(linear, valid)
+    count = int(valid.sum())
+    if not doc.metadata.get("raw") or doc.metadata.get("raw_decoded_kelvin") or count < 128:
+        return spatial
+    peak = linear.max(axis=2)
+    white = max(.18, float(np.percentile(peak[valid], 99)))
+    pick = valid & (peak > .025 * white) & (peak < .985) & (linear.min(axis=2) > .65 * peak)
+    rows, cols = np.nonzero(pick)
+    if len(rows) < max(128, .01 * count):
+        return spatial
+
+    # In log RGB a change in exposure cancels from both coordinates. The
+    # channel ratio bound above keeps them within +/- log(1/.65) < 28 bins.
+    # Scale the blue/red axis so a similar trim spans a similar distance.
+    r, g, b = np.log(linear[pick]).T
+    colour = np.column_stack((.75 * (b - r), g - .5 * (r + b)))
+    step = .016
+    u, v = np.rint(colour / step).astype(np.int32).T + 28
+    level = peak[pick] / white
+    weight = np.clip((level - .025) / .055, 0., 1.) * np.clip((.985 - peak[pick]) / .20, 0., 1.)
+    # Eight bands up to diffuse white, with room for reflections. Share
+    # each observation across adjacent bands rather than switching bins as
+    # exposure changes slightly between frames.
+    z = np.minimum(np.sqrt(level) * 8. - .5, 11.99)
+    band = z.astype(np.int32)
+    fraction = z - band
+
+    def distribute(index, size, mass):
+        return (np.bincount(index, mass * (1. - fraction), minlength=size)
+                + np.bincount(index + 1, mass * fraction, minlength=size))
+
+    grid = distribute((u * 57 + v) * 13 + band, 57 * 57 * 13, weight)
+    grid = grid.reshape(57, 57, 13).astype(np.float32)
+    smooth = cv2.GaussianBlur(grid, (13, 13), 1.7, borderType=cv2.BORDER_CONSTANT)
+    smooth *= 2 * np.pi * 1.7**2  # unit peak for coincident samples
+    density = smooth / (grid.sum(axis=(0, 1)) + max(80, count * .00065))
+    votes = np.minimum(2. * density, 1.)
+    score = votes.sum(axis=2) - votes.max(axis=2)  # ignore the largest single surface
+    best = np.unravel_index(score.argmax(), score.shape)
+    support = float(score[best])
+    if support <= 1.:
+        return spatial
+    x, y = np.ogrid[:57, :57]
+    far = (x - best[0])**2 + (y - best[1])**2 >= 6**2
+    conflict = (density[far].max(axis=0) - density[best]).max()
+    confidence = _ramp(support, 1., 2.25) * _ramp(1. - score[far].max() / support, .2, .55)
+    confidence *= 1. - _ramp(conflict, .35, .70)
+    if confidence < .07:
+        return spatial
+
+    # Refine on the unquantised samples close to the mode. Cap each
+    # brightness band's influence and check for spatially scattered support.
+    distance = np.linalg.norm(colour - (np.asarray(best) - 28) * step, axis=1)
+    near = distance < 4 * step
+    h, w = valid.shape
+    tile = rows[near] * 8 // h * 8 + cols[near] * 8 // w
+    coverage = np.count_nonzero(np.bincount(tile) > max(8, .00016 * count))
+    confidence *= _ramp(coverage, 6, 18) * _ramp(near.sum() / count, .006, .03)
+    kernel = weight * np.clip((6 * step - distance) / .06, 0., 1.)
+    mass = distribute(band, 13, kernel)
+    sums = np.array([distribute(band, 13, kernel * axis) for axis in colour.T])
+    cap = np.maximum(mass, max(120, count * .003))
+    estimate = (sums / cap).sum(axis=1) / max(1e-5, (mass / cap).sum())
+    confidence *= 1. - _ramp(np.linalg.norm(estimate), .18, .27)
+
+    # A second compact group of another colour is evidence for mixed light,
+    # even if the larger group also dominated the spatial estimate.
+    secondary = smooth[far].sum(axis=1).max()
+    other = weight[~near].sum()
+    if other > .02 * weight.sum() and secondary > .85 * other:
+        return 0., 0., 0.
+    bright = weight * level
+    opposed = bright[colour @ estimate < -.0025].sum() / max(1., bright.sum())
+    confidence *= 1. - _ramp(opposed, .25, .55)
+    mix = _ramp(confidence, 0., .65)
+    reliability = mix * confidence + (1. - mix) * spatial[2]
+    if reliability < .07:
+        return spatial
+    trims = np.clip(estimate / [.0045, .003], [-27., -18.], [27., 18.])
+    result = mix * (.70 * confidence) * trims + (1. - mix) * np.asarray(spatial[:2])
+    return float(result[0]), float(result[1]), reliability
+
+
 def white_balance(doc):
-    return _cast(*_sample(doc))
+    return _meter_cast(doc, *_sample(doc))
 
 
 def _pinpoints(doc, *, chromatic=False):
@@ -252,7 +342,7 @@ def balance(doc, strength):
     linear, valid = _sample(doc)
     if not valid.any():
         return {}, 0.
-    temperature, tint, confidence = _cast(linear, valid)
+    temperature, tint, confidence = _meter_cast(doc, linear, valid)
     s = strength * .01
     patch = {}
     if confidence:
