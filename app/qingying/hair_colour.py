@@ -659,7 +659,9 @@ def _slant_support(y, mask, scale, field):
     # Pool axial projections. A change of tangent sign is not a bend.
     u, r = .5 * (u + z), .5 * (r + t)
     vx, vy = u * tx + r * ty, r * tx + (1. - u) * ty
-    norm = np.maximum(cv2.magnitude(vx, vy), .7)
+    # Round both squares before adding. Fused magnitude kernels can
+    # change the remap bin at a half step when alignment changes.
+    norm = np.maximum(np.sqrt(vx * vx + vy * vy), .7)
     vx /= norm
     vy /= norm
     sine = abs(ax * vy - ay * vx)
@@ -767,7 +769,7 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     guard *= confirmed
     blend = view.smooth((support - .035) / .12) * guard
     steer = view.smooth(blend * 4.)
-    norm = np.maximum(cv2.magnitude(vx, vy), .001)
+    norm = np.maximum(np.sqrt(vx * vx + vy * vy), .001)
     tx = tx + steer * (vx / norm - tx)
     ty = ty + steer * (vy / norm - ty)
     offset = (dx * tx + dy * ty) / ((support + .002) * sine * sine)
@@ -782,12 +784,38 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     delta = (a - lab) + (b - a) * (left / (left + right))[..., None]
     blend /= 1. + np.square((a[..., 0] - b[..., 0]) / 24.)
     change, blend = _shared_residual(crest, support, guard, y, a[..., 0], b[..., 0], delta[..., 0], blend)
-    # Leaving the chroma in place can turn a removed white line into a
-    # red one in dark hair. Require compatible colour on the two donors.
+    change = base + blend * (change - base)
     amount = opacity + blend * (1. - opacity)
-    amount /= 1. + (np.square(a[..., 1] - b[..., 1]) + np.square(a[..., 2] - b[..., 2])) / 64.
-    chroma = amount[..., None] * np.clip(delta[..., 1:], -12., 12.)
-    return base + blend * (change - base), chroma, protect
+
+    def spread(p, q):
+        return np.square(p[..., 1] - q[..., 1]) + np.square(p[..., 2] - q[..., 2])
+
+    # A bright interruption can have wider, offset colour fringes.
+    # Follow the same lock beyond both shoulders. Recede to the near
+    # pair if the two outer colours disagree or a mask boundary intervenes.
+    margin = np.minimum(2.2 / sine, np.maximum(0., distance - np.maximum(left, right) - 1.5))
+    outer_a, outer_b = sample(-left - margin), sample(right + margin)
+    near, far = spread(a, b), spread(outer_a, outer_b)
+    ratio = ((left + margin) / (left + right + 2. * margin))[..., None]
+    extra = outer_a[..., 1:] - lab[..., 1:] + (outer_b[..., 1:] - outer_a[..., 1:]) * ratio
+    sure = view.smooth((amount - .16) / .50)
+    confidence = sure * view.smooth((abs(change) - 2.) / 10.)
+    variation = spread(a, outer_a) + spread(b, outer_b)
+    cost = .20 * near + np.minimum(1., margin) * (.73 * far + .16 * variation)
+    use = sure * view.smooth((margin - .25) / 1.2) / (1. + far / 31.)
+    # Both predictions should point toward the same colour. A real
+    # dye boundary can give conflicting changes on adjacent fibres.
+    agreement = delta[..., 1] * extra[..., 0] + delta[..., 2] * extra[..., 1]
+    use *= view.smooth((agreement + .25) / 4.8)
+    colour = delta[..., 1:] + use[..., None] * (extra - delta[..., 1:])
+    # Use the surrounding crossings to guard narrow stripes of dye.
+    group = cv2.boxFilter(cost * sure, -1, (5, 5)) / (.12 + cv2.boxFilter(sure, -1, (5, 5)))
+    cost += .86 * np.maximum(0., group - .45 * cost - 19.)
+    cost *= .37 + 2.3 * view.smooth((cost - 35.) / 68.)
+    cost += 75. * view.smooth((11. - agreement) / 11.)
+    limit = (12. + 18. * confidence / (1. + cost / 38.))[..., None]
+    chroma = (amount / (1. + cost / 64.))[..., None] * np.clip(colour, -limit, limit)
+    return change, chroma, protect
 
 
 def _fibre_delta(y, mask, scale, field):
