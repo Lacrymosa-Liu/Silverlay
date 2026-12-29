@@ -678,3 +678,26 @@ ISO 32000 example with detail enabled. Direct output error on 6645 was
 added. The reduced RAW decode and denoising at the fitted size do not
 reproduce every change at delivery size. Review fine noise at 100%.
 No UI, RAW decoder or denoising implementation was changed for this test.
+
+### Mixed noise levels in a saved look
+
+    python app/tests/color/sync_photos.py ../input ../sync-studio --style auto_studio --ids w2 f2 hp008 3823 6645
+
+With a flash portrait as the master, Studio 80% and +0.24 EV, synchronise
+only the look in the Qt dialog. Compare the saved stdio preset applied
+by the batch command in groups of two. All four target outputs matched
+in 16-bit sRGB at a 1200 px edge. Reviewed the grey beard, backlit
+portrait, small-sensor DNG and ISO 32000 CR3. No master exposure or
+camera settings transferred. The noisy foliage still needs a separate
+detail adjustment.
+
+### Additional neutral checks
+
+Five more CC0 camera RAWs have a separate `--split cross` selection
+in `neutral.py`. Use 1183 (Canon EOS 7D), 1430, 1431 and 1432 (Olympus
+E-PL6, E-PL7 and XZ-2 photographing IT8 targets outdoors), and 4731
+(Sony RX100 II). Manually marked four descending neutral steps on
+each unedited original, excluding the endpoints. These are repeated
+target types across cameras. Keep this set out of tuning. All five
+complete the baseline as-shot, automatic and 15 px picker sequence
+through the standard 1800 px RAW path.

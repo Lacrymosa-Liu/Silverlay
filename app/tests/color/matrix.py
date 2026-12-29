@@ -28,7 +28,7 @@ def arguments(*, charts=False):
     parser.add_argument("--ids", nargs="+", help="Optional subset within split")
     parser.add_argument("--native", action="store_true", help="Render at full resolution")
     if charts:
-        parser.add_argument("--split", choices=("chart", "proof"), default="chart")
+        parser.add_argument("--split", choices=("chart", "proof", "cross"), default="chart")
     else:
         parser.add_argument("--split", choices=("dev", "holdout", "raw", "scene", "sensor",
                                               "chart", "proof", "mobile", "daylight", "mobile_check"), default="dev")
