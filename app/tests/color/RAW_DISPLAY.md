@@ -178,3 +178,19 @@ strength check use `matrix.py --split midday --sets adaptive --input-ev 0
 At 100, Air and Studio still drove blue lights and red signs to a channel
 limit, 3 new peak pixels on dp087 and 718 on dp124. This needs a separate
 test of the gamut boundary with stronger lifts.
+
+## Drive the strength slider from Qt
+
+    python app/tests/color/interop.py ../input ../signs --id dp124 --only base auto_air auto_studio --amount 100 --canvas full --depth 8
+    python app/tests/color/interop.py ../input ../exterior --id mp026 --only base auto_studio balance_auto_studio --amount 50 --canvas preview --edge 1250 --depth 16
+
+The test selects a real filter card and changes its visible slider when
+needed. It reads the resulting strength back and asks the MCP process
+for the same public recipe. With no override the test still checks that
+the card itself supplied 80. This option applies only to digital styles.
+
+At 349d4e7 the first run produced three exact pairs. The 640 × 480
+sample of the native canvas also matched the desktop PNG in all three.
+In the same exports, Air gained 2,185 fully bright peak pixels and
+Studio gained 18,077 versus the original. Exact parity between entry
+points can coexist with an undesirable rendering.

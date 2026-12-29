@@ -63,6 +63,30 @@ def card(app, window, group, identifier):
     QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton, pos=pos)
 
 
+def set_slider(app, window, errors, key, value):
+    page = window.control_pages[key]
+    if window.tabs.currentIndex() != page:
+        window.nav_buttons[page].click()
+    control = window.controls[key]
+    window.tabs.widget(page).ensureWidgetVisible(control)
+    app.processEvents()
+    assert control.slider.isVisible()
+    control.slider.setSliderDown(True)
+    control.slider.setValue(round(value * control.factor))
+    control.slider.setSliderDown(False)
+    wait(app, window, errors)
+    assert window.params[key] == value
+
+
+def filter_patch(app, window, errors, style, amount):
+    # Check the ordinary card default without forcing it from the test.
+    if amount != 80 and window.params["filter_amount"] != amount:
+        set_slider(app, window, errors, "filter_amount", amount)
+    patch = {"filter_style": style, "filter_amount": float(amount)}
+    assert all(window.params[k] == v for k, v in patch.items())
+    return patch
+
+
 def desktop_export(app, window, args, identifier, errors):
     from PySide6.QtCore import QTimer
     from qingying.dialogs import ExportPanel
@@ -256,17 +280,8 @@ def run(args):
             if group == "source":
                 updated = rpc.structured("get_parameters", {})
             elif group == "slider":
-                page = window.control_pages["exposure"]
-                window.nav_buttons[page].click()
-                control = window.controls["exposure"]
-                window.tabs.widget(page).ensureWidgetVisible(control)
-                app.processEvents()
-                assert control.slider.isVisible()
                 exposure = int(key[2:]) / 100.
-                control.slider.setSliderDown(True)
-                control.slider.setValue(round(exposure * control.factor))
-                control.slider.setSliderDown(False)
-                wait(app, window, errors)
+                set_slider(app, window, errors, "exposure", exposure)
                 assert window.params["filter_style"] == args.sweep and window.params["exposure"] == exposure
                 updated = rpc.structured("set_parameters", dict(expected_revision=rev,
                                        patch={"exposure": exposure}, reset=False))
@@ -295,7 +310,7 @@ def run(args):
                     style = key.removeprefix("balance_")
                     card(app, window, "filter", style)
                     wait(app, window, errors)
-                    patch = {"filter_style": style, "filter_amount": 80.}
+                    patch = filter_patch(app, window, errors, style, args.amount)
                     updated = rpc.structured("set_parameters", dict(
                         expected_revision=updated["revision"], patch=patch, reset=False))
             elif group == "wb":
@@ -314,7 +329,7 @@ def run(args):
                         wait(app, window, errors)
                         patch["film_auto_exposure"] = True
                 else:
-                    patch = {"filter_style": key, "filter_amount": 80.}
+                    patch = filter_patch(app, window, errors, key, args.amount)
                 if args.kelvin:
                     patch["raw_kelvin"] = args.kelvin
                 assert all(window.params[k] == v for k, v in patch.items())
@@ -331,6 +346,8 @@ def run(args):
             rpc.structured("export_photo", dict(expected_revision=rev, path=str(right), depth=args.depth,
                                                 profile="srgb", max_edge=args.edge))
             reports[key] = compare(left, right, args.depth)
+            if group in ("filter", "slider") or key.startswith("balance_auto_"):
+                reports[key]["filter_amount"] = window.params["filter_amount"]
             if args.canvas:
                 reports[key]["canvas"] = canvas_error(window, left, left.with_name("base.png"), args.canvas)
             if args.sweep:
@@ -357,6 +374,8 @@ def main():
     parser.add_argument("--edge", type=int, default=None)
     parser.add_argument("--only", nargs="+", help="base, style IDs, films with _ae, balance, "
                         "balance_detail, balance_auto_*, wb_auto or wb_pick")
+    parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100",
+                        help="Use the desktop strength slider for adaptive grades")
     parser.add_argument("--sweep", help="Select one adaptive style ID, then move the exposure slider")
     parser.add_argument("--sweep-ev", type=float, nargs="+", metavar="EV",
                         help="Use these stops for --sweep, e.g. 1 1.1 1.2")
