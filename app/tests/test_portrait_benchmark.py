@@ -1,0 +1,73 @@
+"""The offline portrait matrix must keep its split and comparisons honest."""
+import json
+from hashlib import sha256
+
+import numpy as np
+from PIL import Image
+import pytest
+
+import portrait_benchmark as bench
+
+
+def _row(name, split, **extra):
+    return dict(id=name, file=name+".jpg", split=split, sha256=sha256(name.encode()).hexdigest(),
+                source="local", author="studio", license="internal") | extra
+
+
+def test_split_validation_precedes_image_access(tmp_path):
+    manifest = tmp_path / "sources.json"
+    a, b = _row("a", "dev"), _row("b", "blind")
+    manifest.write_text(json.dumps([a, b]))
+    assert bench.cases(manifest, "dev") == [("a", tmp_path / "a.jpg", a["sha256"])]
+    assert bench.cases(manifest, "blind") == [("b", tmp_path / "b.jpg", b["sha256"])]
+    for change in [dict(sha256=a["sha256"]), dict(id="A"), dict(id="../b"), dict(license=""),
+                   dict(split="test"), dict(file="../outside.jpg")]:
+        manifest.write_text(json.dumps([a, b | change]))
+        with pytest.raises(ValueError):
+            bench.cases(manifest, "blind")
+
+
+def test_directions_isolate_the_portrait_and_keep_strength_independent():
+    for k in ["moderate", "auto", "strong", "surface", "m_pop", "men_slate", "adaptive", "f_soft"]:
+        opts = bench.options(k)
+        assert opts["include_face"] and opts["all_people"]
+        assert not any(opts["include_"+j] for j in ("hair", "light", "scene", "detail"))
+    assert bench.options("m_pop")["subject"] == "m_pop"
+    assert bench.options("men_slate")["look"] == "men_slate"
+    assert bench.options("auto")["look"] != bench.options("auto_look")["look"]
+    assert bench.options("surface")["shape"] == 0 and bench.options("surface")["makeup"] == "none"
+    with pytest.raises(ValueError):
+        bench.options("unlisted")
+
+
+def test_comparison_uses_exact_pixels_and_unsigned_differences():
+    rgb = np.random.default_rng(7).integers(0, 256, (480, 900, 3), dtype=np.uint8)
+    face = dict(bbox=[.2, .2, .6, .6], landmarks=[[.5, .5]]*478)
+    crops = bench._samples(rgb, [face])
+    assert np.array_equal(crops["eye0"], rgb[164:316, 310:590])
+    assert max(crops["frame"].shape) == 420
+    a = np.array([[[255, 0, 1], [0, 0, 0]]], np.uint8)
+    b = np.array([[[0, 0, 1], [2, 1, 0]]], np.uint8)
+    assert bench._stats(a, b, {"hair": np.array([[True, True]])}) == {
+        "hair": dict(pixels=2, mae=43.0, changed=1, peak=255)}
+
+
+def test_native_evidence_preserves_input_and_cannot_overwrite(tmp_path, monkeypatch):
+    # No private samples or model download needed in CI. Keep the real PNG
+    # export, readback, empty-face path and original treatment name.
+    src = tmp_path / "source.png"
+    Image.new("RGB", (91, 80), (161, 87, 65)).save(src)
+    digest = sha256(src.read_bytes()).hexdigest()
+    monkeypatch.setattr(bench.batch, "_detect", lambda doc: [])
+    monkeypatch.setattr(bench, "_zones", lambda doc, faces: ((60, 50), {}))
+    with pytest.raises(ValueError, match="Source changed"):
+        bench.compare(("test", src, "0"*64), tmp_path, ["auto"])
+    case = ("test", src, digest)
+    report = bench.compare(case, tmp_path, ["original"], edge=0, keep=True)
+    assert report["native_export"] and report["size"] == [91, 80] and report["faces"] == 0
+    assert report == json.loads((tmp_path / "test" / "result.json").read_text(encoding="utf-8"))
+    assert (tmp_path / "test" / "original.png").exists()
+    assert (tmp_path / "test" / "treatment-original.png").exists()
+    assert sha256(src.read_bytes()).hexdigest() == digest
+    with pytest.raises(FileExistsError):
+        bench.compare(case, tmp_path, ["auto"])
