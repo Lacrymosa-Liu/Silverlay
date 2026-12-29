@@ -113,6 +113,48 @@ def compare(a, b, depth):
     return dict(size=list(left.shape[1::-1]), depth=depth, pixels_sha256=hashlib.sha256(left).hexdigest())
 
 
+def canvas_error(window, target, base, mode):
+    """Compare the visible edit, factoring out differences in RAW decodes."""
+    from PySide6.QtGui import QImage
+    assert window.display_revision == window.revision and window.render_tier == mode
+    after = window.canvas.source_after
+    size = after.width(), after.height()
+    assert window.canvas.source_before.size() == after.size()
+    ratio = min(1., 640 / max(size))
+    reduced = tuple(max(1, round(ratio * n)) for n in size)
+
+    def image(frame):
+        # Use the sRGB render before display ICC and clipping overlays.
+        q = frame.convertToFormat(QImage.Format.Format_RGB888)
+        raw = np.frombuffer(q.constBits(), np.uint8).reshape(q.height(), q.bytesPerLine())
+        return raw[:, :q.width() * 3].reshape(q.height(), q.width(), 3).copy()
+
+    def delivery(path):
+        pixels = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
+        return cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB)
+
+    def shrink(rgb):
+        # Avoid a second 8-bit quantisation when comparing small changes.
+        values = cv2.resize(rgb.astype("f4"), reduced, interpolation=cv2.INTER_AREA)
+        return values / (257 if rgb.itemsize == 2 else 1)
+
+    canvas = image(after)
+    exported = delivery(target)
+    result = {"size": list(size), "tier": mode, "compared": list(reduced)}
+    if mode == "full":
+        assert canvas.shape == exported.shape
+        codes = exported if exported.itemsize == 1 else np.rint(exported.astype("f4") / 257).astype("uint8")
+        result["max_8bit"] = int(cv2.absdiff(canvas, codes).max())
+        assert result["max_8bit"] <= 1, (target.name, result)
+    left, right = shrink(canvas), shrink(exported)
+    error = np.abs(left - right)
+    result.update(mean_output_error=float(error.mean()), p95_output_error=float(np.percentile(error, 95)))
+    delta = (left - shrink(image(window.canvas.source_before))) - (right - shrink(delivery(base)))
+    error = np.abs(delta)
+    result.update(mean_edit_error=float(error.mean()), p95_edit_error=float(np.percentile(error, 95)))
+    return result
+
+
 def set_kelvin(app, window, errors, kelvin):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -196,18 +238,38 @@ def run(args):
             set_kelvin(app, window, errors, args.kelvin)
         else:
             checks.append(("auto", "balance"))
-        if args.only:
+        if args.canvas or args.only:
             checks.insert(0, ("source", "base"))
+        if args.only:
             checks.append(("auto", "balance_detail"))
             checks.extend(("auto", "balance_" + key) for _, key in looks)
             checks.extend((group, key + "_ae") for group, key in films)
             checks.extend([("wb", "wb_auto"), ("wb", "wb_pick")])
+        if args.sweep:
+            assert ("filter", args.sweep) in looks
+            checks = [("source", "base"), ("filter", args.sweep)]
+            checks.extend(("slider", f"ev{step}") for step in (20, 40, 60, 80))
         for group, key in checks:
             if args.only and key not in args.only:
                 continue
             t0 = time.monotonic()
             if group == "source":
                 updated = rpc.structured("get_parameters", {})
+            elif group == "slider":
+                page = window.control_pages["exposure"]
+                window.nav_buttons[page].click()
+                control = window.controls["exposure"]
+                window.tabs.widget(page).ensureWidgetVisible(control)
+                app.processEvents()
+                assert control.slider.isVisible()
+                exposure = int(key[2:]) / 100.
+                control.slider.setSliderDown(True)
+                control.slider.setValue(round(exposure * control.factor))
+                control.slider.setSliderDown(False)
+                wait(app, window, errors)
+                assert window.params["filter_style"] == args.sweep and window.params["exposure"] == exposure
+                updated = rpc.structured("set_parameters", dict(expected_revision=rev,
+                                       patch={"exposure": exposure}, reset=False))
             elif group == "auto":
                 window.reset()
                 wait(app, window, errors)
@@ -260,11 +322,19 @@ def run(args):
             rev = updated["revision"]
             mismatch = {k for k, v in updated["params"].items() if window.params[k] != v}
             assert not mismatch, mismatch
+            if args.canvas:
+                window.canvas.set_native(args.canvas == "full")
+                wait(app, window, errors, lambda: window.display_revision == window.revision
+                     and window.render_tier == args.canvas)
             left = desktop_export(app, window, args, key, errors)
             right = args.out / "mcp" / left.name
             rpc.structured("export_photo", dict(expected_revision=rev, path=str(right), depth=args.depth,
                                                 profile="srgb", max_edge=args.edge))
             reports[key] = compare(left, right, args.depth)
+            if args.canvas:
+                reports[key]["canvas"] = canvas_error(window, left, left.with_name("base.png"), args.canvas)
+            if args.sweep:
+                reports[key]["exposure"] = window.params["exposure"]
             if group == "auto":
                 reports[key]["patch"] = window.last_report[path]["patch"]
             if group == "wb" or args.kelvin:
@@ -287,8 +357,18 @@ def main():
     parser.add_argument("--edge", type=int, default=None)
     parser.add_argument("--only", nargs="+", help="base, style IDs, films with _ae, balance, "
                         "balance_detail, balance_auto_*, wb_auto or wb_pick")
+    parser.add_argument("--sweep", help="Select one adaptive style ID, then move the exposure slider")
+    parser.add_argument("--canvas", choices=("preview", "full"),
+                        help="Measure the fitted preview or check 100 percent view against native export")
     parser.add_argument("--kelvin", type=int, help="Enter a manual RAW temperature before testing styles")
     args = parser.parse_args()
+    if args.sweep and (args.kelvin or args.only):
+        parser.error("Use --sweep independently of --kelvin and --only")
+    if args.canvas:
+        if args.kelvin or (args.canvas == "full" and args.edge):
+            parser.error("Canvas checks require an original base and full view requires native output")
+        if args.only and "base" not in args.only:
+            args.only.insert(0, "base")
     if args.kelvin is not None and (not 2000 <= args.kelvin <= 12000 or
                                     any(key.startswith(("balance", "wb_")) or key == "base" for key in args.only or [])):
         parser.error("Use 2000 to 12000 K with a digital direction or film")

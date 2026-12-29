@@ -643,3 +643,38 @@ relative to unedited face medians. Air plus Balance measured +12.11,
 for prior edits. Reviewed the sunset, trees, city and sunglass crops.
 Raising exposure manually can still clip the sky. 160 focused tests
 passed, including six full-strength slider tests on three starting tones.
+
+## Fitted preview, actual pixels and export
+
+    python app/tests/color/interop.py ../input ../fit --id w1 --canvas preview --depth 16
+    python app/tests/color/interop.py ../input ../actual --id w2 --canvas full --depth 16 --only auto_cinema auto_studio portrait_portra balance
+    python app/tests/color/interop.py ../input ../slider --id hp008 --canvas preview --sweep auto_studio --depth 16 --edge 1800
+    python app/tests/color/interop.py ../input ../camera --id hp109 --canvas preview --depth 16 --edge 1800 --only auto_air auto_studio balance balance_detail balance_auto_studio
+
+In the last command repeat with hp008 and 6645 in new output directories.
+Across the 43 pairs above, desktop queue and actual stdio MCP exports
+matched in every 16-bit RGB sample. The w1 output size was 2944×4416.
+On w2, the 100% view also matched the native 3000×2000 render rounded
+to eight bits in all five cases. The slider run keeps Studio on while
+moving exposure through +0.2, +0.4, +0.6 and +0.8 EV. Inspected the
+eyes, sunglasses, warm scarf, foliage and sky in these exports.
+
+Canvas metrics use the final current sRGB raster before monitor conversion
+and clipping overlays, never a transient drag result. Reduce both copies
+in float to a common 640 px edge. Compare outputs directly, then compare
+changes relative to their own unedited rasters, in units of 1/255 per
+channel. These are mean absolute differences in the **changes**.
+
+| Input | Air | Studio | Balance | With detail | With detail and Studio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hp008 | 0.16 | 0.20 | 0.13 | 0.15 | 0.18 |
+| hp109 | 0.79 | 0.32 | 0.34 | 2.65 | 2.75 |
+| 6645 | 0.82 | 0.34 | 0.61 | 4.07 | 4.30 |
+
+On w1 the six digital mean differences were 0.104–0.106, six film
+means 0.126–0.199, Balance 0.104. The largest discrepancy was in the
+ISO 32000 example with detail enabled. Direct output error on 6645 was
+2.15 unedited, 4.49 after Balance with detail and 4.73 with Studio
+added. The reduced RAW decode and denoising at the fitted size do not
+reproduce every change at delivery size. Review fine noise at 100%.
+No UI, RAW decoder or denoising implementation was changed for this test.
