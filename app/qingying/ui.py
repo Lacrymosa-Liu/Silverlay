@@ -875,18 +875,26 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
 
     def _schedule_thumbnails(self,*_):
         if self.thumbnails_active and self.doc is not None and not self.thumbnail_closing:
-            self.thumbnail_timer.start(40)
+            self.thumbnail_timer.start(8 if self.direction_tab=="film" else 40)
 
     def _thumbnail_cancelled(self,generation):
         # Worker reads Python state only; no QWidget calls from the render thread.
         return (generation!=self.thumbnail_generation or not self.thumbnails_active or self.thumbnail_closing
+                or self._drag_session is not None
                 or self.active_job is not None or bool(self.jobs) or self.needs_render)
 
     def _start_thumbnail(self):
-        if not self.thumbnails_active or self.thumbnail_closing or self.doc is None or self.thumbnail_job is not None:return
+        if (not self.thumbnails_active or self.thumbnail_closing or self.doc is None or
+                self.thumbnail_job is not None or self._drag_session is not None):return
+        # The six canonical stocks do not depend on the active print strength.
+        # Start them as soon as the main image settles, without the background
+        # grid's half-second inactivity threshold. A gesture still preempts them.
+        film=self.direction_tab=="film"
+        now=time.monotonic()
+        defer=not film and (now-self.last_edit_time<.5 or now<getattr(self,"thumbnail_eligible",0))
         if (self.active_job is not None or self.jobs or self.needs_render or self.timer.isActive()
-                or self.refine_timer.isActive() or time.monotonic()-self.last_edit_time<.5 or time.monotonic()<getattr(self,"thumbnail_eligible",0)):
-            self.thumbnail_timer.start(80);return
+                or self.refine_timer.isActive() or defer):
+            self.thumbnail_timer.start(40 if film else 80);return
         self.thumbnail_timer.stop()
         candidates=[];outer=self.tabs.widget(2).viewport()
         for order,request in enumerate(self.thumbnail_requests):
@@ -905,6 +913,8 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
             page={"classic":"portrait","filter":"filter","film":"film"}.get(self.direction_tab)
             if page:
                 priority=0 if visible else 1 if kind==page else 2
+                if film and visible and item.data(style_cards.APPLIED):
+                    priority=-1
             else:
                 priority=0 if kind=="filter" else 1
             candidates.append((priority,order,request))

@@ -1279,6 +1279,36 @@ def test_manual_film_and_six_way_preview_round_trip_on_short_screen(studio, tmp_
     assert w.tabs.currentWidget().horizontalScrollBar().maximum() == 0
 
 
+def test_applied_film_gets_first_proof_after_main_preview_but_not_during_drag(studio, tmp_path, monkeypatch):
+    w = studio
+    w.film_available = True
+    # Drive the actual single worker manually to check scheduling, without a
+    # wall-clock assertion tied to the speed of a particular computer.
+    monkeypatch.setattr(w, "_schedule_thumbnails", lambda *args: None)
+    path = photo(tmp_path)
+    w.open_paths([path])
+    settle(w)
+    click(w.dir_actions["film"])
+    w._apply_film_preset("night_500t")
+    settle(w)
+    w.thumbnail_timer.stop()
+    w.thumbnail_eligible = time.monotonic()+60
+    w.last_edit_time = time.monotonic()
+    slider = w.smart_film_strength.slider
+    slider.setSliderDown(True)
+    w._start_thumbnail()
+    assert w.thumbnail_job is None
+    slider.setSliderDown(False)
+    w._start_thumbnail()
+    request = next(r for r in w.thumbnail_requests if r[1] == "night_500t")
+    assert w.thumbnail_job and w.thumbnail_job[2] == request[2]
+    deadline = time.monotonic()+15
+    while w.thumbnail_job:
+        QTest.qWait(10)
+        assert time.monotonic() < deadline
+    assert request[2] in w.thumbnail_cache and not w.thumbnail_errors
+
+
 def test_film_drag_keeps_canonical_cards_and_finishes_on_exact_revision(studio, tmp_path, monkeypatch):
     import numpy as np
     from qingying import ui

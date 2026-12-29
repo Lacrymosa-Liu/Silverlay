@@ -7,6 +7,8 @@ With --apply-series, apply just the film, then match the master light. Exercise
 batch undo and redo before export. No edits are written to the input files.
 Use --live to record actual canvas updates while dragging. Event times measure
 new images handed to Qt, not hardware refresh or display FPS.
+Use --trial-stock gold_200 to time the selected stock from the welcome screen,
+verify all six proofs and undo the trial before the standard editing workflow.
 Use --work-area 1920x1000 --scale 1.75 for a simulated 1080p desktop with
 80 physical pixels reserved for a taskbar. Only this offscreen process changes.
 """
@@ -33,8 +35,8 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series, live):
-    from qingying import style_cards
+def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series, live, trial_stock=None):
+    from qingying import film_presets, style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
     errors = []
@@ -293,17 +295,58 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
             assert dialog.follow.isChecked()
         wait_for(lambda: all(not frame.pixmap().isNull() for frame in dialog.selection.visible_paths.values()))
 
+    cards = window.card_lists["film"]
+
+    def films_ready():
+        return all(cards.item(i).data(style_cards.IMAGE) for i in range(6))
+
+    def film_times(start):
+        from PySide6.QtGui import QImage
+
+        times = {}
+
+        def ready():
+            elapsed = round((monotonic()-start)*1000)
+            for i in range(cards.count()):
+                item = cards.item(i)
+                if item.data(style_cards.IMAGE):
+                    times.setdefault(item.data(Qt.ItemDataRole.UserRole), elapsed)
+            return len(times) == 6
+
+        wait_for(ready)
+        pixels = {}
+        for i in range(cards.count()):
+            item = cards.item(i)
+            image = item.data(style_cards.IMAGE).convertToFormat(QImage.Format.Format_RGBA8888)
+            pixels[item.data(Qt.ItemDataRole.UserRole)] = hashlib.sha256(image.constBits()).hexdigest()
+        return {"ms": times, "rgba": pixels}
+
     window.resize(*size)
     window.show()
     settle()
     capture("01-start")
-    first = next(b for b in window.findChildren(QPushButton) if b.text() == "导入照片" and b.isVisible())
+    if trial_stock:
+        click(window.start_films[trial_stock])
+        capture("01-stock")
+        first, picker, response = window.start_apply, "getOpenFileName", files[0]
+    else:
+        first = next(b for b in window.findChildren(QPushButton) if b.text() == "导入照片" and b.isVisible())
+        picker, response = "getOpenFileNames", files[:1]
     start = monotonic()
-    with patch.object(QFileDialog, "getOpenFileNames", return_value=(files[:1], "")):
+    with patch.object(QFileDialog, picker, return_value=(response, "")):
         click(first)
     settle()
     assert window.doc and window.current_path == files[0]
     report["import_s"] = round(monotonic() - start, 3)
+    if trial_stock:
+        assert window.direction_tab == "film" and film_presets.selected(window.params) == trial_stock
+        report["trial"] = dict(stock=trial_stock, **film_times(start))
+        capture("01-trial")
+        click(window.undo_button)
+        settle()
+        assert not window.params["film_enabled"] and window.history_index == 0
+        click(window.dir_actions["full"])
+        start = monotonic()
     if window.portrait.get("face"):
         wait_for(lambda: all(tile.thumbnail or tile.error for tile in window.tiles))
     elif portrait_history:
@@ -339,13 +382,9 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         assert canvas.face_bookmark is None
         settle()
         click(window.compare_button)
+    contact_start = monotonic()
     click(window.dir_actions["film"])
-    cards = window.card_lists["film"]
-
-    def films_ready():
-        return all(cards.item(i).data(style_cards.IMAGE) for i in range(6))
-
-    wait_for(films_ready)
+    report["contact"] = film_times(contact_start)
     before = window.signature()
     cards.scrollToItem(cards.item(0))
     reveal(cards)
@@ -418,6 +457,7 @@ def main():
     parser.add_argument("--work-area", help="Physical size after subtracting system bars, e.g. 1920x1000")
     parser.add_argument("--scale", type=float, help="Qt scale factor, used with --work-area")
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
+    parser.add_argument("--trial-stock", help="Import through a film choice, e.g. gold_200")
     parser.add_argument("--live", action="store_true", help="Inspect timed portrait and film gestures")
     parser.add_argument("--portrait-history", action="store_true",
                         help="Exercise strength, mix and history dialogs on the first detected portrait")
@@ -456,7 +496,7 @@ def main():
             # Match main.py, including room for the native title bar.
             width, height = min(width, area.width()), min(height, area.height()-48)
         review(app, window, files, dest, (width, height), report, args.benchmark,
-               args.portrait_history, args.apply_series, args.live)
+               args.portrait_history, args.apply_series, args.live, args.trial_stock)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:
