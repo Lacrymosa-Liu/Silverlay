@@ -7,10 +7,10 @@ import threading
 import time
 
 from PySide6.QtCore import Qt,QSize,Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QCheckBox,QComboBox,QDialog,QFileDialog,QFormLayout,
                               QGridLayout,QHBoxLayout,QHeaderView,QLabel,QLineEdit,QListWidget,
-                              QListWidgetItem,QMessageBox,QProgressBar,QPushButton,QSpinBox,
+                              QListWidgetItem,QMessageBox,QPlainTextEdit,QProgressBar,QPushButton,QSpinBox,
                               QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
 
 from . import batch,sync
@@ -811,11 +811,18 @@ class ExportPanel(Panel):
 
 class QueueWindow(Panel):
     progress=Signal(int,int,object)
+    ATTENTION=("warning","failed","skipped","cancelled")
     def __init__(self,owner,title):
         super().__init__(owner,title,"",660)
         self.resize(740,455)
+        header=QHBoxLayout()
+        self.body.addLayout(header)
         self.summary=label("正在准备…","count")
-        self.body.addWidget(self.summary)
+        header.addWidget(self.summary,1)
+        self.attention=QCheckBox("只看需处理项")
+        self.attention.hide()
+        self.attention.toggled.connect(self.filter_queue)
+        header.addWidget(self.attention)
         self.anonymous=False
         self.delivery_note=label("","count")
         self.delivery_note.hide()
@@ -829,6 +836,10 @@ class QueueWindow(Panel):
         self.table.setHorizontalHeaderLabels(["照片","状态","耗时","结果"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setAccessibleName("逐张处理结果")
+        self.table.currentCellChanged.connect(self.show_detail)
+        self.table.cellDoubleClicked.connect(self.review_photo)
         self.table.setShowGrid(False)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(30)
@@ -837,8 +848,19 @@ class QueueWindow(Panel):
         self.table.setColumnWidth(1,86)
         self.table.setColumnWidth(2,77)
         self.body.addWidget(self.table,1)
+        self.detail=QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setAccessibleName("处理说明")
+        self.detail.setTabChangesFocus(True)
+        self.detail.setFixedHeight(66)
+        self.detail.setObjectName("queueDetail")
+        self.detail.hide()
+        self.body.addWidget(self.detail)
         row=QHBoxLayout()
         self.body.addLayout(row)
+        self.review=button("查看照片",self.review_photo,"inspect","normal","在精修工作区查看本张照片")
+        self.review.hide()
+        row.addWidget(self.review)
         self.retry=button("重试未完成项",owner.retry_batch,"sync","normal")
         row.addWidget(self.retry)
         self.retry.hide()
@@ -852,6 +874,43 @@ class QueueWindow(Panel):
         self.progress.connect(self.update_row,Qt.ConnectionType.QueuedConnection)
         self.rows=[]
         self.index={}
+
+    def filter_queue(self):
+        first=-1
+        for i,result in enumerate(self.rows):
+            hide=self.attention.isChecked() and result.status not in self.ATTENTION
+            self.table.setRowHidden(i,hide)
+            if not hide and first<0:
+                first=i
+        if first>=0 and self.table.isRowHidden(self.table.currentRow()):
+            self.table.setCurrentCell(first,0)
+        self.show_detail()
+
+    def show_detail(self,*_):
+        i=self.table.currentRow()
+        if self.running or not 0<=i<len(self.rows):
+            self.detail.hide()
+            self.review.hide()
+            return
+        result=self.rows[i]
+        # Reuse the table's redacted strings. Never expand an anonymous
+        # delivery back into its private filenames or source diagnostics.
+        message=self.table.item(i,3).text()
+        show=result.status in self.ATTENTION and bool(message)
+        self.detail.setPlainText(message if show else "")
+        self.detail.setVisible(show)
+        self.review.setVisible(not self.anonymous and self.owner._batch_mode!="export"
+                               and result.item.path in self.owner.records)
+
+    def review_photo(self,*_):
+        i=self.table.currentRow()
+        if (self.running or self.owner.locked() or self.anonymous or self.owner._batch_mode=="export"
+                or not 0<=i<len(self.rows)):
+            return
+        path=self.rows[i].item.path
+        if path in self.owner.records:
+            self.hide()
+            self.owner.focus_path(path,preserve=True)
 
     def delivery_mode(self,anonymous,resuming):
         self.anonymous=anonymous
@@ -909,6 +968,8 @@ class QueueWindow(Panel):
             elif result.output and not result.message:
                 message=Path(result.output).name
         self.table.item(index,1).setText(status)
+        if result.status in self.ATTENTION:
+            self.table.item(index,1).setForeground(QColor("#F4ABA5" if result.status=="failed" else "#E6C188"))
         self.table.item(index,2).setText(f"{result.seconds:.2f} s" if result.seconds else "")
         self.table.item(index,3).setText(message)
         self.table.item(index,3).setToolTip(result.output if result.output and not self.anonymous else message)
@@ -924,13 +985,21 @@ class QueueWindow(Panel):
         self.rows=results
         self.running=False
         self.index={}
+        issues=[i for i,row in enumerate(results) if row.status in self.ATTENTION]
+        self.attention.setVisible(0<len(issues)<total)
+        if results:
+            self.table.setCurrentCell(issues[0] if issues else 0,0)
+        self.show_detail()
         self.retry.setVisible(any(r.status in ("failed","cancelled") for r in results))
         self.cancel.hide()
         self.dismiss.setText("完成")
+        applied=self.owner._batch_mode!="export" and any(r.status=="warning" and r.updated for r in results)
         summary="    ".join(f"{t} {sum(r.status==k for r in results)}" for k,t in [
             ("done","已完成"),("verified","已核验"),("warning","需复核"),("skipped","已跳过"),
             ("failed","失败"),("cancelled","已取消")]
-            if any(r.status==k for r in results))
+            if (not applied or k!="done") and any(r.status==k for r in results))
+        if applied:
+            summary=f"已应用 {sum(r.updated is not None for r in results)}    ·    "+summary
         self.summary.setText(summary+"    ·    "+f"{sum(r.seconds for r in results):.1f} 秒")
         self.owner.statusBar().showMessage(self.summary.text(),12000)
         self.owner.queue_button.setToolTip(self.summary.text())

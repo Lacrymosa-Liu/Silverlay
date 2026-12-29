@@ -107,6 +107,7 @@ QLabel#count {font-size:12px;color:#b8bac3;}
 QLabel#accent {color:#B5C1FF;font-size:12px;}
 QLabel#cardTitle {font-size:13px; color:#eeeef0;}
 QLabel#selectionPhoto {background:#121316; border:1px solid #34363D; border-radius:3px;}
+QPlainTextEdit#queueDetail {background:#17181B;border:1px solid #34363D;border-radius:4px;color:#DEDFE7;font-size:12px;padding:4px 6px;}
 QDialog QCheckBox {background:transparent;}
 QDialog QCheckBox:disabled,QDialog QComboBox:disabled {color:#838793;}
 QDialog QDoubleSpinBox {background:#191A1F;border:1px solid #3A3C44;border-radius:4px;padding:1px 5px;color:#DCDFE9;}

@@ -68,6 +68,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self.project_backup=self.work_folder/"Recovery"/(self.work_id+".qystudio")
         self._disposed=False
         self.batch_dialog=None
+        self._batch_mode=None
         self.batch_log=[]
         self._culling_review=None
         self._survey_order=()

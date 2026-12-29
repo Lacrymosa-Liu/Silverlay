@@ -26,6 +26,7 @@ class Production:
             self.batch_dialog=QueueWindow(self,"处理队列")
             self.batch_dialog.finish([])
             self.batch_dialog.summary.setText("暂无处理任务")
+        self.batch_dialog.show_detail()
         self.batch_dialog.show()
         self.batch_dialog.raise_()
         self.batch_dialog.activateWindow()

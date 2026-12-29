@@ -67,3 +67,48 @@ def test_batch_selection_source_and_actual_counts(app, studio, paths):
     w._selection_ui()
     assert not w.batch_auto_button.isEnabled() and not w.sync_button.isEnabled()
     assert not errors
+
+
+def test_review_queue_shows_full_warnings_and_keeps_anonymous_messages_private(app, studio, paths):
+    from qingying import batch
+    from qingying.dialogs import QueueWindow
+
+    w, errors = studio
+    open_set(app, w, paths)
+    click(app, w.queue_button)
+    assert not w.batch_dialog.review.isVisible() and "暂无" in w.batch_dialog.summary.text()
+    w.batch_dialog.hide()
+    items = w.job_items(paths)
+    w._batch_mode = "auto"
+    dialog = QueueWindow(w, "逐张精修")
+    first, second, third, fourth = items
+    note = "侧脸轮廓不完整，已保留原比例 · 与主图缺少可比的取样区域，已保留本张独立光色"
+    dialog.start(items)
+    dialog.finish([batch.Result(first, "done", updated=first),
+                   batch.Result(second, "warning", message=note, updated=second),
+                   batch.Result(third, "done", updated=third),
+                   batch.Result(fourth, "failed", message="源文件无法打开")])
+    app.processEvents()
+    assert dialog.detail.toPlainText() == note and dialog.table.currentRow() == 1
+    assert "已应用 3" in dialog.summary.text() and "需复核 1" in dialog.summary.text()
+    dialog.table.setCurrentCell(2, 0)
+    assert not dialog.detail.isVisible()
+    click(app, dialog.attention)
+    assert dialog.table.currentRow() == 1 and dialog.table.isRowHidden(2)
+    assert dialog.detail.toPlainText() == note
+    click(app, dialog.review)
+    settle(app, w)
+    assert w.current_path == paths[1] and set(w.selected_paths()) == set(paths)
+    assert not dialog.isVisible()
+    w._batch_mode = "export"
+    anonymous = QueueWindow(w, "导出队列")
+    anonymous.delivery_mode(True, False)
+    anonymous.start([first])
+    anonymous.finish([batch.Result(first, "failed", message="Could not read "+paths[0])])
+    app.processEvents()
+    assert anonymous.detail.isVisible() and paths[0] not in anonymous.detail.toPlainText()
+    assert not anonymous.review.isVisible()
+    anonymous.review_photo()
+    assert w.current_path == paths[1]
+    anonymous.hide()
+    assert not errors
