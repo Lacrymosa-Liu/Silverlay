@@ -950,3 +950,36 @@ detection, analysis and GUI display. Changing an earlier adjustment
 or a mask can require the full search again. The first render on a
 large hair region remains slow. The 346 hair tests passed, including
 invalidation, release of the image, eviction and a clear during a render.
+
+### Additional portraits and cache replay on 2248c59
+
+The ledger adds 30 Commons files in three groups of ten. Compare their
+author names, source links and file hashes against the other sets. No
+entry matches across sources. This checks metadata, without attempting
+to identify people. The 30 photos are development cases from this point.
+As with the other MPOs, textureA/004 uses the decoded first frame saved
+as an RGB PNG with EXIF orientation applied. The unconverted MPO was
+rejected by the editor.
+
+* Use `--edge 1280 --record-rejections --looks silk50,silk` for textureA,
+  adding `,part65` to the looks for textureB and textureC. The respective
+  groups have 7, 7 and 6 detections with a hair interior. TextureC/003
+  includes a second detected face. No reliable part was returned on these
+  20 additional cases. In particular textureC/007–010 have **no detected
+  face**. These rear, top or side views of thinning hair cannot validate
+  part fill. Keep them in the entry coverage report.
+* Use `--edge 0 --looks silk50,silk` for detail9, a subset of A and B.
+  All nine rendered. TextureA/008 has several curved pale lines across
+  darker locks. Check the intersections on the right. In textureB/008
+  two oblique strands diminish but part of the copper hair becomes
+  noticeably smoother than its surroundings. Fine grain at that scale
+  needs further attention. The nearly clipped backlight of textureB/003
+  and the very soft shadow in textureA/004 show little change.
+* Repeat `--looks silk50,silk` with `--edge 960` and `--edge 1800` for
+  preview15. For all 60 outputs and the 14 textureA outputs at 1280, the
+  8-bit RGB hashes before and after caching agreed. The two preview sizes
+  can still show different amounts of correction at the same slider value.
+  In particular preview15/014 looked more strongly processed at 960.
+* Replayed the Qt and MCP checks at silk 100 on dev18/002, silk 50 on
+  dev18/006, part 65 on protected/011 and medium on dev29/005. All four
+  passed, including native desktop vs MCP export pixel comparisons.
