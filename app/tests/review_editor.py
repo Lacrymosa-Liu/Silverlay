@@ -5,6 +5,8 @@ The output includes identifiable screenshots and finished photos. Keep it privat
 Pass one image for an individual export, two or more for the library and sync dialog.
 With --apply-series, apply just the film, then match the master light. Exercise
 batch undo and redo before export. No edits are written to the input files.
+Use --live to record actual canvas updates while dragging. Event times measure
+new images handed to Qt, not hardware refresh or display FPS.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series):
+def review(app, window, files, dest, size, report, benchmark, portrait_history, apply_series, live):
     from qingying import style_cards
     from qingying.dialogs import AutoPanel, ExportPanel, Groups
 
@@ -76,6 +78,61 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         assert button.isVisible() and button.isEnabled(), button.accessibleName()
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         app.processEvents()
+
+    def inspect_drag(control, name):
+        from qingying import engine
+        from qingying.canvas import rgb_image
+
+        track = control.slider
+        assert track.isEnabled() and track.isVisible()
+        canvas = window.canvas
+        start = window.signature()
+        history = window.history_index
+        initial = canvas.source_after
+        updates = []
+        paint = canvas.set_feedback
+
+        def observe(patch):
+            if patch is not None:
+                updates.append(round((monotonic() - begin) * 1000))
+            paint(patch)
+
+        def point(t):
+            return QPoint(6 + round((track.width()-12)*t), track.height()//2)
+
+        with patch.object(canvas, "set_feedback", observe):
+            begin = monotonic()
+            QTest.mousePress(track, Qt.MouseButton.LeftButton, pos=point(.85))
+            try:
+                for i in range(1, 31):
+                    wait_for(lambda: monotonic() - begin >= .04*i)
+                    QTest.mouseMove(track, point(.85 - .70*i/30))
+                    app.processEvents()
+                moving = len(updates)
+                wait_for(lambda: monotonic() - begin >= 1.72)
+                if canvas.interaction is not None:
+                    assert canvas.source_after is initial and not canvas.edit_ready
+                assert window.history_index == history
+                capture(name+"-held")
+            finally:
+                release = monotonic()
+                QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=point(.15))
+        settle()
+        ms = round((monotonic()-release)*1000)
+        assert canvas.interaction is None and canvas.edit_ready and window.revision == window.display_revision
+        basis = window.doc if window.render_tier == "full" else window.preview
+        assert canvas.source_after == rgb_image(*engine.render_with_alpha(
+            basis, window.params, portrait_state=window.portrait))
+        report.setdefault("gestures", {})[name] = dict(
+            updates_ms=updates, during_motion=moving, settle_ms=ms, exact=True,
+            history_steps=window.history_index-history)
+        capture(name+"-released")
+        # A guarded or already neutral adjustment can be a no-op.
+        if window.signature() != start:
+            assert window.history_index == history+1
+            click(window.undo_button)
+            settle()
+        assert window.signature() == start and window.history_index == history
 
     def measure_film_drag():
         # Time real mouse-event dispatch plus paint, not photo rendering FPS.
@@ -238,6 +295,8 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         settle()
         capture("03-applied")
         assert window.canvas.after.save(str(dest / "portrait.png"))
+        if live:
+            inspect_drag(window.balanced_strength, "03-portrait-drag")
         if portrait_history:
             check_portrait_history()
         click(window.compare_button)
@@ -261,6 +320,8 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
     after = window.signature()
     assert before != after
     capture("05-film")
+    if live:
+        inspect_drag(window.smart_film_strength, "05-film-drag")
     if benchmark:
         measure_film_drag()
         assert window.signature() == after
@@ -318,6 +379,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", default="1366x720")
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
+    parser.add_argument("--live", action="store_true", help="Inspect timed portrait and film gestures")
     parser.add_argument("--portrait-history", action="store_true",
                         help="Exercise strength, mix and history dialogs on the first detected portrait")
     parser.add_argument("--apply-series", action="store_true",
@@ -339,7 +401,7 @@ def main():
     app, window = application([])
     try:
         review(app, window, files, dest, (width, height), report, args.benchmark,
-               args.portrait_history, args.apply_series)
+               args.portrait_history, args.apply_series, args.live)
         assert sources == [digest(file) for file in files]
         report["verified"] = True
     finally:
