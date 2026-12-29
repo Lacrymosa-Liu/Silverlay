@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QDialog,QHBoxLayout,QVBoxLayout,QTableWidget,
 from . import beauty,engine,display_color,treatments
 from .canvas import rgb_image
 from .direction_ui import _cropped
-from .dialogs import choice
+from .dialogs import choice,dialog_height
 from .mix import Mix
 from .split_preview import SplitPreview
 from .preview_cache import PreviewCache
@@ -88,11 +88,14 @@ class Breakdown(QDialog):
         self.finished.connect(self._quit)
         self.jump=None
         self.setWindowTitle("Silverlay   ·   分项微调")
-        self.resize(min(1030,owner.width()-50),min(692,owner.height()-86))
-        self.setMinimumSize(790,510)
+        available=dialog_height(owner)
+        compact=available<580
+        self.resize(min(1030,owner.width()-50),available if compact else min(692,owner.height()-86))
+        self.setMinimumSize(790,402 if compact else 510)
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(20,17,20,17)
-        layout.setSpacing(12)
+        edge=9 if compact else 17
+        layout.setContentsMargins(20,edge,20,edge)
+        layout.setSpacing(7 if compact else 12)
         head=QHBoxLayout()
         head.addWidget(label("分项微调","largeTitle"))
         head.addSpacing(12)
@@ -138,13 +141,14 @@ class Breakdown(QDialog):
         row.addStretch()
         row.addWidget(label("当前"))
         right=QVBoxLayout()
-        right.setSpacing(9)
+        right.setSpacing(6 if compact else 9)
         area.addLayout(right)
         self.groups=choice(self.mix.groups.items())
         self.groups.setAccessibleName("精修分组")
         self.groups.setMinimumWidth(338)
         right.addWidget(self.groups)
         self.amount=Adjustment("分组力度  %",0,125)
+        self.amount.set_compact(compact)
         self.amount.reset_value=100
         self.amount.setToolTip("100 为本次精修结果，0 恢复这组参数在本次精修前的值。")
         right.addWidget(self.amount)
@@ -164,7 +168,8 @@ class Breakdown(QDialog):
         self.table.setToolTip("双击打开对应参数，保留当前分组力度。")
         right.addWidget(self.table,1)
         notes=rationale(report)
-        self.notes=label("\n".join(notes[:4]),"muted")
+        self.note_count=2 if compact else 4
+        self.notes=label("\n".join(notes[:self.note_count]),"muted")
         self.notes.setWordWrap(True)
         self.notes.setMaximumWidth(347)
         self.notes.setToolTip("\n".join(notes))
@@ -302,7 +307,7 @@ class Breakdown(QDialog):
         self.status.setText("清晰预览")
         self.before,self.after,projection=frames
         notes=rationale(self.report,projection)
-        self.notes.setText("\n".join(notes[:4]))
+        self.notes.setText("\n".join(notes[:self.note_count]))
         self.notes.setToolTip("\n".join(notes))
         self.confirm.setEnabled(True)
         self._show()

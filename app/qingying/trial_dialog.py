@@ -8,7 +8,7 @@ from PySide6.QtGui import QKeySequence,QShortcut
 from PySide6.QtWidgets import (QCheckBox,QDialog,QHBoxLayout,QPushButton,QSizePolicy,
                               QSpinBox,QVBoxLayout,QWidget)
 from . import analysis,beauty,commercial,treatments,trial
-from .dialogs import choice
+from .dialogs import choice,dialog_height
 from .mix_ui import rationale
 from .shell import label,button,hline,SourceCaption
 from .split_preview import SplitPreview
@@ -43,7 +43,7 @@ class Card(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Expanding)
         layout=QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
-        layout.setSpacing(8)
+        layout.setSpacing(4 if dialog.compact else 8)
         header=QHBoxLayout()
         self.keep=QCheckBox()
         self.keep.setAccessibleName("纳入本次处理")
@@ -62,6 +62,8 @@ class Card(QWidget):
         header.addWidget(self.view)
         layout.addLayout(header)
         self.canvas=SplitPreview()
+        if dialog.compact:
+            self.canvas.setMinimumHeight(110)
         self.canvas.setAccessibleName("批量试修前后对照")
         layout.addWidget(self.canvas,1)
         self.look=label("","cardTitle")
@@ -333,13 +335,16 @@ class TrialDialog(QDialog):
         self.reference_error=""
         self.finished.connect(self.stop)
         self.setWindowTitle("Silverlay  ·  批量试修")
-        screen=self.screen().availableGeometry()
+        screen=self.editor.screen().availableGeometry()
+        available=dialog_height(self.editor)
+        self.compact=available<560
         self.columns=min(3 if screen.width()>=914 else 2,len(items))
-        self.resize(min(max(self.columns*384+56,850),screen.width()-30),min(742,screen.height()-58))
-        self.setMinimumSize(754 if self.columns<3 else 878,496)
+        self.resize(min(max(self.columns*384+56,850),screen.width()-30),min(742,available))
+        self.setMinimumSize(754 if self.columns<3 else 878,396 if self.compact else 496)
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(18,14,18,14)
-        layout.setSpacing(11)
+        edge=8 if self.compact else 14
+        layout.setContentsMargins(18,edge,18,edge)
+        layout.setSpacing(6 if self.compact else 11)
         header=QHBoxLayout()
         header.setSpacing(10)
         layout.addLayout(header)

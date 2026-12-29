@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox,QHBoxLayout,QVBoxLayout,QListWidget,QLi
 
 from . import display_color,engine,local_masks,mix,treatments
 from .canvas import rgb_image
-from .dialogs import Panel
+from .dialogs import Panel,dialog_height
 from .shell import button,label
 from .split_preview import SplitPreview
 from .preview_cache import PreviewCache
@@ -182,7 +182,12 @@ class History(Panel):
     """Compare the selected step with the current one, without changing either."""
     def __init__(self,owner):
         super().__init__(owner,"历史记录","选择一步查看照片和参数变化。回到该步骤后，可用重做向前恢复。",790)
-        self.resize(min(940,owner.width()-46),min(666,owner.height()-60))
+        available=dialog_height(owner)
+        compact=available<550
+        if compact:
+            self.body.setContentsMargins(16,10,16,10)
+            self.body.setSpacing(6)
+        self.resize(min(940,owner.width()-46),available if compact else min(666,owner.height()-60))
         self.current=owner.history_index
         self.source=owner.preview
         self.profile=owner.display_profile
@@ -229,7 +234,7 @@ class History(Panel):
         self.steps=QListWidget()
         self.steps.setObjectName("history")
         self.steps.setAccessibleName("编辑步骤")
-        self.steps.setMinimumSize(338,134)
+        self.steps.setMinimumSize(338,92 if compact else 134)
         self.steps.setMaximumWidth(362)
         self.steps.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.deltas=[]
@@ -258,7 +263,7 @@ class History(Panel):
         self.table.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(1,83)
         self.table.setColumnWidth(2,83)
-        self.table.setMinimumSize(338,123)
+        self.table.setMinimumSize(338,88 if compact else 123)
         self.table.setMaximumWidth(362)
         right.addWidget(self.table,2)
         self.footer("回到这一步")

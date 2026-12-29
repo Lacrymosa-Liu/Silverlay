@@ -27,6 +27,11 @@ def choice(values):
     return w
 
 
+def dialog_height(owner):
+    """Use the current monitor's work area, leaving room for the window frame."""
+    return owner.screen().availableGeometry().height()-48
+
+
 class Panel(QDialog):
     def __init__(self,owner,title,subtitle="",width=480,*,scrollable=False):
         super().__init__(owner)
@@ -38,7 +43,7 @@ class Panel(QDialog):
         self.root.setSpacing(12)
         self.body=self.root
         self.settings_scroll=None
-        available=(owner or self).screen().availableGeometry().height()-48 if scrollable else None
+        available=dialog_height(owner or self) if scrollable else None
         if scrollable and available<655:
             # Keep the title, cancel and primary actions out of the scrolling
             # area. Respect the work area of the window's current screen.
@@ -952,7 +957,11 @@ class QueueWindow(Panel):
     ATTENTION=("warning","failed","skipped","cancelled")
     def __init__(self,owner,title):
         super().__init__(owner,title,"",660)
-        self.resize(740,455)
+        available=dialog_height(owner)
+        if available<510:
+            self.body.setContentsMargins(16,10,16,10)
+            self.body.setSpacing(7)
+        self.resize(740,min(455,available))
         header=QHBoxLayout()
         self.body.addLayout(header)
         self.summary=label("正在准备…","count")
@@ -1210,7 +1219,7 @@ class ToolSearch(Panel):
         self.query.textChanged.connect(self.show_results)
         self.query.returnPressed.connect(self.accept)
         self.show_results("")
-        self.resize(470,460)
+        self.resize(470,min(460,dialog_height(owner)))
         self.query.setFocus()
 
     def show_results(self,q):

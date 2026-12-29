@@ -7,6 +7,8 @@ With --apply-series, apply just the film, then match the master light. Exercise
 batch undo and redo before export. No edits are written to the input files.
 Use --live to record actual canvas updates while dragging. Event times measure
 new images handed to Qt, not hardware refresh or display FPS.
+Use --work-area 1920x1000 --scale 1.75 for a simulated 1080p desktop with
+80 physical pixels reserved for a taskbar. Only this offscreen process changes.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from unittest.mock import patch
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QToolButton
+from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QScrollArea, QToolButton
 
 
 def digest(path):
@@ -59,7 +61,11 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         image = widget.grab()
         if not image.save(str(dest / f"{name}.png")):
             raise OSError(name)
-        step = {"name": name, "size": widget.size().toTuple()}
+        step = {"name": name, "size": widget.size().toTuple(), "pixels": image.size().toTuple()}
+        report["steps"].append(step)
+        if "work_area" in report:
+            width, height = report["work_area"]
+            assert widget.width() <= width and widget.height() <= height - 48, (name, step, width, height)
         if widget is window and window.doc and window.canvas.isVisible():
             panel = window.tabs.currentWidget()
             step.update(canvas=window.canvas.size().toTuple(), faces=len(window.faces),
@@ -72,10 +78,22 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
                 control = getattr(window, key)
                 if control.isVisible():
                     step[key] = [control.visibleRegion().boundingRect().height(), control.height()]
-        report["steps"].append(step)
+
+    def reveal(button):
+        # Sending an event directly to a widget outside the viewport can
+        # falsely pass. Scroll as required and verify the real hit target.
+        parent = button.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(button, 0, 3)
+                app.processEvents()
+            parent = parent.parentWidget()
+        assert button.visibleRegion().contains(button.rect().center()), (
+            button.accessibleName(), button.visibleRegion().boundingRect(), button.rect())
 
     def click(button):
         assert button.isVisible() and button.isEnabled(), button.accessibleName()
+        reveal(button)
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         app.processEvents()
 
@@ -85,6 +103,7 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
 
         track = control.slider
         assert track.isEnabled() and track.isVisible()
+        reveal(track)
         canvas = window.canvas
         start = window.signature()
         history = window.history_index
@@ -195,6 +214,7 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         start = window.history_index
         initial = window.signature()
         track = window.balanced_strength.slider
+        reveal(track)
         amount = track.value()
         point = QPoint(6+round((track.width()-12)*.55), track.height()//2)
         QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=point)
@@ -267,6 +287,7 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
     def prepare_auto(dialog):
         if apply_series:
             assert dialog.follow.isEnabled()
+            reveal(dialog.follow)
             QTest.mouseClick(dialog.follow, Qt.MouseButton.LeftButton,
                              pos=QPoint(9, dialog.follow.height()//2))
             assert dialog.follow.isChecked()
@@ -313,6 +334,9 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
 
     wait_for(films_ready)
     before = window.signature()
+    cards.scrollToItem(cards.item(0))
+    reveal(cards)
+    assert cards.viewport().visibleRegion().contains(cards.visualItemRect(cards.item(0)).center())
     QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton,
                      pos=cards.visualItemRect(cards.item(0)).center())
     settle()
@@ -378,6 +402,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", default="1366x720")
+    parser.add_argument("--work-area", help="Physical size after subtracting system bars, e.g. 1920x1000")
+    parser.add_argument("--scale", type=float, help="Qt scale factor, used with --work-area")
     parser.add_argument("--benchmark", action="store_true", help="Measure a film strength drag, then undo it")
     parser.add_argument("--live", action="store_true", help="Inspect timed portrait and film gestures")
     parser.add_argument("--portrait-history", action="store_true",
@@ -386,6 +412,8 @@ def main():
                         help="Process selected targets and check batch undo and redo")
     parser.add_argument("photos", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.scale is not None and (not args.work_area or not 0 < args.scale <= 8):
+        parser.error("--scale must be in (0, 8] and used with --work-area")
     width, height = map(int, args.size.split("x"))
     files = [str(p.resolve(strict=True)) for p in args.photos]
     if args.apply_series and len(set(files)) < 2:
@@ -395,11 +423,25 @@ def main():
     dest.mkdir(parents=True, exist_ok=False)
     os.environ["SILVERLAY_HOME"] = str(dest / "local")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if args.work_area:
+        px, py = map(int, args.work_area.split("x"))
+        config = dest / "screen.json"
+        config.write_text(json.dumps({"screens": [
+            dict(name="Review", x=0, y=0, width=px, height=py,
+                 logicalDpi=96, logicalBaseDpi=96, dpr=1.0)]}), encoding="utf-8")
+        os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={config}"
+        os.environ["QT_SCALE_FACTOR"] = str(args.scale or 1)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from main import application, shutdown
     report = {"sources": sources, "steps": [], "exported": []}
     app, window = application([])
     try:
+        if args.work_area:
+            screen = app.primaryScreen()
+            area = screen.availableGeometry().size()
+            report.update(work_area=area.toTuple(), scale=screen.devicePixelRatio())
+            # Match main.py, including room for the native title bar.
+            width, height = min(width, area.width()), min(height, area.height()-48)
         review(app, window, files, dest, (width, height), report, args.benchmark,
                args.portrait_history, args.apply_series, args.live)
         assert sources == [digest(file) for file in files]

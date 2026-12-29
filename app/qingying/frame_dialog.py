@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QDialog,QHBoxLayout,QVBoxLayout,QWidget
 
 from . import framing
 from .canvas import rgb_image
-from .dialogs import choice
+from .dialogs import choice,dialog_height
 from .shell import button,label,hline,box
 
 
@@ -123,7 +123,9 @@ class FrameDialog(QDialog):
         super().__init__(owner)
         from .ui import Adjustment
         self.setWindowTitle("Silverlay  ·  裁剪与校平")
-        self.resize(min(1130,owner.width()-40),min(760,owner.height()-50))
+        available=dialog_height(owner)
+        compact=available<565
+        self.resize(min(1130,owner.width()-40),available if compact else min(760,owner.height()-50))
         self.source=(rgb,alpha)
         self.size_px=owner.source_size()
         self.frame=framing.validate_frame(owner.portrait.get("frame")) or framing.default_frame()
@@ -132,7 +134,7 @@ class FrameDialog(QDialog):
         self.canvas=CropCanvas()
         self.canvas.changed.connect(self.crop_changed)
         row.addWidget(self.canvas,1)
-        panel,col=box("panelbar",True,(16,12,16,14),10)
+        panel,col=box("panelbar",True,(16,8,16,8) if compact else (16,12,16,14),6 if compact else 10)
         panel.setFixedWidth(246)
         row.addWidget(panel)
         col.addWidget(label("裁剪与校平","sectionTitle"))
@@ -159,8 +161,11 @@ class FrameDialog(QDialog):
         col.addWidget(note)
         col.addStretch()
         col.addWidget(button("重置构图",self.reset))
-        col.addWidget(button("应用裁剪",self.accept,style="primary"))
-        col.addWidget(button("取消",self.reject))
+        actions=QHBoxLayout() if compact else col
+        if compact:
+            col.addLayout(actions)
+        actions.addWidget(button("应用裁剪",self.accept,style="primary"))
+        actions.addWidget(button("取消",self.reject))
         self.redraw()
 
     def crop_changed(self,bounds):
