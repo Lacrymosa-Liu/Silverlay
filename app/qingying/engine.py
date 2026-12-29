@@ -796,7 +796,8 @@ def _render_local(doc,p,state,rgb,grade_w,resolution_scale,checkpoint,lut):
         from .styles import apply_filter
         before_filter = rgb
         rgb = apply_filter(rgb, p["filter_style"], p["filter_amount"],
-                           int(doc.metadata.get("original_width", doc.width)))
+                           int(doc.metadata.get("original_width", doc.width)),
+                           source=doc, checkpoint=checkpoint)
         if grade_w is not None:
             from .regions import blend
             rgb = blend(before_filter, rgb, grade_w)

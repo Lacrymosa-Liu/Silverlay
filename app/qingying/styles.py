@@ -153,6 +153,12 @@ FILTER_STYLES = {
     "bw_documentary": _look("纪实银盐", "黑白", "去色、深黑与锐利明暗结构", "#737373", {
         "saturation": -100, "contrast": 30, "shadows": -12, "blacks": -14,
         "texture": 20, "sharpness": 12, "vignette": 10}, 100),
+    "auto_air": _look("日系清透", "自适应调色", "按光比抬起暗部，留住白衣层次，蓝绿偏清透", "#96c6c5", {}, 80),
+    "auto_documentary": _look("自然纪实", "自适应调色", "保留现场光色，按亮度分布调整反差和中间色", "#99a993", {}, 80),
+    "auto_retro": _look("复古暖棕", "自适应调色", "数字调色，柔化亮部，绿色偏橄榄，保留暖红", "#c89d6a", {}, 80),
+    "auto_cinema": _look("电影青金", "自适应调色", "按场景保留暗部细节，青色阴影衬托暖光", "#638b91", {}, 80),
+    "auto_studio": _look("商业写真", "自适应调色", "提亮中间调，控制高饱和色，减弱环境偏色对肤色的影响", "#bc969c", {}, 80),
+    "auto_silver": _look("冷调银灰", "自适应调色", "克制暖色与浓绿，保留冷蓝和明暗结构", "#8998ab", {}, 80),
 }
 
 _LIP_COLORS = {"natural_clear": "nude", "cool_bare": "nude", "sweet_energy": "peach",
@@ -408,10 +414,11 @@ def portrait_style_effects(params: dict) -> dict:
 
 
 def apply_filter(rgb_display: np.ndarray, identifier: str, amount: float,
-                 original_width: int | None = None) -> np.ndarray:
+                 original_width: int | None = None, *, source=None, checkpoint=None) -> np.ndarray:
     """Blend a standalone photographic filter over completed portrait edits.
 
-    The existing deterministic color renderer is reused with all portrait, film,
+    Adaptive directions measure this frame. Legacy filters continue to
+    reuse the existing deterministic color renderer with all portrait, film,
     LUT and filter selections disabled. This child pass cannot recurse into a
     second filter. Applying monochrome last also removes makeup chroma.
     """
@@ -421,6 +428,9 @@ def apply_filter(rgb_display: np.ndarray, identifier: str, amount: float,
         raise ValueError("滤镜强度必须在 0～100")
     if identifier == "none" or amount == 0:
         return rgb_display
+    if identifier.startswith("auto_"):
+        from .auto_grade import apply
+        return apply(rgb_display, identifier, amount, source, checkpoint)
     from .engine import Document, render, srgb_to_linear
     from .recipe import default_params
     changes = default_params()

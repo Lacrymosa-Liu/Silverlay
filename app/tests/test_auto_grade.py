@@ -1,0 +1,240 @@
+"""Behaviour at colour layer, recipe, preview cache and batch boundaries."""
+from __future__ import annotations
+
+from copy import deepcopy
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from qingying import auto_grade, engine, film_presets, raw_balance, recipe, segmentation, styles, sync
+from qingying.preview_cache import PreviewCache
+
+DIRECTIONS = tuple(auto_grade.DIRECTIONS)
+
+
+def chart(width=250, height=120):
+    hue = np.linspace(0, 360, width, endpoint=False, dtype="f4")
+    value = np.linspace(.001, 1, height, dtype="f4")[:, None]
+    hsv = np.empty((height, width, 3), "f4")
+    hsv[..., 0] = hue
+    hsv[..., 1] = (np.arange(height) % 5)[:, None] * .25
+    hsv[..., 2] = value
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+
+
+def document(rgb, alpha=None):
+    return engine.Document("", engine.srgb_to_linear(rgb), alpha=alpha)
+
+
+def parameters(key, amount=80):
+    return {"filter_style": key, "filter_amount": amount}
+
+
+def test_new_directions_are_existing_recipe_choices_without_new_controls():
+    assert len(DIRECTIONS) == 6
+    catalog = styles.get_style_catalog()["filters"]
+    new = [c for c in catalog if c["id"].startswith("auto_")]
+    assert tuple(c["id"] for c in new) == DIRECTIONS
+    assert all(c["category"] == "自适应调色" and c["default_amount"] == 80 for c in new)
+    assert all(set(parameters(key)) <= set(sync.group_keys(["look"])) for key in DIRECTIONS)
+    assert set(DIRECTIONS).issubset(recipe.parameter_schema()["properties"]["filter_style"]["enum"])
+    for entry in film_presets.catalog():
+        assert entry["parameters"]["filter_style"] == "none"
+        assert not entry["parameters"]["filter_amount"]
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_curve_preserves_neutral_ramp_endpoints_and_tonal_order(key):
+    pixels = np.linspace(0, 1, 4096, dtype="f4")
+    rgb = np.broadcast_to(pixels[None, :, None], (4, len(pixels), 3)).copy()
+    result = styles.apply_filter(rgb, key, 100)
+    assert np.max(np.ptp(result, axis=2)) < 2e-6
+    assert np.all(np.diff(result, axis=1) > 0)
+    np.testing.assert_allclose(result[:, [0, -1]], rgb[:, [0, -1]], atol=1e-6)
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_full_gamut_chart_and_strength_do_not_damage_the_base(key):
+    rgb = chart()[:, ::-1]
+    base = rgb.copy()
+    assert styles.apply_filter(rgb, key, 0) is rgb
+    full = styles.apply_filter(rgb, key, 100)
+    half = styles.apply_filter(rgb, key, 50)
+    assert full.dtype == np.float32 and full.flags.c_contiguous
+    assert np.isfinite(full).all() and 0 <= full.min() <= full.max() <= 1
+    np.testing.assert_allclose(half, (base + full) * .5, atol=1e-7)
+    np.testing.assert_array_equal(rgb, base)
+    assert np.abs(base - full).mean() > .004
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_identical_swatches_are_protected_by_location_without_setting_a_target_complexion(monkeypatch, key):
+    colours = [[.19, .12, .08], [.78, .49, .37], [.88, .75, .65], [.56, .39, .27], [.22, .35, .45]]
+    rgb = np.broadcast_to(np.asarray(colours, "f4")[None], (96, len(colours), 3)).copy()
+    guard = np.zeros(rgb.shape[:2], "f4")
+    guard[:48] = 1
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda doc, kind: guard)
+    doc = document(rgb)
+    before = engine.render(doc, {})
+    after = engine.render(doc, parameters(key, 100))
+    def lab(image):
+        return cv2.cvtColor(image, cv2.COLOR_RGB2Lab)
+    diff = lab(after) - lab(before)
+    change = np.linalg.norm(diff[..., 1:], axis=2)
+    assert change[:48].mean() < .65 * change[48:].mean()
+    light = lab(after)[0, :, 0]
+    assert light[0] < light[3] < light[1] < light[2]
+    assert np.all(guard[:48] == 1) and not guard[48:].any()
+
+
+def test_guard_unavailable_falls_back_locally_but_does_not_hide_cancellation(monkeypatch):
+    doc = document(chart())
+    def missing(*args):
+        raise FileNotFoundError("offline")
+    monkeypatch.setattr(segmentation, "semantic_mask", missing)
+    expected = styles.apply_filter(engine.render(doc, {}), "auto_air", 80)
+    np.testing.assert_allclose(engine.render(doc, parameters("auto_air")), expected, atol=2e-6)
+    def cancel(*args):
+        raise engine.RenderCancelled("superseded")
+    monkeypatch.setattr(segmentation, "semantic_mask", cancel)
+    with pytest.raises(engine.RenderCancelled):
+        engine.render(doc, parameters("auto_air"))
+    assert np.isfinite(engine.render(doc, parameters("fresh_mint"))).all()
+
+
+def test_sync_remeasures_the_target_and_keeps_manual_settings():
+    dark = np.full((150, 170, 3), .11, "f4")
+    bright = np.full_like(dark, .84)
+    for target in dark, bright:
+        target[60:85, 50:120] = [.56, .42, .28]
+    edits = recipe.validate_params({"exposure": .1, "temperature": 3., "tint": -4., "film_amount": 32.,
+                                    "hair_lustre": 11., "skin_smooth": 7., "portrait_style": "mens_texture"})
+    saved = deepcopy(edits)
+    preset = sync.make_preset("Air", {**parameters("auto_air"), "exposure": 1.2}, ["look"])
+    assert set(preset["values"]) == set(sync.group_keys(["look"]))
+    outputs = []
+    for target in dark, bright:
+        doc = document(target)
+        values, state, notes = sync.apply_preset(edits, {}, preset, doc=doc)
+        assert not notes and values == {**edits, **parameters("auto_air")}
+        assert sync.apply_preset(values, state, preset, doc=doc)[0] == values
+        outputs.append(styles.apply_filter(target, values["filter_style"], values["filter_amount"])[70, 70])
+    assert np.mean(np.abs(outputs[0] - outputs[1])) > .012
+    assert edits == saved
+
+
+def test_active_direction_uses_original_for_semantics_during_raw_batch():
+    params = recipe.validate_params({"raw_kelvin": 5900, **parameters("auto_studio")})
+    item = SimpleNamespace(path="x.nef", params=params, state={})
+    assert raw_balance.delivery_kelvin(item) == 0
+    params["filter_amount"] = 0
+    assert raw_balance.delivery_kelvin(item) == 5900
+    params.update(parameters("fresh_mint"))
+    assert raw_balance.delivery_kelvin(item) == 5900
+
+
+def test_preview_reuse_never_stales_a_direction_or_strength(monkeypatch):
+    doc = document(chart())
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: np.zeros(d.rgb.shape[:2], "f4"))
+    cache = PreviewCache()
+    for key, amount in (("auto_cinema", 100), ("auto_air", 70), ("auto_air", 0),
+                        ("auto_silver", 82), ("auto_silver", 82)):
+        params = parameters(key, amount)
+        rgb, _ = engine.render_with_alpha(doc, params, cache=cache)
+        np.testing.assert_array_equal(rgb, engine.render(doc, params))
+    assert cache.stage_hits["portrait"] and cache.stage_hits["finished"]
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_large_exports_are_seamless_when_tiled_and_can_be_interrupted(monkeypatch, key):
+    rgb = chart(width=961, height=189)
+    doc = document(rgb)
+    def gradient(d, kind):
+        return np.broadcast_to(np.linspace(0, 1, d.height, dtype="f4")[:, None], d.rgb.shape[:2]).copy()
+    monkeypatch.setattr(segmentation, "semantic_mask", gradient)
+    monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 1_000_000)
+    expected = engine.render(doc, parameters(key))
+    monkeypatch.setattr(auto_grade, "_TILE_PIXELS", 9580)
+    actual = engine.render(doc, parameters(key))
+    np.testing.assert_array_equal(actual, expected)
+    calls = []
+    def check():
+        calls.append(True)
+        if len(calls) == 4:
+            raise engine.RenderCancelled()
+    with pytest.raises(engine.RenderCancelled):
+        styles.apply_filter(rgb, key, 60, source=doc, checkpoint=check)
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (1, 36000), (40000, 1), (17, 17)])
+def test_extreme_aspect_ratios_do_not_require_a_model(shape):
+    rgb = np.full((*shape, 3), .3, "f4")
+    assert np.isfinite(styles.apply_filter(rgb, "auto_air", 100)).all()
+
+
+def test_transparent_rgb_does_not_bias_partial_coverage_or_the_confidence_map(monkeypatch):
+    rgb = chart(width=407, height=219)
+    alpha = np.full(rgb.shape[:2], .55, "f4")
+    alpha[:, 111:] = 0.
+    seen = []
+    def capture(d, kind):
+        seen.append(d.rgb.copy())
+        return np.zeros(d.rgb.shape[:2], "f4")
+    monkeypatch.setattr(segmentation, "semantic_mask", capture)
+    doc = document(rgb, alpha)
+    result, out_alpha = engine.render_with_alpha(doc, parameters("auto_cinema"))
+    np.testing.assert_array_equal(out_alpha, alpha)
+    assert np.abs(result[:, :111] - rgb[:, :111]).mean() > .005
+    rgb[:, 111:] = [1., .25, .23]
+    other = engine.render(document(rgb, alpha), parameters("auto_cinema"))
+    np.testing.assert_array_equal(seen[0], seen[1])
+    np.testing.assert_array_equal(result[:, :111], other[:, :111])
+
+
+def test_explicit_grading_scope_and_skin_protection_override_the_direction(monkeypatch):
+    from qingying import regions
+    doc = document(chart())
+    person = np.zeros(doc.rgb.shape[:2], "f4")
+    person[:, :100] = 1.
+    monkeypatch.setattr(regions, "document_regions", lambda d, **kw: (person, person))
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: person)
+    params = parameters("auto_air")
+    base = engine.render(doc, {})
+    full = engine.render(doc, params)
+    for mode in ({"grade_scope": "background"}, {"skin_protect": 100.}):
+        scoped = engine.render(doc, {**params, **mode})
+        np.testing.assert_allclose(scoped[:, :100], base[:, :100], atol=2e-6)
+        np.testing.assert_allclose(scoped[:, 100:], full[:, 100:], atol=2e-6)
+
+
+def test_full_render_keeps_near_black_and_single_channel_highlight_steps(monkeypatch):
+    rgb = chart()
+    rgb[:10] = [1/255, 1/255, 1/255]
+    rgb[10:20] = [254/255, .84, .69]
+    rgb[20:30] = [.65, 254/255, .8]
+    rgb[30:40] = [.84, .72, 254/255]
+    monkeypatch.setattr(segmentation, "semantic_mask", lambda d, k: np.zeros(d.rgb.shape[:2], "f4"))
+    doc = document(rgb)
+    for key in DIRECTIONS:
+        codes = np.rint(255 * engine.render(doc, parameters(key, 100)))
+        assert codes[:10].min() == 1
+        assert codes[10:40].max() <= 254
+
+
+@pytest.mark.parametrize("key", DIRECTIONS)
+def test_project_and_preset_round_trip_keep_manual_edits(tmp_path, key):
+    from PIL import Image
+    source = tmp_path / "source.png"
+    Image.fromarray(np.rint(255 * chart()).astype(np.uint8)).save(source)
+    doc = engine.load_document(source)
+    edits = recipe.validate_params({"temperature": 8., "exposure": .25, **parameters(key, 61)})
+    project = tmp_path / "result.qy"
+    recipe.save_recipe(project, doc, edits)
+    assert recipe.load_recipe(project)["params"] == edits
+    path = sync.save_preset(tmp_path, sync.make_preset("colour", edits, ["look"]))
+    p, _, warnings = sync.apply_preset({"exposure": -.3}, {}, sync.load_preset(path), doc=doc)
+    assert not warnings and p["exposure"] == -.3 and p["temperature"] == 0.
+    assert p["filter_style"] == key and p["filter_amount"] == 61
+    assert engine.hash_file(source) == doc.source_hash

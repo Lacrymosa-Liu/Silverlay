@@ -161,6 +161,10 @@ def delivery_kelvin(item):
         return 0
     if any(value for name,value in item.state.items() if name!="frame"):
         return 0
+    # Adaptive grades sample unedited semantic probabilities. Keep the
+    # as-shot reference available even on a one-pass RAW delivery job.
+    if item.params.get("filter_style", "").startswith("auto_") and item.params.get("filter_amount"):
+        return 0
     global_keys = set(sync.group_keys(("raw_balance","light","detail","color","look","film","optics")))
     defaults = recipe.default_params()
     if any(name not in global_keys and value != defaults.get(name) for name,value in item.params.items()):

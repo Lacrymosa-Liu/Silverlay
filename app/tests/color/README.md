@@ -175,3 +175,37 @@ samples. Subsequent runs use >220/255 for **both** regions. The additional
 `ab76` metric gives median chromatic change in the Lab a/b plane.
 `new_white` and `new_black` count newly clipped pixels directly, without
 netting out simultaneous improvements elsewhere.
+
+## Digital colour directions
+
+Six added entries share the existing `filter_style` and `filter_amount`
+fields. On the desktop choose the digital filter category 自适应调色. MCP
+can enumerate the same IDs through `list_styles`. Synchronising only the
+`look` group transfers the style, amount and existing LUT fields. The
+render recalculates the scene per photo. It does not write exposure or
+white-balance sliders, person settings or a mask into the preset. Selecting
+a film preset still clears the digital filter. A deliberate digital selection
+on top of active film remains a separate editable layer. For adaptive colour
+with an explicit RAW Kelvin, retain the as-shot decode for semantic analysis
+during batch delivery. Existing single-pass delivery is unchanged elsewhere.
+
+The implementation uses the published [Oklab colour space](https://bottosson.github.io/posts/oklab/)
+and a soft knee along linear RGB rays towards grey. See also the discussion
+of [out-of-gamut colours](https://bottosson.github.io/posts/gamutclipping/).
+It does not import a colour library, new model or online service.
+
+Compared the six directions at 80% against the same 22 unretouched sources.
+The first pass increased clipping by 1.77 percentage points on w1 with
+`auto_studio`. Orange light on j2 looked detached from the desaturated scene
+under `auto_silver`. Rechecked the matched face crops, dark suit, white
+clothing, grey hair, neon, foliage and red flowers after correcting the
+bright end, the first shadow steps and saturation under strong light.
+The third pass introduced zero *sampled* black or clipped pixels across
+132 images. The 15 mean pairwise differences ranged from 5.06 to 14.24
+sRGB levels. On very dark h2 some individual pairs remained close.
+These averages are a check on separation, not an aesthetic ranking.
+162 tests passed across automatic metering, directions, style thumbnails,
+RAW white balance and existing filters. On the Linux CPU, odd-width strips
+and full-frame colour matched exactly in all six directions, including
+the 16-bit comparison. The existing sixteen filters and six film recipes
+were left intact.
