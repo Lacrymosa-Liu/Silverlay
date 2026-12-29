@@ -278,6 +278,7 @@ class Profile:
     grain: float
     variation: float
     skew: float
+    halo: float
     reliable: np.ndarray
 
 
@@ -318,5 +319,8 @@ def profile(gray, xy, sign):
     if signal < 1.95:
         return
     sigma = math.sqrt(-.5/math.log(1.-min(.82, p1/power)))
+    # A sharpening undershoot outside a narrow peak has opposite polarity.
+    # Measure it explicitly so a repaired bright strand leaves no dark rails.
+    halo = float(np.clip((max(p2, p3)-p6)/max(3., .12*power), 0., 1.))
     return Profile(q, normal, sign, power, sigma, signal, grain, variation,
-                   np.median(slope[:, 3]), clear & far)
+                   np.median(slope[:, 3]), halo, clear & far)

@@ -115,3 +115,26 @@ MAE 是弧线核心相对原片的 RGB 平均绝对误差，单位 1/255。细�
 原大检查另见肩头阴影交界的浅印。局部匹配增加了计算量。
 `test_stray_restore.py`、`test_hair.py`、`test_hair_masks.py`、`test_hair_protect_persist.py`
 和 `test_hair_studio.py` 共 69 项通过，含相位、单侧遮挡、保护区供色及亮暗笔触测试。
+
+## 人物区域接入
+
+保留原有额头和脸侧的几何限制。肩颈只在可信的人体皮肤上检测，跨过阴影要有两端已确认的同向发丝。
+衣物只接受靠近头发、两侧颜色与材质相容的孤丝。单根曲线带着明暗极性和测得的宽度投回输出坐标，
+按材质从当前渲染的未选中像素重建。未新增参数。`hair_stray_face` 的现有提示仅提皮肤，
+现在还可处理衣物上的发梢，后续可由界面维护者同步提示。
+
+背景仍使用基线算法。沿用上面的基线描线参考，强度 100，原大 9 片的平均接近度从 0.2540 到
+0.6135，16 段都有正值。保留框从 6/28 变为 3/28，变动像素从 5,121 到 4,663，
+其中 4,658 个仍在 07 的砖墙框内。50 肩头从 0 到 0.8565，80 颈部从 0 到 0.6494。
+07 衣物上的两根亮丝首轮修复后发根仍有残段，10 额头浅丝接近度仅 0.2497。
+
+2200 长边开发集平均接近度 0.6154，保留框从 12/63 降至 8/63，框内变动像素却从 2,898
+增至 3,511，其中 1,395 个落在 56 的项链框。原大对照可见颈部发丝穿入该框，浅蓝色珠子保留，
+不能将整框改动都算作发丝命中或饰品误删。两种尺寸可核验的五官区变动均为 0。
+在 app 运行以下检查，164 项通过。
+
+```bash
+python -m pytest -q tests/test_stray*.py tests/test_hair.py tests/test_hair_candidates.py \
+  tests/test_hair_guided*.py tests/test_hair_studio.py tests/test_hair_guard_roundtrip.py \
+  tests/test_hair_protect_persist.py tests/test_natural_finish.py
+```
