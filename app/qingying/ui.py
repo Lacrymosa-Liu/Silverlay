@@ -16,7 +16,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
     QFrame, QHBoxLayout, QGridLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .canvas import LIQUIFY_TOOLS, PhotoCanvas, mask_image, rgb_image, _tiled_image
@@ -64,6 +64,10 @@ class ScrollComboBox(ScrollControl,QComboBox):
 
 
 class ScrollSpinBox(ScrollControl,QDoubleSpinBox):
+    pass
+
+
+class ScrollIntegerBox(ScrollControl,QSpinBox):
     pass
 
 

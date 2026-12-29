@@ -534,7 +534,7 @@ class ExportPanel(Panel):
     def __init__(self,owner):
         from . import export_resume
         from .delivery_ui import DeliveryPreview
-        from .ui import ScrollSlider
+        from .ui import ScrollIntegerBox,ScrollSlider
         super().__init__(owner,"导出照片","",856,scrollable=True)
         self.body.setSpacing(8)
         self.body.setContentsMargins(20,15,20,15)
@@ -601,7 +601,7 @@ class ExportPanel(Panel):
         self.format=choice([(".jpg","JPEG   ·   8 bit"),(".png","PNG   ·   无损"),(".tif","TIFF   ·   交付母版")])
         self.depth=choice([(8,"8 bit"),(16,"16 bit")])
         self.profile=choice([("srgb","sRGB"),("displayp3","Display P3"),("adobergb","Adobe RGB (1998)")])
-        self.quality=QSpinBox()
+        self.quality=ScrollIntegerBox()
         self.quality.setRange(1,100)
         self.quality.setValue(last.quality if last else 95)
         self.quality.setSuffix(" %")
@@ -613,7 +613,7 @@ class ExportPanel(Panel):
         self.quality_slider.valueChanged.connect(self.quality.setValue)
         self.quality.valueChanged.connect(self.quality_slider.setValue)
         self.resize_check=QCheckBox("限制长边")
-        self.resize_px=QSpinBox()
+        self.resize_px=ScrollIntegerBox()
         self.resize_px.setRange(64,40000)
         self.resize_px.setValue(last.max_edge if last and last.max_edge else 2048)
         self.resize_px.setSuffix(" px")

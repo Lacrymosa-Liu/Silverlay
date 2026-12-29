@@ -1017,6 +1017,45 @@ def test_small_screen_dialog_actions_stay_visible_while_paging_settings(studio, 
             dialog.reject()
 
 
+def test_export_wheel_moves_the_form_without_changing_delivery_settings(studio, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint, QPointF, QRect
+    from PySide6.QtGui import QWheelEvent
+    from qingying.dialogs import ExportPanel
+
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    monkeypatch.setattr(w, "screen", lambda: SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 960, 500)))
+    d = ExportPanel(w)
+    try:
+        d.show()
+        d.resize_check.setChecked(True)
+        QTest.qWait(40)
+        view = d.settings_scroll
+        bar = view.verticalScrollBar()
+        before = d.settings()
+        for control in (d.quality, d.resize_px, d.quality_slider, d.format, d.profile):
+            bar.setValue(0)
+            control.setFocus()
+            view.ensureWidgetVisible(control, 0, 2)
+            QApplication.processEvents()
+            start = bar.value()
+            pos = control.rect().center()
+            assert control.visibleRegion().contains(pos)
+            event = QWheelEvent(QPointF(pos), QPointF(control.mapToGlobal(pos)), QPoint(), QPoint(0, -120),
+                                Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                Qt.ScrollPhase.ScrollUpdate, False)
+            QApplication.sendEvent(control, event)
+            assert event.isAccepted() and bar.value() > start
+            assert d.settings() == before
+        QTest.keyClick(d.quality, Qt.Key.Key_Down)
+        assert d.settings().quality == before.quality-1 == d.quality_slider.value()
+    finally:
+        d.reject()
+
+
 def test_closing_culling_during_source_decode_does_not_join_the_worker(studio, tmp_path, monkeypatch):
     from threading import Event
 
