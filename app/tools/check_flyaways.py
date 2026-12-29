@@ -58,6 +58,34 @@ def _changed(before, after):
     return result
 
 
+def _review_box(points, width, height):
+    # A user frames a neighbourhood, not a path. Use a fixed margin relative
+    # to the frame, including nearby competing detail. No candidate is applied.
+    margin = int(np.clip(round(max(width, height)*.058), 70, 230))
+    a, b = np.maximum(0, np.floor(points.min(0)-margin)).astype(int)
+    c, d = np.minimum([width, height], np.ceil(points.max(0)+margin+1)).astype(int)
+    return a, b, c, d
+
+
+def _review_coverage(rgb, points, polarity, alpha, protected):
+    h, w = rgb.shape[:2]
+    a, b, c, d = _review_box(points, w, h)
+    if (c-a)*(d-b) > 1_000_000:
+        return None
+    candidates = hair_candidates.propose_strokes(
+        rgb, (a, b, c, d), alpha, protected, polarity='both')
+    covered = np.zeros((d-b, c-a), np.uint8)
+    marked = np.zeros_like(covered)
+    cv2.polylines(marked, [np.rint(points-[a, b]).astype(np.int32)], False, 1)
+    for item in candidates:
+        if item['polarity'] == polarity:
+            xy = np.asarray(item['stroke']['points'])*[w-1, h-1]
+            cv2.polylines(covered, [np.rint(xy-[a, b]).astype(np.int32)], False, 1)
+    # Fixed two-pixel centreline tolerance, independent of proposed brush size.
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    return round(float(cv2.dilate(covered, disk)[marked > 0].mean()), 4)
+
+
 def _score(key, photo, marks, args):
     source = engine.load_document(photo)
     doc = engine.prepare_preview(source, args.edge) if args.edge else source
@@ -99,7 +127,6 @@ def _score(key, photo, marks, args):
         locator[cv2.dilate(edits, np.ones((5, 5), np.uint8)) > 0] = [255, 0, 90]
         _save(args.out / f'{key}-map.png', locator)
         del locator, edits, scaled
-    del protected
     lines = marks.get('remove', [])
     if not lines:
         return result
@@ -119,6 +146,8 @@ def _score(key, photo, marks, args):
         stem = f'{key}-{name}'
         images = [a]
         score = dict(polarity=polarity)
+        if args.review and status == 'ok':
+            score['proposal_coverage'] = _review_coverage(before, pts, polarity, doc.alpha, protected)
         if args.baseline:
             with np.load(args.baseline / f'{stem}.npz') as previous:
                 np.testing.assert_array_equal(a, previous['original'])
@@ -152,6 +181,11 @@ def _summary(rows):
     for key in ('keep', 'proposals_on_keep'):
         counts = [n for row in valid for n in row[key].values()]
         result[key] = dict(boxes=len(counts), touched=sum(n > 0 for n in counts), count=sum(counts))
+    proposals = [strand['proposal_coverage'] for row in valid for strand in row.get('remove', {}).values()
+                 if strand.get('proposal_coverage') is not None]
+    if proposals:
+        result['review'] = dict(strands=len(proposals), half_covered=sum(n >= .5 for n in proposals),
+                                mean_coverage=round(float(np.mean(proposals)), 4))
     return result
 
 
@@ -164,6 +198,7 @@ def main():
     parser.add_argument('--edge', type=int, default=0, help='Preview long edge, 0 for native')
     parser.add_argument('--strength', type=int, default=100, choices=range(101), metavar='0..100')
     parser.add_argument('--crops', action='store_true', help='Save private inspection images')
+    parser.add_argument('--review', action='store_true', help='Also score positive review boxes')
     parser.add_argument('--baseline', type=Path, help='Previous --crops directory at the same size')
     args = parser.parse_args()
     if args.edge < 0:

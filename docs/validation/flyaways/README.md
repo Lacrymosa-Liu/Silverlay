@@ -164,3 +164,33 @@ python -m pytest -q tests/test_stray*.py tests/test_hair.py tests/test_hair_cand
 新增用例覆盖变反差的细线和直线、同色及异色交叉、墙面渐变和接缝、回卷、手部和只读透明通道。
 两条模拟暗丝的交叉用例按两根核心的并集计分，残余 RGB 绝对误差是原始误差的 9.9%，
 仍有靠近发束的短段未消除。高密度外缘处理较慢，不能据此推断 Windows 性能。
+
+## 框选候选的正负对照
+
+给实拍命令增加 `--review`，对目标线的外接框加长边 5.8% 的留白，每侧限制在 70 到 230 像素。
+运行用户框选入口的双极性候选，统计落在同极性建议中心线两像素内的标线比例，另记覆盖过半的段数。
+这是已知局部区域的查找能力。候选没有默认选中，也不进入上表的自动修复。
+旧版原大 6/16 段覆盖过半，平均覆盖 0.3676，2200 长边分别为 3/16 和 0.1451。
+
+另用 Sk Imran Hossain、Sudipta Singha Roy、Jocelyn De Goër De Herve、Robert E. Mercer
+和 Engelbert Mephu Nguifo 的 [500 对影像和发丝掩码，v2](https://doi.org/10.17632/j5ywpd2p27.2)，
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，原始 ISIC 2018 选片为 CC0。
+[作者论文](https://pmc.ncbi.nlm.nih.gov/articles/PMC10293994/) 说明初稿由模型生成，
+三名标注者参与纠错。测试只读两组配对 PNG，未使用该数据集附带的代码和模型。
+这组近距离皮肤影像用来检查遮挡、交叉和细线位置，无法评估人像发型去留或复原后的美感。
+
+在仓库外准备 [Ahmed F. LAGHA 的同版镜像](https://www.kaggle.com/datasets/ahmedfouadlagha/a-skin-lesion-hair-mask-dataset/data)
+的 ZIP 文件。脚本校验 1,000 个 PNG 的联合摘要，按 PNG 文件名的 SHA-256 首字节小于 52 分配
+85 对开发样本，其余 415 对保留。输出在本地，附加 `--crops` 可检查候选叠线，绿线在标注内，
+红线在标注外。保留组附加 `--split holdout`。
+
+```bash
+check=app/tools/check_flyaway_masks.py
+PYTHONPATH="$BASE/app" python "$check" "$ZIP" --out "$RUN/masks-before" --crops
+PYTHONPATH="$PWD/app" python "$check" "$ZIP" --out "$RUN/masks-after" --crops
+```
+
+固定 512 × 512 全框、双极性和默认候选上限。按像素并集累计，中心线精度为预测中心线中位于
+标注内的比例，笔触精度为半透明度以上笔触中位于标注内的比例，覆盖为标注面积中被这些笔触覆盖的比例。
+单条建议中心线至少 75% 落在标注内才计为该条匹配。旧版在 85 对上提出 720 条，其中 623 条匹配，
+中心线精度 90.58%，笔触精度 72.83%，覆盖 10.88%。目视见刻度、反光处有误选，密集短线漏检。
