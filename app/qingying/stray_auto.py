@@ -14,7 +14,7 @@ import threading
 import cv2
 import numpy as np
 
-from . import hand_masks, model_runtime, segmentation, stray_lines, stray_restore
+from . import hand_masks, model_runtime, segmentation, stray_backdrop, stray_lines, stray_restore
 from .hairline_auto import _frame
 from .portrait import _OVAL
 
@@ -218,6 +218,8 @@ def _exterior(gray, distance, background, span, scale, line):
         return
     width = max(3., span*(.011+.014*np.clip((44.-he)/30., 0., 1.)))
     if 2.35*line.sigma > width:
+        return
+    if stray_backdrop.continues(gray, distance, background, span, q, line.sign, he):
         return
     # Preserve an independent weight for each tip and for short occlusions.
     # Packed columns: x y nx ny contrast radius sign weight.
