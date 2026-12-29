@@ -26,6 +26,7 @@ class Support:
     centre:np.ndarray
     ends:np.ndarray|None
     amount:int
+    luminance:tuple[float,float]
 
 
 def _guide(image,prior,size):
@@ -158,7 +159,10 @@ def _estimate(image,best,progress):
     if len(raw)<16:
         return
     stride=max(1,len(raw)//45000)
-    lab=cv2.cvtColor(raw[::stride].reshape(-1,1,3),cv2.COLOR_RGB2Lab)[:,0]
+    from .vision import brightness
+    samples=raw[::stride].reshape(-1,1,3)
+    luminance=brightness(cv2.cvtColor(samples,cv2.COLOR_RGB2GRAY))
+    lab=cv2.cvtColor(samples,cv2.COLOR_RGB2Lab)[:,0]
     coord=progress[best][::stride]
     low,high=np.percentile(coord,(5,95))
     position=np.clip((progress-low)/max(.01,high-low),0.,1.)
@@ -176,7 +180,7 @@ def _estimate(image,best,progress):
             # Do not flatten a pure side light into a dye transition.
             tint=np.linalg.norm(ends[1:])
             ends[0]*=.30+.48*min(1.,tint/8.)
-    return median,ends,position
+    return median,ends,position,luminance
 
 
 @view.memo(capacity=8)
@@ -196,7 +200,7 @@ def _support(source,face,others):
     data=_estimate(image,usable,progress)
     if data is None:
         return
-    med,ends,t=data
+    med,ends,t,luminance=data
     alpha=np.uint8(np.rint(mask*255))
     x,y,w,h=map(int,cv2.boundingRect(alpha))
     buf=8
@@ -205,7 +209,7 @@ def _support(source,face,others):
     a=alpha[sl].copy()
     prog=np.uint8(np.rint(t[sl]*255))
     a.flags.writeable=prog.flags.writeable=False
-    return Support(fr,rect,a,prog,med,ends,int(usable.sum()))
+    return Support(fr,rect,a,prog,med,ends,int(usable.sum()),luminance)
 
 
 def inspect(doc,face,others=()):
@@ -217,7 +221,8 @@ def inspect(doc,face,others=()):
     if d.ends is None:
         keys.remove("hair_root_balance")
         reasons["hair_root_balance"]="发根或发尾可见范围不足"
-    return {"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons}
+    return {"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons,
+            "person_hair_median":d.luminance[0],"person_hair_p90":d.luminance[1]}
 
 
 def _recolour(lab,progress,d,values):

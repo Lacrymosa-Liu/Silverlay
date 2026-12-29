@@ -477,7 +477,7 @@ class AutoPanel(Panel):
         face=portrait and self.options["include_face"].isChecked()
         commercial=self.intent.currentData() in STUDIO_INTENTS
         self.options["include_face"].setEnabled(portrait)
-        self.options["all_people"].setEnabled(face)
+        self.options["all_people"].setEnabled(face or (portrait and self.options["include_hair"].isChecked()))
         self.options["include_hair"].setEnabled(portrait)
         self.options["include_scene"].setEnabled(commercial)
         self.follow.setEnabled(self.has_reference and commercial and self.options["include_scene"].isChecked())

@@ -19,7 +19,7 @@ from . import engine, recipe
 from .analysis import analyze_document,apply_suggestion,respect_pins
 from .catalog import UNVERIFIED_SOURCE, check_source, matches_stamp, protect_sources
 from .framing import final_size
-from .people import match_face,select_person,photo_faces
+from .people import match_face,select_person,photo_faces,with_neighbours
 from .sync import apply_preset,PERSON_GROUPS
 
 
@@ -121,7 +121,10 @@ def _check(cancel):
 def _detect(doc):
     from .portrait import detect_faces
     from .model_runtime import analysis_image
-    return detect_faces(analysis_image(doc,1280))
+    from .vision import face_regions
+    rgb=analysis_image(doc,1280)
+    regions=face_regions(doc) if min(rgb.shape[:2])>=360 and max(rgb.shape[:2])>=640 else ()
+    return detect_faces(rgb,face_regions=regions) if regions else detect_faces(rgb)
 
 
 def _open(item,full):
@@ -161,12 +164,20 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
     # A photographer's explicit override belongs to the selected person.
     # Additional faces may already have their own independent direction.
     options["subject"]=params.get("subject_treatment","auto") if subject=="stored" else subject
-    if options.get("include_hair") and options.get("intent")=="natural":
-        options["hair_faces"]=list(faces)
+    hair=bool(options.get("include_hair") and options.get("intent")!="balance"
+              and options.get("scope","full")=="full")
+    faces=list(faces)
+    if hair:
+        options["hair_faces"]=faces
     if options.get("strength",85.)==0:
         return params,s,analyze_document(doc,s,**options)
     if not s["face"] and faces:
         s["face"] = deepcopy(faces[0])
+    # Skin and hair must see the same ownership context, including when the
+    # photographer toggles hair off or reopens the saved recipe.
+    if (faces and options.get("scope","full")=="full" and options.get("intent")!="balance"
+            and (options.get("include_face",True) or hair)):
+        s=with_neighbours(s,faces)
     pending=dict(individual or {})
     shaping=dict(individual_shape or {})
     if shaping and (not options.get("include_face",True) or options.get("intent")=="balance"
@@ -192,7 +203,7 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
     report = respect_pins(params,analyze_document(doc,s,**local_options(options,params)))
     p = apply_suggestion(params,report)
     active = s.get("face")
-    if all_people and active and options.get("include_face",True) and options.get("intent")!="balance":
+    if all_people and active and (options.get("include_face",True) or hair) and options.get("intent")!="balance":
         for face in photo_faces(s,list(faces)):
             if match_face(face,active):
                 continue
@@ -203,7 +214,7 @@ def auto_pair(doc,params,state,faces=(),*,all_people=False,subject="stored",indi
             if subject in ("neutral","adaptive") and direction=="auto":
                 direction=subject
             isolated={**options,"subject":direction,"include_light":False,
-                      "include_detail":False,"include_hair":bool(options.get("include_hair") and options.get("intent")=="natural"),"include_scene":False}
+                      "include_detail":False,"include_hair":hair,"include_scene":False}
             more = analyze_document(doc,s,**local_options(isolated,p))
             more=respect_pins(p,more)
             report.setdefault("other_people",[]).append(more)
@@ -232,11 +243,12 @@ def _develop(item,doc,*,preset=None,automatic=None,all_people=False,cancel=lambd
              reference=None,match_strength=85.,baseline_out=None):
     """One analysis path for the processing queue and its read-only contact sheet."""
     _check(cancel)
-    needs_face = ((automatic is not None and automatic.get("intent")!="balance" and automatic.get("include_face",True))
+    hair=bool(automatic and automatic.get("include_hair") and automatic.get("scope","full")=="full")
+    needs_face = ((automatic is not None and automatic.get("intent")!="balance" and (automatic.get("include_face",True) or hair))
                   or (preset is not None and bool(PERSON_GROUPS.intersection(preset["groups"]))))
     found = []
     messages = []
-    if needs_face and (all_people or not item.state.get("face")):
+    if needs_face and (all_people or hair or not item.state.get("face")):
         try:
             found = _detect(doc)
         except (RuntimeError,OSError) as error:

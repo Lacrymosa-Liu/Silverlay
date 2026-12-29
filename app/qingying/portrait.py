@@ -129,7 +129,7 @@ def _iris_outside_mesh(points):
     return bool(np.any((iris < low-margin) | (iris > high+margin)))
 
 
-def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
+def detect_faces(rgb: np.ndarray, *, face_regions=()) -> list[dict[str, Any]]:
     """Return detected faces ordered largest first; no identity recognition.
 
     ``face_count`` is the number found, up to five, not a guaranteed crowd count.
@@ -238,6 +238,8 @@ def detect_faces(rgb: np.ndarray) -> list[dict[str, Any]]:
                     deadline = None if group else group_deadline
                     if deadline is None or time.monotonic() < deadline:
                         _recover_group(faces,proxy_w,proxy_h,locate,same_face,deadline)
+                if face_regions and len(faces) < 5:
+                    _recover_regions(faces, face_regions, proxy_w, proxy_h, locate, same_face)
         except Exception as exc:
             raise RuntimeError(f"人像定位失败：{exc}") from exc
     faces = sorted(faces, key=lambda item: item["bbox"][2]*item["bbox"][3], reverse=True)[:5]
@@ -319,7 +321,7 @@ def _refine_small_faces(faces, width, height, locate, same_face, deadline=None):
     faces[:] = verified
 
 
-def _confirm_group_mesh(face, width, height, locate, same_face, deadline):
+def _confirm_group_mesh(face, width, height, locate, same_face, deadline, *, region=None):
     """Require consistent eye, nose and mouth locations in a tighter crop.
 
     A small textured object can resemble a face to two overlapping wide tiles.
@@ -332,11 +334,15 @@ def _confirm_group_mesh(face, width, height, locate, same_face, deadline):
         return False
     anchors = [33, 133, 263, 362, 1, 61, 291, 17, 152, 10, 234, 454]
     reference = np.asarray(face["landmarks"], np.float32)[anchors]
+    # A profile mesh can omit the hidden cheek and shift the next crop.
+    # Centre both checks on the source region if one was provided.
+    if region is not None:
+        x, y, w, h = np.asarray(region)*[width, height, width, height]
     seen = set()
     for zoom in (1.93, 2.23):
         if deadline is not None and time.monotonic() >= deadline:
             break
-        edge = min(width, height, max(56, round(zoom*span)))
+        edge = min(width, height, max(56, round(zoom*max(w, h))))
         left = int(np.clip(round(x+.5*(w-edge)), 0, width-edge))
         top = int(np.clip(round(y+.5*(h-edge)), 0, height-edge))
         box = (left, top, left+edge, top+edge)
@@ -351,6 +357,40 @@ def _confirm_group_mesh(face, width, height, locate, same_face, deadline):
             if np.median(distances) < span*.043 and np.percentile(distances, 90) < span*.081:
                 return True
     return False
+
+
+def _recover_regions(faces, regions, width, height, locate, same_face):
+    """Confirm at most two unassigned face regions in two distinct crops.
+
+    A profile can be visible to the scene model but missed in the full
+    frame. Do not move or replace an existing mesh. The crop itself and
+    a second view must independently support the same landmarks.
+    """
+    probes = 0
+    for bounds in regions:
+        if probes >= 2 or len(faces) >= 5:
+            break
+        region = {"bbox": bounds}
+        if any(same_face(region, known) for known in faces):
+            continue
+        x, y, w, h = np.asarray(bounds) * [width, height, width, height]
+        edge = min(width, height, max(96, round(2.68 * max(w, h))))
+        left = int(np.clip(round(x + .5 * (w - edge)), 0, width - edge))
+        top = int(np.clip(round(y + .5 * (h - edge)), 0, height - edge))
+        box = (left, top, left + edge, top + edge)
+        probes += 1
+        for candidate in locate(box):
+            if (len(candidate["landmarks"]) != 478 or candidate.get("_crop_edge")
+                    or not same_face(region, candidate)
+                    or any(same_face(candidate, known) for known in faces)):
+                continue
+            # With a clipped source a tight crop can be the original box.
+            # Never count an identical crop twice as a confirmation.
+            def independent(other):
+                return () if other == box else locate(other)
+            if _confirm_group_mesh(candidate, width, height, independent, same_face, None, region=bounds):
+                faces.append(candidate)
+            break
 
 
 def _recover_group(faces,width,height,locate,same_face,deadline):

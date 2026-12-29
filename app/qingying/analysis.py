@@ -284,14 +284,15 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
      noise,color_noise,focus,vivid)=_measure(doc,proxy,state,portrait_request)
     warnings=[]
     coverage={}
-    if face and portrait_request and len(getattr(doc,"source_hash","") or "")==64:
+    hair_request=bool(include_hair and strength and scope=="full" and intent!="balance")
+    if face and (portrait_request or hair_request) and len(getattr(doc,"source_hash","") or "")==64:
         try:
             from .face_visibility import observe
             from .segmentation import _semantic
             from .skin_guard import semantic_location_reliable
             if not semantic_location_reliable(doc,face):
                 stats=None
-                include_hair=False
+                include_hair=hair_request=False
                 warnings.append("人脸关键点与可见面部区域不一致，已跳过自动人像局部修饰")
             elif stats:
                 coverage=observe(_semantic(doc)[0],face)
@@ -464,9 +465,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 from .fit_face import caution
                 warnings.append(caution(stats,outline=scope=="outline")+"，已保留原比例")
         else:
-            warnings.append("没有可靠人脸区域，本次仅调整可用的全图项目")
-    if include_hair and strength and intent!="balance":
-        proposal.update(hair_gloss=(24+12*low)*a,hair_smooth=28*a,hair_detail=15*a,hair_uniform=22*a)
+            warnings.append("没有可靠人脸区域，跳过自动面部修饰" if hair_request else "没有可靠人脸区域，本次仅调整可用的全图项目")
     scene_data={}
     if intent in commercial.INTENTS and strength:
         frame=dict(median=float(med),p90=float(p90),clip=clip,exposure=exposure,
@@ -476,7 +475,8 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
             extra,scene_data=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=planned_shape,
                 include_light=include_light,include_face=include_face,include_detail=include_detail,
                 include_hair=include_hair,include_scene=include_scene,makeup=makeup,**extras)
-        except (OSError,RuntimeError,ImportError) as e:
+        except (OSError,RuntimeError,ImportError,cv2.error) as e:
+            hair_request=False
             # No segmentation: the other studio controls must still function.
             warnings.append(f"人物分割不可用，跳过语义分区修饰。{e}")
             extra,_=commercial.plan(proxy,stats,frame,intent=intent,strength=strength,shape=planned_shape,
@@ -518,7 +518,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                 proposal[name]*=.45
     if strength and intent!="balance":
         from .portrait_meter import respect_source
-        respect_source(proposal,stats,scene_data,intent=intent,median=med,bright=bright,
+        respect_source(proposal,stats,scene_data if include_scene and intent!="natural" else {},intent=intent,median=med,bright=bright,
                        vivid=vivid,makeup=makeup)
         if include_face and intent in commercial.INTENTS:
             treatments.refine_light(proposal,stats,selected,strength)
@@ -537,24 +537,22 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
                         makeup_strength=makeup_strength)
         finish_harmony(proposal,stats,selected,style_id,strength,include_light=include_light,
                        include_scene=include_scene,makeup=makeup)
-    if intent=="natural" and include_hair and strength and face and stats and scope=="full":
-        from .hair_auto import plan as plan_hair
-        from .commercial import scene_stats
-        others=[r["face"] for r in state.get("people",[])]+list(hair_faces)
-        try:
-            hair_patch,hair_report=plan_hair(doc,face,others,scene_stats(doc),strength)
-            # Natural profiles use the real per-person repair and flow
-            # controls, not a second generic full-frame brightness pass.
-            for name in recipe.HAIR_RANGES:
-                if name in proposal:proposal[name]=0.
-            for name in ("hair_part_fill","hair_stray_face","hair_stray_background",
-                         "hair_lustre","hair_silk","hair_strand"):
-                proposal[name]=hair_patch.get(name,0.)
-            stats.update(hair_report)
-        except (ImportError,OSError,RuntimeError,ValueError):
-            warnings.append("头发分区不可用，已保留原图发质")
-            for name in recipe.HAIR_RANGES:
-                if name in proposal:proposal[name]=0.
+    # Only write controls supported by the selected person. Existing global
+    # hair sliders, dye, geometry and unsupported manual edits stay untouched.
+    hair_report={}
+    if hair_request:
+        if not face or len(face.get("landmarks",()))!=478:
+            warnings.append("没有可靠的人物定位，已跳过自动头发修整")
+            hair_report["hair_available"]=0.
+        else:
+            from .hair_auto import plan as plan_hair
+            others=[r["face"] for r in state.get("people",[])]+list(hair_faces)
+            hair_patch,hair_report=plan_hair(doc,face,others,scene_data,strength)
+            proposal.update(hair_patch)
+            if hair_report.get("hair_unassigned_people"):
+                warnings.append("合影中仍有未定位的人物，已跳过自动头发修整")
+            elif any(k.endswith("_failed") for k in hair_report):
+                warnings.append("部分头发分析不可用，已跳过对应项目")
     _protect_gaze(proposal,stats)
     if per_photo and route.get("automatic") and route["family"]=="neutral":
         warnings.append("人物分型有限，按可见分区自适应修饰")
@@ -564,7 +562,7 @@ def analyze_document(doc, state=None, *, strength=85.,intent="portrait",shape=0.
         warnings.append("已有高光截断，请检查白衣和面部反光")
     measurements = {"scene":scene,"median":med,"light_p01":p01,"light_p99":p99,
         "highlight_clip":clip,"wb_confidence":confidence,"noise":noise,"chroma_noise":color_noise,
-        "edge_contrast":focus,"portrait_available":bool(stats),**(stats or {}),**scene_data}
+        "edge_contrast":focus,"portrait_available":bool(stats),**(stats or {}),**scene_data,**hair_report}
     metrics = {k:(v if isinstance(v,(bool,str)) else round(float(v),5)) for k,v in measurements.items()}
     patch = {}
     for key,value in proposal.items():

@@ -1,17 +1,11 @@
-"""Scene analysis for the three higher-impact studio finishes.
+"""Studio treatments driven by shared, source-only measurements.
 
 One decision per photograph, not an identity classifier. Values are written to
 the same editable controls as manual edits. No reference photograph is loaded.
 """
 from __future__ import annotations
 
-from collections import OrderedDict
-from threading import Lock
-
-import cv2
-import numpy as np
-
-from .segmentation import _semantic
+from .vision import scene_stats
 
 INTENTS={"cover":"商业精修","natural":"自然上镜","bridal":"高调柔光","campaign":"时尚大片"}
 
@@ -23,56 +17,14 @@ def sat(x):
     return max(0.,min(1.,float(x)))
 
 
-_scene_cache=OrderedDict()
-_scene_lock=Lock()
-
-
-def scene_stats(doc):
-    from .model_runtime import analysis_image
-    from .segmentation import EDGE
-    image=analysis_image(doc,EDGE)
-    key=(doc.source_hash,image.shape[:2],bool(doc.metadata.get("preview_only")))
-    cacheable=len(doc.source_hash)==64
-    if cacheable:
-        with _scene_lock:
-            if key in _scene_cache:
-                _scene_cache.move_to_end(key)
-                return _scene_cache[key].copy()
-    stack,_=_semantic(doc)
-    lum=cv2.cvtColor(image,cv2.COLOR_RGB2GRAY)
-    # Compute the per-pixel range once. Subtracting extrema is equivalent
-    # to ptp on each region, without materialising a three-channel sample.
-    r,g,b=cv2.split(image)
-    chroma=cv2.max(cv2.max(r,g),b)-cv2.min(cv2.min(r,g),b)
-    values={}
-    for region,channels in (("bg",[0]),("fabric",[4]),("skin",[2,3]),("hair",[1])):
-        zone=(stack[...,channels[0]]>172 if len(channels)==1 else
-              cv2.add(stack[...,channels[0]],stack[...,channels[1]])>172)
-        values[region+"_area"]=float(zone.mean())
-        if zone.sum()<40:
-            continue
-        sample=chroma[zone]
-        y=lum[zone]
-        values[region+"_median"]=float(np.median(y))
-        values[region+"_p90"]=float(np.percentile(y,90))
-        values[region+"_chroma"]=float(np.median(sample))
-        if region=="fabric":
-            values["white_fabric"]=float(np.mean((y>.56)&(sample<.19)))
-    if cacheable:
-        with _scene_lock:
-            _scene_cache[key]=values.copy()
-            while len(_scene_cache)>16:
-                _scene_cache.popitem(last=False)
-    return values
-
-
 def plan(doc,stats,frame,*,intent,strength,shape,include_light,include_face,include_detail,include_hair,
          include_scene,makeup,look="auto",face_preset="follow",makeup_strength=100.):
     s=strength*.01
     natural=intent=="natural"
     wedding=intent=="bridal"
     editorial=intent=="campaign"
-    scene=scene_stats(doc) if (include_scene and not natural) or include_hair else {}
+    measurements=scene_stats(doc) if (include_scene and not natural) or include_hair else {}
+    scene=measurements if include_scene and not natural else {}
     p={}
     low_key=frame["median"]<.23
     face_y=stats["skin"] if stats else scene.get("skin_median",.52)
@@ -176,8 +128,4 @@ def plan(doc,stats,frame,*,intent,strength,shape,include_light,include_face,incl
         personalize(p,stats,intent=intent,look=look,face_preset=face_preset,
                     makeup=makeup,shape=shape,emphasis=emphasis,focused=focused,room=room,
                     rose=rose,makeup_strength=makeup_strength)
-    if include_hair:
-        dark_hair=sat((.5-scene.get("hair_median",.22))/.35)
-        p.update(hair_gloss=(25.+21.*dark_hair)*s,hair_depth=-8.*s,hair_detail=25*s,
-                 hair_smooth=48.*s,hair_uniform=39.*s,hair_tone=(-14 if editorial else -5)*s)
-    return p,scene
+    return p,measurements

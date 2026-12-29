@@ -38,11 +38,19 @@ def _peaks(gray, domain, fine_sign=None):
     initial isotropic blur. Only a true peak with the witnessed polarity
     can then win the orientation, even beside a stronger sloping edge.
     """
-    width = gray.shape[1]
     y, x = np.nonzero(domain[6:-6, 6:-6])
     if not len(x):
         return
+    # The widest dependency is the noise estimator (3 + 9 pixels).
+    # Keep that halo for each bank, then restore full-frame coordinates
+    # before linking. Sparse face/edge searches avoid twelve full convolutions.
     x, y = x.astype(np.int32) + 6, y.astype(np.int32) + 6
+    left_px = max(0, int(x.min()) - 12)
+    top_px = max(0, int(y.min()) - 12)
+    gray = gray[top_px:int(y.max()) + 13, left_px:int(x.max()) + 13]
+    x -= left_px
+    y -= top_px
+    width = gray.shape[1]
     sites = y * width + x
     fine = fine_sign is not None
     base = gray if fine else cv2.GaussianBlur(gray, (5, 5), .56)
@@ -90,6 +98,8 @@ def _peaks(gray, domain, fine_sign=None):
     if not 1 < len(use) <= 200_000:
         return
     x, y, nx, ny, z = x[use], y[use], nx[use], ny[use], offset[use]
+    x += left_px
+    y += top_px
     return x, y, x.astype(np.float32)+nx*z, y.astype(np.float32)+ny*z, nx, ny, sign[use]
 
 

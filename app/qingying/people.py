@@ -171,3 +171,16 @@ def photo_faces(state: dict, detections: list[dict]) -> list[dict]:
         if not any(match_face(face, entry) for entry in result):
             result.append(face)
     return result
+
+
+def with_neighbours(state, faces):
+    """Retain protection geometry for other sitters without giving them edits."""
+    if not state.get("face"):
+        return state
+    others=list(state.get("people",()))
+    for face in photo_faces(state,faces):
+        if len(others)>=4 or match_face(state["face"],face):
+            continue
+        if len(face.get("landmarks",[]))==478 and not any(match_face(r["face"],face) for r in others):
+            others.append({"face":deepcopy(face),"strokes":[],"params":{}})
+    return {**state,"people":others} if len(others)>len(state.get("people",())) else state

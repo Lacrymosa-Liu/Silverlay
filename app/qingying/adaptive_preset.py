@@ -247,9 +247,9 @@ def _measure(doc,p,s,obj,selected,baseline_out=None,hair_faces=()):
     if report.get("warnings"):
         warnings.extend(w for w in report["warnings"] if "分割不可用" in w)
     values={}
-    # An opted-in natural smart preset with repair/finish groups remeasures
+    # An opted-in smart preset with repair/finish groups remeasures
     # each target photo. The saved dye and shape remain explicit fixed edits.
-    if options["intent"]=="natural" and options["scope"]=="full" and options["include_hair"]:
+    if options["scope"]=="full" and options["include_hair"]:
         hair_keys=set()
         if "hair_cleanup" in obj["groups"]:
             hair_keys.update(recipe.hair_specs.REPAIR)
@@ -281,7 +281,13 @@ def apply(params,state,obj,faces,*,all_people,doc,cancel=None,skip_active=False,
     if fixed:
         v1={"format":"qingying-preset","version":1,"groups":fixed,
             "name":obj["name"],"values":obj["values"]}
-        p,s,notes=sync.apply_preset(p,s,v1,faces,all_people=all_people,doc=doc)
+        # Never transfer an inferred repair when the target has no evidence
+        # for it. Dye and geometry remain explicit fixed edits.
+        policy=obj["strategy"]
+        dynamic=(*recipe.hair_specs.REPAIR,"hair_lustre","hair_silk","hair_strand") if (
+            policy["scope"]=="full" and policy["include_hair"]) else ()
+        p,s,notes=sync._apply_fixed(p,s,sync.validate_preset(v1),faces,
+                                    all_people=all_people,doc=doc,exclude=dynamic)
     selected=sync.FACE_GROUPS.intersection(obj["groups"])
     if muted(selected,obj["strategy"],obj.get("mix")):
         return p,s,notes+["所选人像分项力度均为 0，已保留原有调整"]
@@ -334,4 +340,7 @@ def apply(params,state,obj,faces,*,all_people,doc,cancel=None,skip_active=False,
         if not s.get("face"):
             s["face"]=deepcopy(active)
         s["people"]=saved
+    if obj["strategy"]["include_hair"]:
+        from .hair_pipeline import with_context
+        s=with_context(p,s,candidates)
     return recipe.validate_params(p),recipe.validate_portrait_state(s),list(dict.fromkeys(notes))

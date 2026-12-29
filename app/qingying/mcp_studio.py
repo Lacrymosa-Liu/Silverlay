@@ -13,7 +13,7 @@ from PIL import Image
 from mcp.server.mcpserver import Image as MCPImage
 from pydantic import Field
 
-from . import analysis,batch,catalog,engine,local_masks,people,recipe,sync
+from . import batch,catalog,engine,local_masks,people,recipe,sync
 from .mcp_server import _absolute_path,AbsolutePath,PreviewEdge,Revision
 
 Strength=Annotated[float,Field(ge=0,le=100)]
@@ -110,26 +110,27 @@ def register(server,state,errors,read,edit,write):
         none, soft, defined or a palette id from get_capabilities.portrait_directions.
         Use look=per_photo to fit the active person. Subject defaults to stored or an ID
         from get_capabilities.subject_treatments. Automatic matching is local and can be overridden.
+        In full scope, include_hair checks the selected person independently of include_face.
+        For cover with include_scene, measurements include six confidence coverages.
+        person_hair_median and person_hair_p90 are present when hair finishing is supported.
         Scope full, shape, outline (lower jaw and chin only) or makeup. Shape 0 leaves proportions unchanged."""
         with state.lock:
             state.check_revision(expected_revision)
             state.require_photo()
             s=state.snapshot()[1]
             warnings=[]
-            if include_face and not s.get("face") and intent!="balance":
+            hair=include_hair and scope=="full"
+            faces=[]
+            if (include_face or hair) and intent!="balance" and strength:
                 try:
-                    faces=_faces(state)
-                    if faces:
-                        s["face"]=faces[0]
+                    faces=_faces(state,hair)
                 except (OSError,RuntimeError) as e:
                     warnings.append(str(e))
-            report=analysis.analyze_document(state.preview(1800),s,intent=intent,strength=strength,
+            _,s,report=batch.auto_pair(state.preview(1800),state.params,s,faces,intent=intent,strength=strength,
                                                shape=shape,include_hair=include_hair,include_scene=include_scene,
                                                makeup=makeup,include_face=include_face,include_light=include_light,
                                                include_detail=include_detail,look=look,face_preset=face_preset,
-                                               makeup_strength=makeup_strength,scope=scope,
-                                               subject=state.params["subject_treatment"] if subject=="stored" else subject)
-            report=analysis.respect_pins(state.params,report)
+                                               makeup_strength=makeup_strength,scope=scope,subject=subject)
             report["warnings"]+=warnings
             return {"revision":state.revision,"applied":False,
                     "face_bbox":(s.get("face") or {}).get("bbox"),**report}
@@ -152,9 +153,10 @@ def register(server,state,errors,read,edit,write):
             proxy=state.preview(1800)
             faces=[]
             warnings=[]
-            if include_face and intent!="balance" and strength:
+            hair=include_hair and scope=="full"
+            if (include_face or hair) and intent!="balance" and strength:
                 try:
-                    faces=_faces(state,all_people)
+                    faces=_faces(state,all_people or hair)
                 except (OSError,RuntimeError) as e:
                     warnings.append(str(e))
             p,s,report=batch.auto_pair(proxy,state.params,state.retouch,faces,

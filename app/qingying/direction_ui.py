@@ -864,7 +864,8 @@ class Directions:
             if key!="all_people":
                 control.setVisible(not wants)
         self.auto_checks["all_people"].setVisible(len(self.faces)>1)
-        self.auto_checks["all_people"].setEnabled(on and len(self.faces)>1)
+        hair=portrait and self.auto_checks["include_hair"].isChecked()
+        self.auto_checks["all_people"].setEnabled((on or hair) and len(self.faces)>1)
         neutral=treatments.get(self._subject()).palette=="none"
         self.keep_color.setToolTip(
             "当前人物的方案默认保留原妆。其他人物仍按各自方案处理。" if neutral and not self._keep_group

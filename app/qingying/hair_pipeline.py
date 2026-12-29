@@ -46,13 +46,8 @@ def with_context(p,state,faces):
     """Persist other detected faces for ownership. No changes to their recipes."""
     if not state.get("face") or not spec.any_person(p,state):
         return state
-    others=list(state.get("people",()))
-    for face in photo_faces(state,faces):
-        if len(others)>=4 or match_face(state["face"],face):
-            continue
-        if len(face.get("landmarks",[]))==478 and not any(match_face(r["face"],face) for r in others):
-            others.append({"face":face,"strokes":[],"params":{}})
-    return {**state,"people":others} if len(others)>len(state.get("people",())) else state
+    from .people import with_neighbours
+    return with_neighbours(state,faces)
 
 
 def _settings(p,state,keys):

@@ -156,10 +156,15 @@ def apply_preset(params,state,preset,faces=(),*,all_people=False,doc=None,cancel
         from .adaptive_preset import apply
         return apply(params,state,preset,faces,all_people=all_people,doc=doc,
                      cancel=cancel,skip_active=skip_active,baseline_out=baseline_out)
+    return _apply_fixed(params,state,preset,faces,all_people=all_people,doc=doc)
+
+
+def _apply_fixed(params,state,preset,faces,*,all_people,doc,exclude=()):
+    """Apply validated fixed values, leaving adaptive keys to the target meter."""
     p = recipe.validate_params(params)
     s = recipe.validate_portrait_state(state)
     groups = set(preset["groups"])
-    keys = set(preset["values"])
+    keys = set(preset["values"]).difference(exclude)
     warnings = []
     if groups & PERSON_GROUPS:
         if not s.get("face") and faces:
