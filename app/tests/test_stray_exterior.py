@@ -95,3 +95,24 @@ def test_readonly_alpha_is_part_of_permission(monkeypatch):
     doc.alpha = np.ones(core.shape, np.float32)
     doc.alpha.flags.writeable = False
     assert stray_auto.apply(doc, src, face(), 100) is not src
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('sigma', [.92, 2.6])
+def test_low_headroom_requires_an_isolated_narrow_peak(monkeypatch, sign, sigma):
+    doc, rgb, _, stack = scene(kind='none')
+    bg = stack[..., 0] > 127
+    y, x = np.indices(bg.shape, np.float32)
+    level = .18 if sign > 0 else .82
+    axis = 477.+34.*np.sin((y-214.)*(np.pi/135.))
+    ribbon = (y >= 214.) & (y < 349.) & bg
+    delta = sign*23.*np.exp(-.5*((x-axis)/sigma)**2)*ribbon/255.
+    rgb[bg] = (level-delta)[bg, None]
+    doc.rgb = engine.srgb_to_linear(rgb)
+    monkeypatch.setattr(segmentation, '_semantic', lambda _: (stack, None))
+    out = stray_auto.apply(doc, rgb, face(), 100)
+    if sigma > 2.:
+        assert out is rgb
+    else:
+        core = (abs(delta) > .06) & (y > 224.) & (y < 340.)
+        assert abs(out[core]-level).mean() < .01

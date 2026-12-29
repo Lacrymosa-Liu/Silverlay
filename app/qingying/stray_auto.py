@@ -14,7 +14,7 @@ import threading
 import cv2
 import numpy as np
 
-from . import (hand_masks, model_runtime, segmentation, stray_backdrop,
+from . import (hand_masks, model_runtime, segmentation, stray_backdrop, stray_contour,
                stray_lines, stray_restore, stray_tips)
 from .hairline_auto import _frame
 from .portrait import _OVAL
@@ -74,7 +74,7 @@ def _box(other):
     return tuple(map(float, (x, y, w, h))) if min(w, h) > 0 else None
 
 
-def _support(stack, face, neighbours, alpha, hands=()):
+def _support(stack, face, neighbours, alpha, hands=(), source=None):
     """Only the exterior of an anchored head, including hair below the chin."""
     h, w = stack.shape[:2]
     frame = _frame(face, w, h)
@@ -128,6 +128,16 @@ def _support(stack, face, neighbours, alpha, hands=()):
     # distance to *connected* hair even at the lateral edge of that window.
     valid = (~guard & (v > -1.5) & (v < 2.5) & (stack[..., 0] > 49) & (hair < 198) &
              (distance <= max(15., width*.44)) & (margin < max(2., .014*width)))
+    if source is not None:
+        extra = stray_contour.secondary(source, stack, guard, distance, frame, u, v)
+        if extra is not None:
+            away, clear = extra
+            outside = clear & large[bg] & (v > -1.5) & (v < 2.5)
+            valid |= outside
+            # The global model may have counted part of this lock as
+            # background even within the old search radius.
+            valid &= away > 0
+            distance[outside] = np.minimum(distance[outside], away[outside])
     if not valid.any():
         return _Plan('protected', '发缘附近没有足够的可用背景，已保留原图')
     return valid.astype(np.uint8), distance, width
@@ -210,7 +220,13 @@ def _exterior(gray, distance, background, span, scale, line):
     headroom = np.median(level if line.sign > 0 else 255.-level)
     mass = 2.5*line.sigma*he/max(43., headroom)
     jump = np.minimum(abs(far_l-left), abs(far_r-right))
-    if (np.median(jump) > 19. or mass > 1. or
+    # Near white or black the small denominator amplifies a modest
+    # absolute contrast. Allow for that only for a resolved, narrow peak
+    # seen in open space, never for a bright lock on a dark background.
+    limited = (scale == 1 and headroom < 64. and he < .55*headroom and
+               line.sigma < 1.1 and line.signal > 7. and d.max()-near > .05*span and
+               np.mean(background[y, x] > 200) > .90 and np.median(jump) < 4.)
+    if (np.median(jump) > 19. or mass > (1.25 if limited else 1.) or
             (line.sigma > 1.68 and mass > .84) or
             (scale > 1 and mass*scale > 1.28)):
         return
@@ -386,7 +402,7 @@ def _measure(source, face, neighbours, checkpoint):
             hands = hand_masks.detect(source)
         except (OSError, ImportError, RuntimeError, ValueError, cv2.error):
             return _Plan('unavailable', '无法确认手部位置，已保留原图')
-    support = _support(stack, face, neighbours, source.alpha, hands)
+    support = _support(stack, face, neighbours, source.alpha, hands, source)
     if isinstance(support, _Plan):
         return support
     domain, distance, span = support
