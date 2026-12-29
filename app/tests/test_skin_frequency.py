@@ -56,3 +56,23 @@ def test_signed_texture_is_independent_of_low_frequency_and_erased_pixels(amount
         return np.mean(np.abs(L-cv2.GaussianBlur(L,(0,0),.8)))
     ratio = fine(new)/fine(original)
     assert (.32 < ratio < .88) if amount < 0 else (1.10 < ratio < 1.8)
+
+
+def test_native_detail_limits_amplification_on_white_noise_but_keeps_real_structure():
+    rng = np.random.default_rng(241)
+    grain = rng.normal(0., 1.85, (721, 846)).astype(np.float32)
+    pores = cv2.GaussianBlur(grain,(0,0),.91)
+    pores *= grain.std()/pores.std()
+    mask = np.ones_like(grain)
+    score = portrait_scale._grain_pressure
+    assert score(60.+pores,mask) < .12 and score(60.+grain,mask) > .7
+    assert score(60.+grain,np.zeros_like(mask)) == 0.
+    assert score(60.+grain*.1,mask) < .01
+
+    def gain(field):
+        chroma = np.full_like(field, 15.)
+        source = cv2.cvtColor(np.stack([60.+field,chroma,chroma],axis=2),cv2.COLOR_Lab2RGB)
+        output = portrait_scale.native_skin_texture(source,source,mask,None,75., lambda:None)
+        return cv2.cvtColor(output,cv2.COLOR_RGB2Lab)[...,0].std()/field.std()
+    assert 1.01 < gain(grain) < 1.17
+    assert gain(pores) > 1.19

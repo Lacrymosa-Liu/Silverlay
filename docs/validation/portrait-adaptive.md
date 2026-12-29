@@ -489,3 +489,31 @@ eight times that radius, with flat skin selected on the initial image.
 The high setting also accentuated noise in a dark source. Tests in
 `test_skin_frequency.py` cover both slider directions via the renderer,
 zero, broad exposure and exact protection of erased pixels.
+
+### Texture and grain
+
+The first 470 integration tests passed on repeat, with six additional
+subtests. The positive texture control previously treated uncorrelated
+high-frequency noise as pore contrast. Estimate the robust deviation of
+a mixed second difference relative to a wider high pass on native,
+editable skin. Reduce the extra gain on both strong and poorly correlated
+detail. No random texture, blur of the original or global denoise is added.
+
+To isolate this response, take the original 280×152 cheek crops from
+the development native run, convert to sRGB floats and call
+`native_skin_texture` with unit mask, identical source and current RGB
+and landmarks in the crop's coordinates. Measure mean absolute L* fine
+contrast on that crop using the same face-width radius. This measures
+the isolated operator. A native render uses actual permissions and
+measures the whole visible face. The pressure bins are diagnostics,
+not independently annotated noise labels.
+
+|Pressure|Crops|+35 before / after|+75 before / after|
+|---|---:|---:|---:|
+|Below 0.1|120|1.134 / 1.134|1.292 / 1.292|
+|Over 0.5|16|1.216 / 1.072|1.455 / 1.149|
+
+Nine intermediate crops are omitted from the two medians. Inspected
+examples included grain, mixed colour noise and clean pores. The five
+focused tests passed on uniform, uncorrelated, structured, signed and
+repaired examples. The smooth control still acts separately.

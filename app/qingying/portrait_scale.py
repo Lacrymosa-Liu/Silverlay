@@ -204,6 +204,34 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
     return output
 
 
+def _grain_pressure(light, mask):
+    """Estimate poorly correlated pixel grain on visible, native skin.
+
+    Compare a unit-noise-gain mixed second difference with a broader
+    high pass. Optical detail tends to carry into adjacent pixels. Use
+    both an absolute L* floor and the relative energy, so a finely
+    textured, clean photo does not lose its requested contrast.
+    """
+    h, w = light.shape
+    if min(h, w) < 12:
+        return 0.
+    # Keep neighbouring samples adjacent even on very large originals.
+    step = max(1, int(np.ceil(np.sqrt((h*w)/190000.))))
+    centre = light[1:-1:step, 1:-1:step]
+    usable = (mask[1:-1:step, 1:-1:step] > .28) & (centre > 10.) & (centre < 96.)
+    if np.count_nonzero(usable) < 120:
+        return 0.
+    cross = (light[0:-2:step, 1:-1:step] + light[2::step, 1:-1:step]
+             + light[1:-1:step, 0:-2:step] + light[1:-1:step, 2::step])
+    corners = (light[0:-2:step, 0:-2:step] + light[2::step, 2::step]
+               + light[0:-2:step, 2::step] + light[2::step, 0:-2:step])
+    mixed = (4.*centre - 2.*cross + corners) / 6.
+    fine = .75*centre - .125*cross - .0625*corners
+    noise = 1.4826 * np.median(np.abs(mixed[usable]))
+    detail = 1.4826 * np.median(np.abs(fine[usable]))
+    return float(ramp(noise, .50, 1.52) * ramp(noise/(detail + .02), .70, 1.17))
+
+
 def native_skin_texture(source, edited, texture, face, amount, checkpoint):
     """Carry genuine native pore contrast through a matte complexion finish.
 
@@ -245,8 +273,9 @@ def native_skin_texture(source, edited, texture, face, amount, checkpoint):
         difference=-.82*strength*np.clip(dst_fine,-4.,4.)
         agree=(src_fine*dst_fine)>0.
     else:
-        desired=src_fine*(1.+.85*strength)
-        difference=np.clip(desired-dst_fine,-3.4,3.4)
+        grain=_grain_pressure(L,mask)
+        desired=src_fine*(1.+.85*strength*(1.-.55*grain))
+        difference=np.clip(desired-dst_fine,-3.4,3.4)*(1.-.57*grain)
         # Restore only the same signed photographed detail. In particular do
         # not sharpen unrelated interpolation pixels or create halos.
         agree=(src_fine*difference)>0.
