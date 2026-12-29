@@ -60,6 +60,31 @@ def _scene(monkeypatch, part='forehead', sign=1, sigma=1., amplitude=28., halo=F
     return doc, face, image, clean, core, stack
 
 
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('crossing', [True, False])
+@pytest.mark.parametrize('flip', [True, False])
+def test_cheek_filament_continuing_into_an_eye_stays_whole(monkeypatch, sign, crossing, flip):
+    _, face, _, clean, core, stack = _scene(monkeypatch, 'cheek')
+    y, x = np.indices(core.shape, np.float32)
+    if flip:
+        x = x.shape[1]-1-x
+        clean = clean[:, ::-1].copy()
+        stack = stack[:, ::-1].copy()
+        monkeypatch.setattr(segmentation, '_semantic', lambda _: (stack, None))
+    t = y-276.
+    off = x-265.-.0009*t**2-.074*t
+    alpha = np.exp(-.5*(off/.95)**2)*((y >= (224 if crossing else 312)) & (y < 382))
+    image = clean-(sign*.113*alpha)[..., None]
+    doc = engine.Document('', engine.srgb_to_linear(image))
+    out = engine.render(doc, {'hair_stray_face': 100}, portrait_state={'face': face})
+    if crossing:
+        np.testing.assert_allclose(out, image, atol=2e-5)
+    else:
+        trace = (alpha > .55) & (y > 320) & (y < 374)
+        assert np.mean(abs(out[trace]-clean[trace])) < .006
+        np.testing.assert_allclose(out[y < 307], image[y < 307], atol=2e-5)
+
+
 @pytest.mark.parametrize('case', [
     {'part': 'forehead'}, {'part': 'forehead', 'sign': -1},
     {'part': 'cheek'}, {'part': 'neck'}, {'part': 'shoulder'},

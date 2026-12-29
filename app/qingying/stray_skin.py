@@ -133,6 +133,43 @@ def _within_fringe(gray, line, size):
     return np.any((np.median(peers.sum(2), axis=0) >= 3) & (close > .5))
 
 
+def _crosses_eye(gray, line, vertical, eyes, size):
+    """Do not leave the eye half of a styled strand dangling on a cheek.
+
+    Test the measured trajectory *past* the cheek limit. This probe can
+    only reject a stroke. Never use an eye pixel to reconstruct the cheek.
+    """
+    q = line.points
+    x, y = np.rint(q[[0, -1]]).astype(int).T
+    v = vertical[y, x]
+    if v.min() < .05 or v.min() > .2:
+        return False
+    if v[1] < v[0]:
+        q = q[::-1]
+    direction = q[0]-q[min(15, len(q)-1)]
+    span = np.linalg.norm(direction)
+    if span < 4.:
+        return False
+    direction /= span
+    normal = np.float32([-direction[1], direction[0]])
+    eye = eyes[np.argmin(np.linalg.norm(eyes.mean(1)-q[0], axis=1))]-q[0]
+    along = np.median(eye@direction)
+    cross = eye@normal
+    if (not .035*size < along < .165*size
+            or cross.min() > .026*size or cross.max() < -.026*size):
+        return False
+    t = np.arange(1, max(10, round(along)), dtype=np.float32)
+    base = q[0]+t[:, None]*direction
+    offsets = np.arange(-14, 15, dtype=np.float32)
+    strip = line.sign*stray_lines.sample(gray, base, np.broadcast_to(normal, base.shape), offsets)
+    power = np.minimum(strip[:, 6:], strip[:, :-6])-strip[:, 3:-3]
+    # Permit mild curvature but require evidence right from the endpoint,
+    # so a nearby eyelash cannot veto an unrelated isolated cheek hair.
+    corridor = abs(offsets[3:-3]) <= 2.+.125*t[:, None]
+    supported = ((power > 2.) & corridor).any(1)
+    return supported[:max(6, round(.044*size))].mean() > .65 and supported.mean() > .63
+
+
 def _candidate(line, masks, size, rgb, gray):
     """Test location, hair attachment and both flanks over an entire arc."""
     material, xx, yy, dist = masks
@@ -442,12 +479,13 @@ def _shield_glints(rgb, gray, material, paths, size):
             path.strength[:] *= view.smooth((distance[y-top, x-left]-2.)/1.45)
 
 
-def _central(source, fr, masks):
+def _central(source, fr, masks, face):
     material = masks[0]
     if not material.any():
         return
     rgb = fr.photo(source)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
+    eyes = fr.local(face['landmarks'])[[_LEFT_EYE, _RIGHT_EYE]]
     paths, anchors, evidence, tips = [], [], {}, []
     domain = (material >= _FACE) & (material <= _CLOTH)
     cloth = material == _CLOTH
@@ -459,6 +497,8 @@ def _central(source, fr, masks):
         if profile is not None:
             path = _candidate(profile, masks, fr.unit, rgb, gray)
             if path is not None:
+                if path.material == _FACE and _crosses_eye(gray, profile, masks[2], eyes, fr.unit):
+                    continue
                 if len(path.points) != len(profile.points):
                     # A bank transition cut this run. Neither connect to
                     # another run nor follow it back across the boundary.
@@ -493,10 +533,14 @@ def _central(source, fr, masks):
         for kind, line, pixel, distance in stray_detail.neighbours(window, garment=_CLOTH):
             path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
             if path is not None:
+                if kind == _FACE and _crosses_eye(gray, line, masks[2], eyes, fr.unit):
+                    continue
                 extra.append(path)
                 if len(path.points) == len(line.points):
                     evidence[id(path)] = line, pixel
-        wisps.extend(_wisps(window, masks, fr.unit, rgb, gray))
+        for path in _wisps(window, masks, fr.unit, rgb, gray):
+            if path.material != _FACE or not _crosses_eye(gray, path, masks[2], eyes, fr.unit):
+                wisps.append(path)
     if extra:
         distinct = tuple(stray_detail.distinct(extra, material.shape))
         active += distinct
@@ -573,7 +617,7 @@ def _measure(source, face, others):
     if allowed is None:
         return
     masks, stack, protect = allowed
-    central = _central(source, fr, masks)
+    central = _central(source, fr, masks, face)
     layers = [central] if central else []
     for window in stray_shoulder.windows(source, face, others, stack, protect):
         layer = _shoulder(*window, layers)
