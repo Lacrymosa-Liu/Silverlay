@@ -340,6 +340,13 @@ def _field(gray, warm, sem, x, y):
     if stats[k, cv2.CC_STAT_TOP]+stats[k, cv2.CC_STAT_HEIGHT] < y[-1]-39:
         return _Part("limited", "没有与发根连通的发缝，已保留原图")
     alpha *= smooth(_blur(support, 2.5)/.52)[..., None]
+    # A patch of clipped shadows contains no usable fibre detail.
+    # Limit each side separately after checking the geometry so a
+    # black donor cannot erase the original root texture.
+    clipped = _blur(smooth((12. - gray) / 10.), 3.8)
+    for i, direction in enumerate((-1, 1)):
+        dark = np.roll(clipped, -direction * shift, 1)
+        alpha[..., i] *= 1. - .45 * dark * dark
     alpha[alpha < .002] = 0.
     rows, cols = np.nonzero(alpha.sum(2) > 0.)
     if not len(rows) or alpha.sum() < 40.:

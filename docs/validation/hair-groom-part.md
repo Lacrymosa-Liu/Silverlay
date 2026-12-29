@@ -716,3 +716,19 @@ The hair tests passed 325 cases. Five of the first nine new arc,
 glint and short-crest cases failed with 995a24d. The remaining pair
 isolates the check for simultaneous brightening in the candidate and
 both donor bands.
+
+### Transfer from clipped shadows
+
+After 5ee9d24, repeated `hair_part_variants` on **part24** and native
+`part35,part65,part100` on its entries 023, 018, 021, 009, 011, 004,
+013, 019 in that order. Only **023** had a change in the five accepted
+variant summaries. No detection changed. The other seven original photos
+matched the previous native PNGs in decoded RGB at all three strengths.
+
+In **023**, both donor bands include clipped shadows. In the source
+rectangle x 380–408, y 238–267, select the 279 pixels with Pillow L
+strictly between 32 and 152 in the original. Their median was 62.
+At 65 / 100 the previous transfer gave 40 / 27, the revised one 50 / 43.
+Inspect the narrow remaining line against the black hair at 1:1.
+Both donor-side tests failed on the preceding commit. All 327 hair
+tests passed with the revised coverage.

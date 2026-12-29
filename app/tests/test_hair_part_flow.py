@@ -209,3 +209,21 @@ def test_colour_retry_requires_independent_lock_shading_beside_the_root(rise, ex
     path = part._rooted_segment((cols, rows, 31.), gray, warm, red, sem, np.ones_like(gray),
                                 strict_hue=True)
     assert (path is not None) == expected
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_clipped_donor_does_not_erase_texture_or_weaken_the_other_side(side):
+    y, x = np.indices((part._H, part._W), np.float32)
+    sem = np.zeros((part._H, part._W, 4), np.uint8)
+    sem[(y >= 42) & (y < 214), 0] = 255
+    sem[y >= 214, 1] = 255
+    rows = np.arange(60, 201, 2)
+    cols = np.full_like(rows, part._CX)
+    u = (x - part._CX) * side
+    gray = np.where(u > 0, 1., 32.) + 70. * np.exp(-.5 * (u / 7.)**2)
+    patch = part._field(gray, np.full_like(gray, 16.), sem, cols, rows)
+    assert patch.status == "ok"
+    clipped = patch.field[128 - patch.y, part._CX + 8 * side - patch.x]
+    detailed = patch.field[128 - patch.y, part._CX - 8 * side - patch.x]
+    assert .20 < clipped.sum() < .55
+    assert detailed.sum() > .84
