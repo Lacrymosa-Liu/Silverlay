@@ -109,7 +109,7 @@ def _path(data, skin):
     return (*np.asarray(rows[::-1], np.int32).T, peak)
 
 
-def _separated(gray, x, y, *, crown=False):
+def _separated(gray, x, y, *, minimum=.12):
     """Test fine fibre direction in the moving frame of the proposed slit.
 
     A lit lock can have the same colour and brightness as scalp. Look for
@@ -135,13 +135,16 @@ def _separated(gray, x, y, *, crown=False):
                          np.sum(2. * along * across * norm)]) / len(y)
 
     left, right = tensor(-42, -14), tensor(15, 43)
+    middle = tensor(-9, 10)
     transverse = .5 * (left[0] + right[0])
-    if tensor(-9, 10)[0] < -.25 and transverse < .1:
+    if middle[0] < -.25 and transverse < .1:
+        return False
+    if transverse < .25 and min(left @ middle, right @ middle) > .07:
         return False
     # A fringe hides the forehead anchor. Require stronger independent
     # support on either side of a candidate in the crown.
     support = np.linalg.norm(left - right) + max(0., transverse)
-    if support < (.30 if crown else .12):
+    if support < minimum:
         return False
     # Include the rows skipped by the dynamic path. A dark intervening
     # lock should break the transfer even if isolated ridges line up.
@@ -252,7 +255,8 @@ def _validate(x, y, peak, gray, warm, red, sem):
     normal = peak > 14. and len(y) >= 18 and strong > .55
     short = (peak > 6. and len(y) >= 12 and strong > .85 and scatter <= 2. and
              d_col > 6. and d_red > 4. and asymmetry < 9.)
-    return bool((normal or short) and _separated(gray, x, y))
+    clear = strong > .90 and d_col > 9. and d_red > 5.
+    return bool((normal or short) and _separated(gray, x, y, minimum=.08 if clear else .14))
 
 
 def _field(gray, warm, sem, x, y):
@@ -380,12 +384,81 @@ def _crown_path(gray, warm, red, sem, ridge):
             continue
         if np.mean(gray[yy,xx]-np.maximum(l[yy,xx],r[yy,xx])>9.) < .65:
             continue
-        if _separated(gray, xx, yy, crown=True):
+        if _separated(gray, xx, yy, minimum=.40):
             paths.append((float(score[yy,xx].sum()),xx,yy))
     if not paths:
         return None
     _,xx,yy=max(paths,key=lambda p:p[0])
     return xx,yy
+
+
+def _rooted_path(gray, warm, red, sem, ridge):
+    """Find a second, skin-coloured division when a reflection won the search."""
+    yy, xx = np.ogrid[:_H, :_W]
+    forehead = (sem[..., 1] > 160) & (abs(xx - _CX) < 130) & (yy < 335)
+    if np.count_nonzero(forehead) < 100:
+        return
+    light, amber, blush = (np.median(v[forehead]) for v in (gray, warm, red))
+    if min(light, amber, blush) < 1.:
+        return
+    # Estimate the forehead colour at the exposure of each candidate.
+    # A bright white band on warm hair has low chroma relative to its light.
+    balance = np.clip(amber / blush, .8, 2.3)
+    hue = .5 * (warm + balance * red)
+    expected = .5 * (amber + balance * blush) * gray / light
+    shade = smooth((hue - .20 * expected + 1.) / (.40 * expected + 3.))
+    shade *= smooth((red - .15 * warm + 1.) / (.29 * np.maximum(warm, 0.) + 4.))
+    colour = warm + red
+    near = _blur(colour, 2.8)
+    excess = colour - .5 * (np.roll(near, 30, 1) + np.roll(near, -30, 1))
+    material = shade * (.35 + .65 * smooth((excess + 1.) / 12.))
+    path = _path((ridge * (.12 + .88 * material))[::2], sem[..., 1])
+    if path is None:
+        return
+    x, y, peak = path
+    # A specular fleck at the skin boundary can be separated from a real
+    # division by a lock. Drop that fleck and test the remaining endpoint.
+    breaks = np.flatnonzero(np.diff(y) > 12) + 1
+    if len(breaks) and len(y) - breaks[-1] <= 4:
+        x, y = x[:breaks[-1]], y[:breaks[-1]]
+    if (len(y) < 18 or peak < 8. or not 90 < y[-1] < 267 or abs(x[-1] - _CX) >= 110
+            or np.diff(y).max() > 12 or np.std(x - np.polyfit(y, x, 1)[0] * y) >= 7.):
+        return
+    # A secondary path needs its own evidence. Reject glints embedded in
+    # lighter locks, exposed skin without donors, and disconnected ridges.
+    region = ((sem[..., 0] > 155) & (abs(xx - np.median(x)) < 115)
+              & (yy >= y[0]) & (yy <= y[-1]))
+    if not region.any() or np.median(gray[y, x]) < np.percentile(gray[region], 85):
+        return
+    rows = y[:, None]
+    cols = x[:, None] + np.r_[np.arange(-40, -20), np.arange(20, 40)]
+    if np.mean(sem[rows, cols, 0] > 125) < .90:
+        return
+    flanks = gray[rows, cols]
+    high = np.maximum(flanks[:, :20].mean(1), flanks[:, 20:].mean(1))
+    contrast = gray[y, x] - high
+    if (np.median(high) >= 102. or np.median(contrast) < 10.
+            or np.mean(contrast > np.maximum(6., .11 * gray[y, x])) < .60):
+        return
+    root = np.s_[y[-1]:y[-1] + 76, x[-1] - 32:x[-1] + 33]
+    skin = sem[root][..., 1] > 165
+    if not np.any(skin[:52].sum(axis=1) > 12):
+        return
+    ref = np.array([np.median(v[root][skin]) for v in (gray, warm, red)])
+    track = np.array([np.median(v[y, x]) for v in (gray, warm, red)])
+    # The strip can be in shadow or partly covered by dyed hair. Its hue
+    # must agree with the adjacent forehead and differ from both flanks.
+    chroma = np.linalg.norm(track[1:])
+    skin_chroma = np.linalg.norm(ref[1:])
+    similarity = np.dot(track[1:], ref[1:]) / max(chroma * skin_chroma, .1)
+    if similarity < .97 or not .18 * ref[0] < track[0] < .86 * ref[0]:
+        return
+    surrounding = np.median(np.hypot(warm[rows, cols], red[rows, cols]))
+    if chroma > 1.45 * max(skin_chroma, surrounding):
+        return
+    dw, dr = (np.median(v[y, x] - np.median(v[rows, cols], axis=1)) for v in (warm, red))
+    if dw + dr > 4. and dr > .5 and _separated(gray, x, y, minimum=.20):
+        return x, y
 
 
 def _fit(rgb, sem):
@@ -398,10 +471,12 @@ def _fit(rgb, sem):
     if path is not None and _validate(*path, gray, warm, red, sem):
         layer = _field(gray, warm, sem, *path[:2])
     else:
-        crown = _crown_path(gray, warm, red, sem, ridge)
-        if crown is None:
+        alternate = _rooted_path(gray, warm, red, sem, ridge) if path is not None else None
+        if alternate is None:
+            alternate = _crown_path(gray, warm, red, sem, ridge)
+        if alternate is None:
             return _Part("uncertain" if path is not None else "no_part", "发缝与亮发束难以区分，已保留原图")
-        layer = _field(gray, warm, sem, *crown)
+        layer = _field(gray, warm, sem, *alternate)
     if layer.field is not None:
         # A row of narrow silver strands can simulate exposed scalp in a
         # low-resolution map. Reject fields dominated by such aligned ridges.

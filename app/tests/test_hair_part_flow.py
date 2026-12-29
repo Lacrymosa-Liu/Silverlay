@@ -44,3 +44,46 @@ def test_check_includes_the_dark_rows_skipped_by_the_path(kind, expected):
     y = np.r_[58:110:2, 136:200:2]
     x = np.rint(part._CX + .09 * (y - 128.)).astype(int)
     assert part._separated(gray, x, y) == expected
+
+
+def _competing_ridges(mode, side):
+    y, x = np.indices((part._H, part._W), dtype=np.float32)
+    u = (x - part._CX) * side
+    sem = np.zeros((part._H, part._W, 4), np.uint8)
+    sem[(y >= 42) & (y < 218), 0] = 255
+    sem[y >= 218, 1] = 255
+    sem[y < 42, 3] = 255
+    raw = 37. + 4. * np.cos(.32 * u + .58 * y * np.sign(u + 39.)) + 2. * np.cos(.66 * y + .15 * u)
+    hair = np.array([43., 38., 37.5])
+    rgb = raw[..., None] + (hair - 37.)
+    root = np.exp(-.5 * ((u + 39. + .1 * (y - 145)) / 8.5) ** 2) * np.clip((y - 95.) / 13., 0., 1.)
+    glare = np.exp(-.5 * ((u - 62.) / 8.) ** 2)
+    if mode != "reflection":
+        tint = (113., 91., 87.) if mode == "split" else (156., 105., 84.)
+        rgb += root[..., None] * (np.array(tint) - hair)
+    rgb += glare[..., None] * [101., 112., 97.]
+    rgb[y >= 218] = [183., 157., 142.] if mode == "dye" else [184., 134., 122.]
+    rgb[y < 42] = 90.
+    return np.uint8(rgb), sem
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_secondary_path_recovers_real_split_beside_brighter_reflection(side):
+    # The long, cooler reflection is the highest-scoring luminance ridge.
+    rgb, sem = _competing_ridges("split", side)
+    a = np.float32(rgb)
+    gray = part._blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
+    warm = part._blur(a[..., 0] - a[..., 2], 1.85)
+    first = part._path(part._ridge(gray, warm, sem)[::2], sem[..., 1])
+    assert (first[0][-1] - part._CX) * side > 35
+    result = part._fit(rgb, sem)
+    assert result.status == "ok"
+    rows, cols = np.nonzero(result.field.sum(axis=2) > .1)
+    assert ((result.x + cols - part._CX) * side < 0).all()
+    assert result.y + rows.max() < 218
+    assert not result.field.flags.writeable
+
+
+@pytest.mark.parametrize("mode", ["reflection", "dye"])
+def test_secondary_path_requires_exposed_scalp_with_compatible_colour(mode):
+    assert part._fit(*_competing_ridges(mode, 1)).field is None

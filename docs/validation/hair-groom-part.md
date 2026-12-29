@@ -132,3 +132,30 @@ are selected development observations. No general accuracy claim.
 The three new direction and gap checks plus 21 existing part tests
 passed. The earlier detector accepted the synthetic warm reflection
 and grain examples, as well as the real split fixture.
+
+## Finding the exposed root beside a brighter lock
+
+When the first track fails validation, a second search conditions the
+ridge on the local forehead hue and exposure. An eligible replacement
+must still have a connected root, a brighter core than the two hair
+masses and usable fibre directions. A tiny detached terminal track can
+be discarded before the remaining endpoint is tested. The field stays
+inside the photographed hair and never moves the face boundary.
+
+On the same 24 cases at part strength 85, 14 were eligible. Four
+previous misses were recovered (011, 020–022), three transferred at
+different locations or lengths (004, 006, 013), and eight old transfers
+were skipped. The other seven previous positives were unchanged.
+For 006 the transfer moved off the highlight to the real side part.
+011 is the central brown part. 021 is an amber-lit side part beside a
+broad reflection. 023 has almost black neighbouring pixels and headwear,
+and remains a miss. Eligibility records where an edit ran, not whether
+it is aesthetically correct.
+
+Part and studio suites passed (53), including mirrored competing ridges,
+a cool reflection and incompatible warm dye. Stress checks on already
+aligned patches included a horizontal flip, JPEG qualities 88/93/96,
+resizing, blur, ±11% RGB, and vertical offsets of 5 px. These isolate
+the path logic from face detection. The amber-lit side part was still
+declined on some variants. The native 011 and 013 crops looked too dense
+at 85, motivating separate control of the centre and shoulders.
