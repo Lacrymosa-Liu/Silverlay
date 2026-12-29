@@ -280,3 +280,31 @@ def test_parallel_checks_do_not_clamp_offscreen_sites_to_a_fixed_border():
     shoulders = np.array([[50., 90.], [150., 90.]])
     report = silhouette_metrics(field, shoulders, [[[.1, .02], [.4, .02], [.7, .02]]])
     assert "outside" not in report and report["edge"]["samples"] == 3
+
+
+@pytest.mark.parametrize("softness", [0., 2.5, 7.])
+def test_pose_cannot_restart_beyond_a_stationary_sleeve(softness):
+    # Use a constant requested field to expose an island of motion on the
+    # wall even if a strong edge already hides motion at the actual sleeve.
+    h, w = 260, 650
+    _, x = np.mgrid[:h, :w]
+    stack = np.zeros((h, w, 6), np.uint8)
+    wall = np.float32(x > 400)
+    if softness:
+        wall = cv2.GaussianBlur(wall, (0, 0), softness)
+    stack[..., 0] = np.rint(234 * wall).astype(np.uint8)
+    stack[..., 4] = 234 - stack[..., 0]
+    guide = np.where(x > 400, .39, .83).astype(np.float32)
+    scene = boundary._scene(stack, guide)
+    assert scene.backdrop is not None
+    pose = np.zeros((33, 3))
+    pose[[11, 12], :2] = [[.1, .5], [.8, .5]]
+    room = boundary.Boundary(scene, ()).for_face(None, pose)
+    dx, dy = np.full_like(wall, 12.), np.zeros_like(wall)
+    room.constrain(dx, dy, w, h)
+    assert dx[120, 256] == pytest.approx(12.)
+    assert dx[120, 400] > .01
+    assert dx[120, 413:].max() == 0.
+    assert dx[stack[..., 0] >= 210].max() < .16
+    assert np.max(np.abs(np.diff(dx, axis=1))) < .42
+    assert geometry._safety_scale(dx, dy, w, h, contour=False, automatic=True) == 1.

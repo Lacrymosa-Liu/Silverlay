@@ -642,3 +642,31 @@ the stationary shoulder moved up to 2.18 px. This gap is a failure even
 when hard lines are well protected. Twenty tests in
 `test_portrait_boundary.py` passed, including a translated corner and
 off-screen parallel samples.
+
+### A second boundary at confident background
+
+After 9dd54de, restrict the pose field by signed distance to confident
+background as well as the existing low-confidence subject boundary.
+Allow a narrow continuation across the outline only where there is
+space after subtracting a source segmentation cell. Keep face fields,
+paint strokes, the final fold check and historical sampler selection
+unchanged. This does not change the body shape controls themselves.
+
+Repeat the 11 combined high cases at guide size. The count of confident
+background sites moving over 0.5 px fell from 5689 to 171. Worst travel
+fell from 2.99 to 1.10 px. The largest peak on a marked straight line
+remained 0.24 px. The global cap remained 1.0. Median joint travel was
+6.02 px and median inward-band travel 1.79 px before and after. The white
+shirt's exterior peak fell from 2.18 to 0.07 px and its actual shoulder
+edge median rose from 0.01 to 0.61 px. Inspected the source, output and
+motion map at shoulders in front of a plain wall, door, striped wall,
+brickwork, timber braces and a window. Earlier trials allowing every
+detected line to move on the subject side caused up to 2.37 px drift on
+marked lines. That version was discarded.
+
+The median across all clothing edges is still just 0.04 px. Distant
+figures and very close scene structures can have nearly stationary
+sleeves. A parallel band also crossed a region of ambiguous coat and
+doorway in an archival photograph. The small frame is a development
+check. Run the same test with `--modes combined --edge 0` for final
+delivery sizes. The 23 boundary tests passed on CPU.

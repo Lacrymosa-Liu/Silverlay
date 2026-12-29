@@ -105,6 +105,7 @@ class _Scene:
     skin: np.ndarray | None = None
     lines: np.ndarray | None = None
     covering: np.ndarray | None = None
+    backdrop: np.ndarray | None = None
 
 
 def _scene(stack, guide):
@@ -115,7 +116,7 @@ def _scene(stack, guide):
     covering = np.maximum(np.maximum(stack[..., 1], stack[..., 2]),
                           np.maximum(stack[..., 4], stack[..., 5]))
     return _Scene(bg.shape, _distance(bg < 144), _distance(non_skin < 153),
-                  _line_clearance(guide, bg), covering)
+                  _line_clearance(guide, bg), covering, _distance(bg < 204))
 
 
 def _source(doc):
@@ -132,7 +133,7 @@ def _source(doc):
         factor = min(1., segmentation.EDGE / max(doc.width, doc.height))
         return _Scene((max(2, round(factor * doc.height)), max(2, round(factor * doc.width))))
     result = _scene(stack, guide)
-    for data in (result.subject, result.skin, result.lines, result.covering):
+    for data in (result.subject, result.skin, result.lines, result.covering, result.backdrop):
         if data is not None:
             data.flags.writeable = False
     with _lock:
@@ -177,8 +178,24 @@ class Boundary:
             span = max(8., float(np.linalg.norm((pose[11, :2] - pose[12, :2])
                                                 * np.array(scene.shape[::-1]))))
             clearance = scene.subject + .056 * span
+            if scene.backdrop is not None:
+                # A textured outline may already have a pinned scene edge.
+                # End the field before it can start again on a flat wall on
+                # the far side. Retain a soft transition at confident pixels.
+                np.minimum(clearance, scene.backdrop + .002 * span, out=clearance)
             if scene.lines is not None:
-                np.minimum(clearance, scene.lines, out=clearance)
+                # Contrast along a sleeve can itself look like wall texture.
+                # Allow a small continuation only at a resolved silhouette.
+                # Subtract one cell of the 256-wide segmentation source from
+                # the two-sided band. Tiny distant bodies retain every stop.
+                rim = .009 * span
+                rim = min(rim, max(0., 2 * rim - max(scene.shape) / 256.))
+                stops = scene.lines
+                if rim:
+                    mobile = np.minimum(rim, rim + scene.subject)
+                    np.minimum(mobile, 2 * rim - scene.subject, out=mobile)
+                    stops = np.maximum(stops, mobile)
+                np.minimum(clearance, stops, out=clearance)
         else:
             outline, span = _oval(face, scene.shape)
             clearance = outline + .105 * span
