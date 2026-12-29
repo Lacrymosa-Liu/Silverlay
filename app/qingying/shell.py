@@ -132,16 +132,42 @@ def hline():
     return w
 
 
-def side_scroll(content, width, name):
-    view = QScrollArea()
-    view.setObjectName(name)
-    view.setWidgetResizable(True)
-    view.setFixedWidth(width)
-    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    view.setFrameShape(QFrame.Shape.NoFrame)
-    view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    view.setWidget(content)
-    return view
+class SideScroll(QScrollArea):
+    def __init__(self, content, width, name):
+        super().__init__()
+        self.setObjectName(name)
+        self.setWidgetResizable(True)
+        self.setFixedWidth(width)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setWidget(content)
+
+
+class ToolRail(SideScroll):
+    """Keep the film and portrait switches within reach after visiting History."""
+    def __init__(self, content):
+        super().__init__(content, 60, "toolRail")
+        self.buttons = content.findChildren(QToolButton)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        layout = self.widget().layout()
+        room = self.viewport().height()
+        # Use the actual viewport. Status bar and window chrome vary with DPI.
+        gap, margin = (3, 6) if room >= 600 else (2, 4)
+        lines = layout.count() - len(self.buttons) - 1  # exclude the final stretch
+        room -= margin*2 + lines + (len(self.buttons)+lines-1)*gap
+        row = max(28, min(53, room//len(self.buttons)))
+        beside = row < 46
+        style = Qt.ToolButtonStyle.ToolButtonTextBesideIcon if beside else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+        px = 16 if beside else 19 if row < 49 else 21
+        layout.setContentsMargins(1, margin, 1, margin)
+        layout.setSpacing(gap)
+        for b in self.buttons:
+            b.setToolButtonStyle(style)
+            b.setIconSize(QSize(px, px))
+            b.setFixedSize(56 if beside else 48, row)
 
 
 def topbar(o,parent):
@@ -263,7 +289,7 @@ def toolbar(o,parent):
 def gallery(o,combo):
     w,row=box("library")
     left,col=box("panelbar",True,(15,20,15,16),6)
-    o.gallery_tools=side_scroll(left,202,"galleryTools")
+    o.gallery_tools=SideScroll(left,202,"galleryTools")
     row.addWidget(o.gallery_tools)
     col.addWidget(label("项目照片","sectionTitle"))
     col.addSpacing(10)
@@ -515,8 +541,6 @@ def build(o):
     # The destination can be selected while the current edit finishes.
     o.edit_regions=(o.person_bar,o.tabs,o.direction_footer,foot)
     rail,rv=box("rail",True,(1,6,1,6),3)
-    o.tool_rail=side_scroll(rail,60,"toolRail")
-    body.addWidget(o.tool_rail)
     o.nav_buttons={}
     o.nav_group=QButtonGroup(o)
     for i,name,ic in [(2,"智能","detailFace"),(0,"肤质","skin"),(5,"五官","features"),(1,"头发","hair"),
@@ -527,9 +551,6 @@ def build(o):
         b.setToolTip(name+"调整")
         b.setCheckable(True)
         b.setIcon(icon(ic,"#A9ADB6",22,"#ACBCFF"))
-        b.setIconSize(QSize(21,21))
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        b.setFixedSize(48,49)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.clicked.connect(lambda _,index=i:o.tabs.setCurrentIndex(index))
         o.nav_group.addButton(b,i)
@@ -545,12 +566,13 @@ def build(o):
         b.setObjectName("rail")
         b.setText(text)
         b.setIcon(icon(glyph))
-        b.setIconSize(QSize(20,20))
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        b.setFixedSize(48,46)
+        b.setToolTip(text)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.clicked.connect(fn)
         rv.addWidget(b,0,Qt.AlignmentFlag.AlignHCenter)
     rv.addStretch()
+    o.tool_rail=ToolRail(rail)
+    body.addWidget(o.tool_rail)
     o.recipe_open_button=button("打开配方",o.open_recipe_dialog)
     o.recipe_open_button.setParent(o)
     o.recipe_open_button.hide()

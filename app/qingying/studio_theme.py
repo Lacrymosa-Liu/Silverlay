@@ -82,7 +82,7 @@ QWidget#sidebar QFrame#card QWidget {background:#202125;}
 QFrame#line, QWidget#sidebar QFrame#line {background:#323439; border:none;}
 QFrame#sideCard {background:#232529; border:1px solid #323438;border-radius:6px;}
 QWidget#rail {background:#17181b; border-left:1px solid #2d2e32; border-right:0;}
-QToolButton#rail {font-size:12px; border-radius:5px; padding:2px; color:#b6b9c2;}
+QToolButton#rail {font-size:12px; border:0; border-radius:5px; padding:1px; color:#b6b9c2;}
 QToolButton#rail:hover {background:#292b30;}
 QToolButton#rail:checked {background:#2C334A;color:#B2BFFF; font-weight:600;}
 QWidget#canvasbar,QWidget#stripbar {background:#1b1c1f;border-bottom:1px solid #2c2e33;}

@@ -908,8 +908,18 @@ def test_short_work_area_keeps_photos_controls_and_scroll_targets_accessible(stu
         fully_visible(w.smart_film_strength)
         assert panel.horizontalScrollBar().maximum() == 0
         click(w.dir_actions["full"])
+        # Returning from History used to leave the film and portrait tools offscreen.
         w.tool_rail.ensureWidgetVisible(history, 0, 2)
-        fully_visible(history)
+        assert not w.tool_rail.verticalScrollBar().maximum()
+        assert len(w.tool_rail.buttons) == 11
+        for tool in w.tool_rail.buttons:
+            fully_visible(tool)
+            assert tool.height() >= 28 and tool.text()
+            if short:
+                assert tool.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+                assert tool.width() >= tool.iconSize().width()+tool.fontMetrics().horizontalAdvance(tool.text())+5
+            else:
+                assert tool.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
         w.tabs.setCurrentIndex(3)
         w.tabs.setCurrentIndex(2)
         QTest.qWait(30)

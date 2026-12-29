@@ -164,8 +164,6 @@ class Commands:
             self._queue_directions()
         if self.card_lists["film"].isVisible():
             self.card_lists["film"].reflow()
-        for b in self.nav_buttons.values():
-            b.setFixedHeight(47 if event.size().height()<780 else 53)
 
     def _fit_short_window(self,short):
         if getattr(self,"_short_window",False)==short:
