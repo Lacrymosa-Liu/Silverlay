@@ -82,9 +82,11 @@ def _zones(doc, faces):
     skin = np.zeros((h, w), bool)
     for face in faces:
         skin |= portrait.make_skin_mask((h, w), face, precise=True) > .7
+    # The bundled model often saturates near 234/255, including on a
+    # clearly empty wall. Do not score only the overshoots at edges.
     return (w, h), dict(skin=skin & (stack[..., 3] >= 200),
-                        hair=stack[..., 1] >= 240, backdrop=stack[..., 0] >= 240,
-                        accessory=stack[..., 5] >= 240, clothing=stack[..., 4] >= 240)
+                        hair=stack[..., 1] >= 210, backdrop=stack[..., 0] >= 210,
+                        accessory=stack[..., 5] >= 210, clothing=stack[..., 4] >= 210)
 
 
 def _stats(source, result, zones):

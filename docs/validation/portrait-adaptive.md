@@ -44,7 +44,9 @@ are also accepted. In groups the application's per-person assignments apply.
 Zone diagnostics sample a common unedited semantic grid. They report mean
 absolute 8-bit RGB difference and count pixels with any channel changing by
 more than two. The skin region intersects the precise mesh with face confidence
-of at least 200/255. Other regions require 240/255. Missing zones have no
+of at least 200/255. Other regions require 210/255. Earlier runs used 240/255, which excluded
+large smooth areas where the confidence saturates near 234/255. Compare only
+runs made with matching thresholds. Missing zones have no
 confident support. These are model-dependent diagnostics. Inspect real edges,
 lighting, texture, expression and identity separately. The `surface` case may
 still include local features and face-to-neck tone matching.
@@ -153,3 +155,25 @@ paths. Keep the new argument optional, leave manual-only strokes alone,
 compose hand-painted protection after all fields, retain the fold bound,
 and keep the historical sampler for legacy recipes. Compare the same
 sampler with and without the constraint. No UI, hair or recipe changes.
+
+### Development baseline, measured in the canvas projector
+
+At the source revision, 150 development images at a maximum edge of 1500 px
+gave 162 detections on 145 images. Shape was measured in isolation. Count
+a main face as moving when its 95th percentile displacement exceeds 0.025 px.
+Only 82 met this test for Commercial at 74 and 98. There were 125 for
+Natural at 74. Shape suppression can be appropriate for poor poses and
+occlusions. These counts alone cannot measure quality.
+
+|Commercial 74 route|Moving primary faces|Median eye width|Median nose width|Median jaw width|
+|---|---:|---:|---:|---:|
+|Masculine|31|+0.65%|−0.53%|−0.73%|
+|Neutral|10|+0.33%|−0.08%|−0.02%|
+|Feminine|41|+2.52%|−0.57%|−1.34%|
+
+Routes are product settings, not demographic labels. Of the 82, 66 had
+under 1% change in nose width and 38 under 1% change in eye width. Two
+masculine looks reduced jaw width by more than 6%. The Natural setting
+produced over 6% jaw change and over 4% mouth change on 36 main faces
+each. This motivates recalibration of automatic geometry independently
+from the surface settings.
