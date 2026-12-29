@@ -1,0 +1,75 @@
+# Colour comparison on photographs
+
+Run from the repository root in the Linux test environment in [BUILD.md](../../../docs/BUILD.md).
+Use a separate local folder for the licensed input files in [sources.csv](sources.csv).
+The register records credit, source page, terms, exact rendition and SHA-256.
+The published JPEGs may already have been graded. They are **not** camera originals.
+The two RAFs share a city view and the two CR3s show the same garden. Treat those
+as two scenes, including a high ISO variant, not four independent subjects.
+
+The tool does not download anything. The photos, project files and rendered
+comparisons stay outside Git. The source licenses apply separately from the
+code. These are internal engineering checks, with no claim of model releases or
+permission for promotional use. To test a different collection, use a private
+copy of the roster with the matching hashes. Never commit a private register.
+
+Split by photographer before tuning. Use the 22 development photographs and
+four RAW files for iteration. Keep the 17 remaining photographs out of tuning.
+Inspect both full frames and matched crops. The face and background samples
+are high-confidence regions of the bundled model. They may include other
+features or miss small or occluded faces. No inference of identity or ethnicity
+is needed. Do not interpret the measurements as a rating of beauty or quality.
+
+```bash
+export QINGYING_GPU=0 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+python app/tests/color/matrix.py ../input ../base-dev --app ../base/app
+python app/tests/color/matrix.py ../input ../base-raw --app ../base/app --split raw
+python app/tests/color/matrix.py ../input ../new-dev --sets balance adaptive film reference
+python app/tests/color/matrix.py ../input ../new-raw --split raw --sets balance adaptive film reference
+python app/tests/color/matrix.py ../input ../new-holdout --split holdout --sets balance adaptive film reference
+python app/tests/color/matrix.py ../input ../full --native --edge 8192 --ids w1 --sets balance adaptive
+```
+
+Use a clean checkout of the comparison revision at `../base`. The default path
+decodes full pixels, then prepares the same 1100 px linear-light preview for
+every rendering. The optional `--native` path calls the full-resolution PNG
+exporter and applies the requested edge only after rendering. Both reopen each
+tagged sRGB PNG. Filter strength defaults to the desktop's 80%. Film uses
+its exact six canonical recipes. All style runs use the same unedited exposure,
+no portrait treatment, no LUT and no extra grading. The separate balance column
+uses intent `balance`, strength 85, with local and detail processing disabled.
+Full RGB pixel hashes include all three channels at 8 bits. Other metrics use a
+regular stride, typically 3 px at the default size. Clipped means any channel is
+255. Crushed means all channels are 0. Lab differences are Euclidean CIE76 on
+encoded sRGB input converted with OpenCV. Original hashes are checked twice.
+
+## Baseline at b899d9a
+
+Linux x86-64, Python 3.12.14, pinned packages from requirements-check.txt,
+including MediaPipe 1.2.3, bundled native CPU pixels built with GCC. This
+cloud host also needed the matching Debian 13 libgles2 1.7.0-1+b2 runtime
+in an isolated directory. 466 selected tests and 9 subtests passed, including
+all 132 film tables, six preset exports, Qt thumbnail tests and stdio MCP.
+The 26 development and RAW inputs produced 364 frames at the default edge.
+
+- In c4 (car interior), sampled three-channel black rose from 0.14% to
+  37.06% after balance. In h2 (dark suit) it went from 26.15% to 54.60%.
+  The contrast increase erased visible low-key detail.
+- On j2 (orange light against blue), sampled single-or-multiple channel
+  clipping rose from 0.11% to 7.54%. White or grey balance alone does not
+  describe the headroom in a strongly lit red channel.
+- On w1 (warm window) the old bright warm filter pushed skin further orange.
+  On d2 (white clothing and foliage) the film outputs retained a much more
+  restrained separation. Preserve the shipped film and legacy filter renders.
+
+## Integration boundaries
+
+The existing filter catalog supplies the desktop cards, thumbnails, recipe
+validation and MCP list. Additional adaptive directions can use this path
+without editing UI or adding a recipe field. Only the filter call in the
+renderer's colour pass needs source context for the existing semantic
+probabilities and cancellation. Keep analysis changes confined to the
+`balance` light proposal. Other portrait intents also consume the original
+white-balance estimate for local decisions and should remain independent.
+Any new style identifiers require this revision or later to load. No
+migration of old saved recipes or presets is needed.

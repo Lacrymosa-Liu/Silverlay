@@ -1,0 +1,140 @@
+"""Local, opt-in Silverlay colour checks on licensed photos. See README.md."""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[3]
+REFERENCE = ("fresh_mint", "fresh_sunshine", "retro_amber", "cinema_teal",
+             "japanese_cream", "cinema_steel")
+Y = np.array([.2126, .7152, .0722], np.float32)
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sources", type=Path, help="Local directory matching sources.csv")
+    parser.add_argument("out", type=Path, help="New directory outside the source tree")
+    parser.add_argument("--app", type=Path, default=ROOT / "app", help="App checkout to import")
+    parser.add_argument("--split", choices=("dev", "holdout", "raw"), default="dev")
+    parser.add_argument("--ids", nargs="+", help="Optional subset within split")
+    parser.add_argument("--sets", nargs="+", choices=("film", "reference", "balance", "adaptive"),
+                        default=["balance", "film", "reference"])
+    parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
+    parser.add_argument("--edge", type=int, default=1100)
+    parser.add_argument("--native", action="store_true", help="Render full pixels before export resizing")
+    args = parser.parse_args()
+    if args.edge < 32:
+        parser.error("--edge must be at least 32")
+    if any(args.out.resolve().is_relative_to(p.resolve()) for p in (ROOT, args.app.parent)):
+        parser.error("Keep private photos and comparison outputs outside the checkout")
+    return args
+
+
+def recipes(args, doc):
+    from qingying import analysis, film_presets, styles
+    yield "base", {}
+    if "balance" in args.sets:
+        yield "balance", analysis.analyze_document(doc, intent="balance", strength=85,
+            include_face=False, include_detail=False, include_scene=False, include_hair=False)["patch"]
+    if "film" in args.sets:
+        for row in film_presets.catalog():
+            yield row["id"], row["parameters"]
+    keys = list(REFERENCE) if "reference" in args.sets else []
+    if "adaptive" in args.sets:
+        adaptive = [key for key in styles.FILTER_STYLES if key.startswith("auto_")]
+        if len(adaptive) < 6:
+            raise ValueError("This checkout does not have the automatic styles")
+        keys.extend(adaptive)
+    for key in keys:
+        yield key, {"filter_style": key, "filter_amount": args.amount}
+
+
+def samples(rgb):
+    # Match each before/after pixel. A fixed stride keeps the report affordable.
+    stride = max(1, max(rgb.shape[:2]) // 360)
+    return np.ascontiguousarray(rgb[::stride, ::stride], dtype=np.float32) / 255
+
+
+def metrics(base, image, regions):
+    lab = cv2.cvtColor(image, cv2.COLOR_RGB2Lab)
+    source = cv2.cvtColor(base, cv2.COLOR_RGB2Lab)
+    delta = np.linalg.norm(lab - source, axis=-1)
+    y = image @ Y
+    result = dict(mean_rgb_255=float(np.abs(image - base).mean() * 255),
+                  y=np.percentile(y, [1, 10, 50, 90, 99]).tolist(),
+                  clipped=float((image.max(axis=-1) == 1).mean()),
+                  crushed=float((image.max(axis=-1) == 0).mean()))
+    for key, mask in regions.items():
+        if mask.sum() >= 100:
+            result[key] = dict(pixels=int(mask.sum()), de76=np.percentile(delta[mask], [50, 95]).tolist(),
+                               lab_delta=np.median((lab - source)[mask], axis=0).tolist())
+    return result
+
+
+def compare(args, source):
+    from qingying import engine, segmentation
+    path = args.sources / source["file"]
+    if engine.hash_file(path) != source["sha256"]:
+        raise ValueError(f"Unexpected source digest for {source['id']}")
+    folder = args.out / source["id"]
+    folder.mkdir()
+    full = engine.load_document(path)
+    doc = full if args.native else engine.prepare_preview(full, args.edge)
+    results, frames = {}, {}
+    for name, params in recipes(args, doc):
+        target = folder / (name + ".png")
+        if args.native:
+            engine.export_document(doc, params, target, max_edge=args.edge, profile="srgb", depth=8)
+        else:
+            pixels = engine.render(doc, params)
+            Image.fromarray(np.rint(pixels * 255).astype(np.uint8)).save(
+                target, icc_profile=engine.SRGB_ICC, compress_level=2)
+        with Image.open(target) as im:
+            if not im.info.get("icc_profile"):
+                raise ValueError(f"No output profile on {target}")
+            rgb = np.asarray(im.convert("RGB"))
+        frame = frames[name] = samples(rgb)
+        if name == "base":
+            stack, _ = segmentation._semantic(full)
+            # Measurements only, never used as ground truth for identity or complexion.
+            mask = cv2.resize(stack, frame.shape[1::-1], interpolation=cv2.INTER_LINEAR)
+            regions = {"face": mask[..., 3] > 220, "background": mask[..., 0] > 235}
+        results[name] = dict(patch=params, pixels_sha256=hashlib.sha256(rgb).hexdigest(),
+                             **metrics(frames["base"], frame, regions))
+    if engine.hash_file(path) != source["sha256"]:
+        raise ValueError("Source changed")
+    pairs = {f"{a}/{b}": float(255 * np.abs(frames[a] - frames[b]).mean())
+             for a, b in itertools.combinations(frames, 2)}
+    report = dict(id=source["id"], sha256=source["sha256"], split=source["split"],
+                  size=list(im.size), native=args.native, profile="sRGB", depth=8, results=results,
+                  pair_mean_rgb_255=pairs)
+    (folder / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False), "utf8")
+    print(source["id"], len(results), "frames", flush=True)
+
+
+def main():
+    args = arguments()
+    os.environ.update(QINGYING_GPU="0", QINGYING_FILM_BACKEND="cpu")
+    sys.path.insert(0, str(args.app.resolve()))
+    with Path(__file__).with_name("sources.csv").open(encoding="utf8", newline="") as stream:
+        rows = [row for row in csv.DictReader(stream) if row["split"] == args.split
+                and (not args.ids or row["id"] in args.ids)]
+    if not rows or (args.ids and set(args.ids) != {row["id"] for row in rows}):
+        raise ValueError("Unknown or empty selection")
+    args.out.mkdir(parents=True)
+    for row in rows:
+        compare(args, row)
+
+
+if __name__ == "__main__":
+    main()
