@@ -152,7 +152,7 @@ def run(app, window, source, destination):
                 edit=control.number.lineEdit()
                 check("visible_numeric_field_"+key,edit.width()>15 and bool(edit.text()))
         window.grab().save(str(target/"interface.png"))
-        # Card generation has its own final stage; normal editing never waits for 26 items.
+        # Card generation has its own final stage after interactive editing.
         window.nav_buttons[2].click();window.tabs.widget(2).verticalScrollBar().setValue(0)
         window.change_direction_tab("full")
         app.processEvents()
@@ -166,13 +166,21 @@ def run(app, window, source, destination):
         window.change_direction_tab("classic")
         app.processEvents();window._refresh_style_thumbnails()
         started=time.monotonic()
+        # Film cards have an independent queue. Match every portrait and
+        # digital filter to its request before waiting for the actual images.
+        classic=[window.card_lists[kind] for kind in ("portrait","filter")]
+        expected={(kind, cards.item(i).data(Qt.ItemDataRole.UserRole))
+                  for kind,cards in zip(("portrait","filter"),classic) for i in range(cards.count())}
+        check("classic_thumbnail_requests",all(cards.count() for cards in classic)
+              and len(expected)==sum(cards.count() for cards in classic)==len(window.thumbnail_requests)
+              and expected=={r[:2] for r in window.thumbnail_requests})
         def cards_ready():
             return sum(cards.item(i).data(Qt.ItemDataRole.UserRole+1) is not None
-                       for cards in window.card_lists.values() for i in range(cards.count()))
-        while cards_ready()!=26:
+                       for cards in classic for i in range(cards.count()))
+        while cards_ready()!=len(expected):
             app.processEvents();time.sleep(.01)
             if time.monotonic()-started>60:raise TimeoutError("Automatic style card generation did not finish")
-        check("automatic_26_full_frame_thumbnails",cards_ready()==26 and len(window.thumbnail_requests)==26)
+        check("automatic_full_frame_thumbnails",cards_ready()==len(expected) and not window.thumbnail_errors)
         check("thumbnail_render_does_not_lock_controls",not window.locked() and window.sidebar.isEnabled())
         check("thumbnail_images_fit_original_aspect",all(abs(image.width()/image.height()-window.doc.width/window.doc.height)<.01
               for key,image in window.thumbnail_cache.items() if key in {request[2] for request in window.thumbnail_requests}))
