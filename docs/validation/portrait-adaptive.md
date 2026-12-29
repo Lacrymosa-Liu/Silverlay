@@ -471,3 +471,21 @@ per-person direction by falling back to the mesh meter on an unlocated map.
 Still check the mesh for contradictory evidence and keep the rendering
 and feature guards. Both failures passed on repeat. The 24-image comparison
 above predates that last fallback.
+
+### Signed detail control
+
+Version 3 of the native texture pass took a square root after clamping
+negative slider values to zero. On seven development images at up to
+1500 px, `skin_texture=-75` and zero gave identical RGB samples across
+the frame before this correction. Negative amounts now attenuate only
+current luminance detail aligned with source detail. The zero and positive
+branches retain the prior response in this change.
+
+With v3 and skin guard 97, the median fine-band ratio on these seven at
+−75 / 0 / +35 / +75 was 0.758 / 1 / 1.119 / 1.257. The corresponding
+middle-band ratios were 0.972 / 1 / 1.016 / 1.036. The bands use the
+native correction radius (0.22% of face width, minimum 0.58 px) and
+eight times that radius, with flat skin selected on the initial image.
+The high setting also accentuated noise in a dark source. Tests in
+`test_skin_frequency.py` cover both slider directions via the renderer,
+zero, broad exposure and exact protection of erased pixels.

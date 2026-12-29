@@ -238,12 +238,18 @@ def native_skin_texture(source, edited, texture, face, amount, checkpoint):
     red=ramp(a_delta-.50*np.maximum(b_delta,0.),1.65,5.5)
     # Strong point pigmentation and large residuals are not pore contrast.
     chroma=ramp(np.sqrt(a_delta*a_delta+b_delta*b_delta),3.7,12.)
-    strength=float(np.sqrt(max(0.,float(amount)*.01)))
-    desired=src_fine*(1.+.85*strength)
-    difference=np.clip(desired-dst_fine,-3.4,3.4)
-    # Restore only the same signed photographed detail. In particular do
-    # not sharpen unrelated interpolation pixels or create halos.
-    agree=(src_fine*difference)>0.
+    strength=float(np.sqrt(abs(float(amount))*.01))
+    if amount < 0.:
+        # Attenuate only the fine band still present after spot repair.
+        # Subtracting the source residual could invert a corrected blemish.
+        difference=-.82*strength*np.clip(dst_fine,-4.,4.)
+        agree=(src_fine*dst_fine)>0.
+    else:
+        desired=src_fine*(1.+.85*strength)
+        difference=np.clip(desired-dst_fine,-3.4,3.4)
+        # Restore only the same signed photographed detail. In particular do
+        # not sharpen unrelated interpolation pixels or create halos.
+        agree=(src_fine*difference)>0.
     visibility=ramp(np.abs(src_fine),.18,.72)*(1.-ramp(np.abs(src_fine),3.4,8.2))
     light=ramp(L,11.,28.)*(1.-ramp(L,82.,98.))
     weight=mask*visibility*light*(1.-red)*(1.-.80*chroma)
