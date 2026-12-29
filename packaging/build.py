@@ -19,7 +19,7 @@ import unicodedata
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.7.1-beta.1"
+VERSION = "0.8.0-beta.1"
 PREFIX = f"Silverlay-{VERSION}"
 FIXED_TIME = (2026, 12, 27, 0, 0, 0)
 INFO = "SILVERLAY-BUILD.json"

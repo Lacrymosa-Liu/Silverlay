@@ -9,7 +9,7 @@ if /I "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto setup
 echo Silverlay needs Windows x64. 1>&2
 goto failed
 :setup
-echo Silverlay 0.7.1 Beta 1 - Windows x64
+echo Silverlay 0.8.0 Beta 1 - Windows x64
 echo First install checks the SHA-256 of all runtime downloads. No admin rights needed.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
  ";" ^

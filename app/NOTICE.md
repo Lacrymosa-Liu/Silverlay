@@ -1,4 +1,4 @@
-# Silverlay 0.7.1 Beta 1
+# Silverlay 0.8.0 Beta 1
 
 Modified by Silverlay contributors on 2026-12-27. The application continues the Qingying source under [GPL-3.0-or-later](LICENSE.txt). The [repository notices](../THIRD_PARTY_NOTICES.md) list the six local model assets, independent data licenses, font, native toolchain and runtime dependencies. The [change record](../CHANGELOG.md) and [build instructions](../docs/BUILD.md) accompany this copy.
 
