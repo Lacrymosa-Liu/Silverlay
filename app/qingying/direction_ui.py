@@ -1007,8 +1007,10 @@ class Directions:
         shape=self.form_id
         palette=self.auto_makeup.currentData() or "defined"
         intent=self.auto_intent.currentData()
-        options={k:w.isChecked() and w.isEnabled() for k,w in self.auto_checks.items()}
-        if tab=="full" and self.just_person.isChecked() and self.just_person.isEnabled():
+        # A preview can finish while export has temporarily disabled the
+        # inspector. Only the local settings determine the applied recipe.
+        options={k:w.isChecked() and w.isEnabledTo(self.auto_group) for k,w in self.auto_checks.items()}
+        if tab=="full" and self.just_person.isChecked() and self.just_person.isEnabledTo(self.controls_row):
             options.update(include_face=True,include_light=False,include_scene=False,include_detail=False,include_hair=False)
         if tab!="full":
             intent="cover"
@@ -1028,7 +1030,7 @@ class Directions:
                 look="per_photo"
         options.update(intent=intent,look=look,face_preset=shape,makeup=palette,subject=self._subject(),
                        strength=self.balanced_strength.number.value() if tab=="full" else 100.,
-                       shape=self.auto_shape.number.value() if self.auto_shape.isEnabled() else 0.,
+                       shape=self.auto_shape.number.value() if self.auto_shape.isEnabledTo(self.direction_footer) else 0.,
                        makeup_strength=self.auto_paint.number.value(),
                        scope="outline" if tab=="shape" and self.outline_only.isChecked() else tab)
         return options
@@ -1335,7 +1337,11 @@ class Directions:
         self.enlarge.setEnabled(ready==6)
         self._update_selection()
         if ready+failed<6:
-            self.dir_status.setText(NAMES[self.direction_tab]+f"    {ready} / 6")
+            # Keep the recommendation, applied or mixed state legible as
+            # the other previews load, including on short toolbars.
+            progress=self.dir_status.text()+f"    {ready} / 6"
+            if self.dir_status.fontMetrics().horizontalAdvance(progress)<=self.dir_status.contentsRect().width():
+                self.dir_status.setText(progress)
         elif failed and not ready and not self._dir_guard:
             self.dir_status.setText("预览不可用")
             self.dir_description.setText(next(iter(self._dir_errors.values()))[:64])

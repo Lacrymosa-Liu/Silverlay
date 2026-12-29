@@ -392,6 +392,39 @@ def test_analysis_does_not_advertise_a_fallback_look_before_the_first_result(stu
     assert not any(t.isChecked() for t in w.tiles) and w.history_index == 0
 
 
+def test_portrait_preview_finishing_during_export_preserves_the_applied_selection(studio, tmp_path):
+    from threading import Event
+
+    w = studio
+    source = tmp_path / "portrait.png"
+    portrait_fixture(source)
+    w.open_paths([str(source)])
+    settle(w)
+    if w.analysis_error:
+        pytest.skip("Local face model unavailable: " + w.analysis_error)
+    click(w.collections["women"])
+    tile = w.tiles[2]
+    click(tile)
+    settle(w)
+    assert tile.isChecked() and w._auto_current()
+    applied = w._choices()
+    assert applied == w._last_auto[4] and applied["shape"] > 0 and applied["include_face"]
+    edited = w.signature()
+    release = Event()
+    w.queue_job("export", lambda: release.wait(5), lambda _: None, "正在导出")
+    try:
+        assert w.locked() and not w.sidebar.isEnabled()
+        # A thumbnail job and the delivery worker can finish in either order.
+        w._apply_direction_cache()
+        assert tile.isChecked() and w._choices() == applied
+        assert "已应用" in w.dir_status.text()
+    finally:
+        release.set()
+        settle(w)
+    assert tile.isChecked() and w.signature() == edited and w.history_index == 1
+    assert w.balanced_button.text() == "分项微调"
+
+
 def test_browsing_another_style_collection_and_inspecting_a_guarded_setting_never_edits(studio, tmp_path):
     w = studio
     source = tmp_path / "portrait.png"
