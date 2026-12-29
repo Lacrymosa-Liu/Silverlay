@@ -406,6 +406,53 @@ def _follow(active, evidence, masks, size, rgb, gray):
             yield tail
 
 
+def _shield_glints(rgb, gray, material, paths, size):
+    """Keep small metal links intact where a strand crosses them.
+
+    Segmentation often labels a fine necklace as skin. Require a cluster
+    of near-neutral specular peaks next to a substantial dark flank. The
+    narrow sharpening halo of a backlit hair is not enough. Taper the
+    accepted runs near the link, without losing the far side of the hair.
+    """
+    nearby = [p.points for p in paths if p.material in (_BODY, _CLOTH)]
+    if not nearby:
+        return
+    n = int(np.clip(round(.012*size), 4, 10))
+    low = np.min([q.min(0) for q in nearby], axis=0)
+    high = np.max([q.max(0) for q in nearby], axis=0)
+    left, top = np.maximum(0, np.floor(low-11*n)).astype(int)
+    right, bottom = np.ceil(high+11*n+1).astype(int)
+    box = np.s_[top:bottom, left:right]
+    tone, labels = gray[box], material[box]
+    field = (4*n+1,)*2
+    level = cv2.boxFilter(tone, -1, field)
+    bright = (tone > 174.) & (tone > level+33.) & ((labels == _BODY) | (labels == _CLOTH))
+    if not bright.any():
+        return
+    glint = cv2.morphologyEx(tone, cv2.MORPH_TOPHAT, np.ones((9, 9), np.uint8))
+    broad = cv2.blur(tone, (3, 3))
+    shadow = cv2.boxFilter(np.uint8((tone < level-43.) & (broad < level-24.)),
+                           cv2.CV_32F, (2*n+1,)*2)
+    bright &= (glint > 44.) & (shadow > .07)
+    y, x = np.nonzero(bright)
+    if not len(y):
+        return
+    bright[y, x] &= np.ptp(rgb[box][y, x], axis=1) < .17
+    count = cv2.boxFilter(bright.astype(np.uint8), cv2.CV_32F, field, normalize=False,
+                          borderType=cv2.BORDER_CONSTANT)
+    links = bright & (count >= 5)
+    if not links.any():
+        return
+    distance = cv2.distanceTransform(np.uint8(~links), cv2.DIST_L2, 5)/n
+    # Exclude links on the common source grid for all output sizes, both
+    # from the ink and the donor set. Fade whole transverse sections.
+    labels[distance < 1.8] = 0
+    for path in paths:
+        if path.material in (_BODY, _CLOTH):
+            x, y = np.rint(path.points).astype(int).T
+            path.strength[:] *= view.smooth((distance[y-top, x-left]-2.)/1.45)
+
+
 def _measure(source, face, others):
     fr = view.frame(source, face, extent=(-1.14, -.76, 1.14, 2.18), limit=2240, minwidth=135)
     if not fr:
@@ -483,6 +530,7 @@ def _measure(source, face, others):
         corridor = np.zeros_like(material)
         cv2.polylines(corridor, [q], False, 1, math.ceil(path.radius*5.))
         material[(material == _TEMPLE) & (corridor > 0)] = _FACE
+    _shield_glints(rgb, gray, material, active, fr.unit)
     material.flags.writeable = False
     return fr, material, active, count
 
