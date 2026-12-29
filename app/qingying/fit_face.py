@@ -46,7 +46,11 @@ def _warp(positions,fields,width,height):
                 continue
             d=np.sqrt((u/f.radii[0])**2+(v/f.radii[1])**2)
             t=np.clip((d-f.inner)/(1.-f.inner),0.,1.)
-            weight=(1.-t*t*(3.-2.*t))*edge
+            border=edge
+            if f.edge_feather>margin:
+                r=np.clip(np.minimum(ex,ey)/f.edge_feather,0.,1.)
+                border=r*r*(3.-2.*r)
+            weight=(1.-t*t*(3.-2.*t))*border
             if f.side:
                 t=np.clip(.5+f.side*u/max(2.,f.radii[0]*.175),0.,1.)
                 weight*=t*t*(3.-2.*t)

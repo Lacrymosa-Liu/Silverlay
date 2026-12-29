@@ -98,3 +98,32 @@ def test_smile_and_lip_controls_clear_the_nasal_base(key, span, sign):
     assert sign * delta[span] > 5.
     for other in ("eyes", "lid", "spacing", "nose", "nose_length", "jaw"):
         assert abs(delta[other]) < .1
+
+
+@pytest.mark.parametrize("angle", [0., -.33, .29])
+@pytest.mark.parametrize("key,target,threshold", [
+    ("face_width", "upper", 5.),
+    ("cheekbone_width", "cheek", 2.5),
+    ("face_length", "height", 1.5),
+])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_endpoints_change_proportions_without_resizing_the_features(angle, key, target, threshold, sign):
+    face = _face(angle)
+    normal, _ = _project(face, {key: sign * 46})
+    strong, _ = _project(face, {key: sign * 81})
+    assert 0 < sign * normal[target] < sign * strong[target]
+    assert sign * strong[target] > threshold
+    for span in ("eyes", "lid", "spacing", "nose", "nose_length", "lip", "mouth"):
+        assert abs(strong[span]) < .15
+
+
+@pytest.mark.parametrize("key", ["face_width", "face_slim"])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_viewer_side_head_width_does_not_duplicate_the_opposite_operator(key, side):
+    face = _face(.2)
+    both, _ = _project(face, {key: 72})
+    one, _ = _project(face, {key + "_" + side: 72})
+    assert abs(both["upper"]) > 4.
+    assert 2 * one["upper"] == pytest.approx(both["upper"], abs=.1)
+    for span in ("eyes", "lid", "spacing", "nose", "mouth", "lip"):
+        assert abs(one[span]) < .15

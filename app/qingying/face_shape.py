@@ -70,7 +70,7 @@ def detail_fields(face, values, width: int, height: int):
             if not any(amounts.values()):
                 continue
             parts = _face_fields(face, {**blank, **amounts}, width, height)
-            if group[0].startswith("eye_") or group[0] == "jaw_width":
+            if group[0].startswith("eye_") or group[0] in ("jaw_width", "face_width"):
                 fields.append(parts[i])
             else:
                 fields.extend(replace(part, side=sign) for part in parts)
@@ -98,6 +98,12 @@ def detail_fields(face, values, width: int, height: int):
         ):
             value = v(key)
             if value:
+                if key == "cheekbone_width":
+                    inner = (33, 98) if i == 0 else (263, 327)
+                    gap = min(sign * float((pts[ids[i]] - pts[j]) @ horiz) for j in inner)
+                    rx = np.clip(gap / fw, .11, rx)
+                    room = np.clip((gap / fw - .03) / .10, 0., 1.)
+                    value *= room * room * (3 - 2 * room)
                 shift(pts[ids[i]], (fw * rx, fh * ry), horiz * (sign * value * fw * amount))
 
         outer, inner = ((33, 133), (263, 362))[i]

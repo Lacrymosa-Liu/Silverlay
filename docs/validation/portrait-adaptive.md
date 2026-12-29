@@ -247,3 +247,36 @@ At high settings the rail example retained the full 2.253 and 1.858 px
 of inverse alar movement through the safety check. The corresponding
 door values were 2.115 and 2.084 px. Both image sets were exported and
 inspected at native size. The focused tests passed 364 cases.
+
+### Remaining automatic and master-control coupling
+
+At +85 the historical full-face horizontal scale also changed mouth width
+by about 8.5% and nasal width by about 8.5%. Full-face vertical scale
+changed lip height and nose length by about 12.75%. The next changes
+target the existing width, length, cheek and per-side operators. The
+shared parameter defaults and ranges stay the same. Live shape and
+commercial proposals should fit the observed mesh once, preserving the
+zero setting and region-specific occlusion stops. The Natural surface
+pass must not replace that fit with a second stack of slimming controls.
+
+### Independent head dimensions and cheekbones
+
+Width and slimming now translate the two sides with clearance from the
+outer canthus, nostril and smile. The cheekbone field retreats on a
+foreshortened side. Length uses the brow-to-hairline and lip-to-chin
+intervals. Its border feather scales with the maximum local shift. This
+also fixes a cropped-mesh regression where 46 and 81 gave identical
+results through the legacy fold limiter. The same feather is used by
+the point estimator and both samplers.
+
+For eight development portraits at 900 px long edge, +85 produced median
+changes of +3.15% at the upper face, +3.80% in face height and +2.83% at
+the cheekbones. The largest absolute change in eye width or aperture,
+inner eye separation, nostril width, nose length, smile width or lip
+thickness was 0.085% over the four nonzero positions of all three
+controls. This uses the actual inverse map, including source guidance.
+Inspection included a turned head and hair against both cheeks. The
+initial comparison also found two minor reversals in head width near the
+upper end, up to 0.31 percentage points. Investigate that interaction
+separately from the location of these fields. The focused tests passed
+386 cases.

@@ -37,6 +37,9 @@ class _Field:
     side: int = 0
     # Optional half-plane taper below a pose subject's jawline.
     head_limit: tuple[float, float, float, float] | None = None
+    # Wide contour translations can still have full weight at a crop edge.
+    # Reserve space for their whole slider range before the fold check.
+    edge_feather: float = 0.
 
 
 def _number(value: Any, low: float, high: float, label: str) -> float:
@@ -86,19 +89,32 @@ def _face_fields(face: dict | None, values: dict[str, float], width: int, height
     center = ((lo + hi) * .5) @ axes
     fields: list[_Field] = []
 
-    def add(center_at, radii, kind, field_values, inner=.55):
+    def add(center_at, radii, kind, field_values, inner=.55, edge_feather=0.):
         fields.append(_Field(np.asarray(center_at, dtype=np.float32), axes,
                              (max(2.0, float(radii[0])), max(2.0, float(radii[1]))),
-                             kind, field_values, inner))
+                             kind, field_values, inner, edge_feather=edge_feather))
 
     if values["face_length"]:
-        add(center,(face_width*.75,face_height*.72),"scale",(1,1+values["face_length"]*.0015),.65)
-    # Positive width widens; slimming narrows. Limits are forward scaling goals
-    # in the inner region, with smooth attenuation near the support boundary.
+        # Move the upper and lower ends, leaving the eyelid aperture,
+        # bridge and lip thickness out of this proportional change.
+        for sign, tip, neighbors in ((-1, 10, (105, 334)), (1, 152, (17,))):
+            gap = min(sign * float((points[tip] - points[i]) @ vertical) for i in neighbors)
+            radius = np.clip(gap, face_height * .115, face_height * .21)
+            amount = min(face_height * .054, radius * .24) * values["face_length"] * .01
+            add(points[tip], (face_width * .58, radius), "translate",
+                tuple(vertical * (sign * amount)), .37, edge_feather=radius * .65)
     if values["face_width"] or values["face_slim"]:
+        # Keep the original master range but move the sides of the head.
+        # Uniform scaling would also narrow the eyes, nose and smile.
         scale = (1 + values["face_width"] * .001) * (1 - values["face_slim"] * .0008)
-        scale = float(np.clip(scale, .82, 1.12))
-        add(center, (face_width * .72, face_height * .66), "scale", (scale, 1), .68)
+        amount = (float(np.clip(scale, .82, 1.12)) - 1.) * .5 * face_width
+        for sign, inner in ((-1, (33, 98, 61)), (1, (263, 327, 291))):
+            side = center + horizontal * (sign * .52 * face_width) + vertical * (.036 * face_height)
+            gap = min(sign * float((side - points[i]) @ horizontal) for i in inner)
+            radius = np.clip(gap, face_width * .13, face_width * .255)
+            room = np.clip((gap / face_width - .04) / .12, 0., 1.)
+            shift = horizontal * (sign * amount * room * room * (3 - 2 * room))
+            add(side, (radius, face_height * .57), "translate", tuple(shift), .40, edge_feather=face_width * .15)
     if values["jaw_width"]:
         # Push each angle locally. Scaling an ellipse over the lower face
         # changes mouth and nose widths just as much as the jaw itself.
@@ -274,8 +290,9 @@ def _apply_geometry_legacy(rgb_display: np.ndarray, face: dict | None, params: d
         transition = np.clip((radius - field.inner) / (1 - field.inner), 0, 1)
         weight = 1 - transition * transition * (3 - 2 * transition)
         # Exactly zero on the image border; smoothly fade nearby movement.
-        edge_x = np.minimum(xs, width - 1 - xs).astype(np.float32) / edge_width
-        edge_y = np.minimum(ys, height - 1 - ys).astype(np.float32) / edge_width
+        margin = max(edge_width, field.edge_feather)
+        edge_x = np.minimum(xs, width - 1 - xs).astype(np.float32) / margin
+        edge_y = np.minimum(ys, height - 1 - ys).astype(np.float32) / margin
         edge = np.clip(np.minimum(edge_x, edge_y), 0, 1)
         weight *= edge * edge * (3 - 2 * edge)
         if field.kind == "translate":
@@ -449,8 +466,9 @@ def _add_fields(dx,dy,fields,width,height,*,top=0):
         if field.side:
             side = np.clip(.5 + field.side * lu / max(2., field.radii[0] * .175), 0, 1)
             w *= side * side * (3 - 2 * side)
-        ex=np.minimum(xx,width-1-xx).astype(np.float32)/edge_width
-        ey=np.minimum(yy,height-1-yy).astype(np.float32)/edge_width
+        margin=max(edge_width,field.edge_feather)
+        ex=np.minimum(xx,width-1-xx).astype(np.float32)/margin
+        ey=np.minimum(yy,height-1-yy).astype(np.float32)/margin
         e=np.clip(np.minimum(ex,ey),0,1);w*=e*e*(3-2*e)
         if field.kind=="translate":sx=-float(field.values[0])*w;sy=-float(field.values[1])*w
         else:
