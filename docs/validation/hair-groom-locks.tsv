@@ -1,0 +1,23 @@
+case	target	lock	x	y	width	height
+protected/001	protect	vertical dark lock	712	792	208	140
+protected/002	protect	blue edge light	2903	1375	226	165
+protected/003	protect	long black ends	1459	2051	328	228
+protected/004	protect	curved black silk	970	470	328	228
+protected/005	protect	warm straight side	420	453	395	315
+protected/006	protect	gold side light	948	1153	188	124
+protected/007	protect	grey streaks at roots	777	105	272	151
+protected/009	protect	low light	1640	270	168	112
+protected/010	protect	soft brown edge	416	164	260	172
+protected/011	protect	blue black crown	671	285	211	175
+protected/012	protect	daylight shine	281	100	144	107
+dev18/006	protect	specular bob	401	118	136	86
+dev18/010	protect	tight dark coils	226	119	90	94
+dev18/002	tidy	short loose strands	420	113	248	80
+dev18/001	tidy	short wavy crown	320	44	258	100
+dev18/005	tidy	copper fringe	221	146	233	129
+dev29/004	tidy	mixed curls	1180	280	346	220
+dev29/005	tidy	brown rear lock	2352	2342	380	288
+dev29/007	tidy	dark rear lock	2532	2367	316	416
+challenge8/001	tidy	silver crossing	2116	1197	200	280
+challenge8/004	tidy	backlit turn	1046	1660	172	252
+challenge8/006	tidy	updo	642	238	236	112

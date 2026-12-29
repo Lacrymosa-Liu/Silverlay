@@ -488,3 +488,55 @@ The hair suite passed 296 tests. Four rotated, slightly curved, coloured
 fixtures check both sides of the occlusion at 0.68–3.1 face scale, including
 the half-dose and a bound on neighbouring luminance echoes. Another test
 checks a supported colour stripe and protects the donors across a mask gap.
+
+### Negative controls for straight hair and original illumination
+
+Use the **protected** files in manifest order. Eight files extend the set.
+Four repeat earlier tests. This is a development set, including dark straight
+hair at several angles, coloured stage and daylight reflections, grey
+streaks, warm brown and very low contrast hair. The salon comparison in
+008 is a rear view with no detectable face. Record the rejection separately.
+006 is an MPO that the editor could not load directly. The manifest hash
+is for frame zero, EXIF transposed, converted to RGB and saved as PNG with
+its ICC profile by Pillow. Do not count either failure as an unchanged edit.
+
+From app/, supply ordered licensed files outside the checkout.
+
+```sh
+python -m tests.hair_groom_matrix --edge 0 --record-rejections --looks silk50,silk \
+    --out ../../protect-native /path/to/ordered/photos/*
+python -m tests.hair_groom_locks ../../protect-native
+```
+
+Use the same two commands with the eight earlier solo files and challenge8.
+The 22 marked rectangles in hair-groom-locks.tsv use post-import original
+coordinates (x, y, width, height). An additional local TSV can include a
+source_sha256 column to match a different set by file hash. All measurements
+compare the exact same pixels to their own zero setting. The original image
+alone determines gradient axes, supported positions and strong edges.
+
+* **fibre** and **along** are RMS ratios of signed derivatives of the L*
+  detail above a 1.25 px Gaussian base. Project across and along the source
+  fibres respectively. The paired cosine correlations catch a phase shift
+  even if the total energy is unchanged.
+* **edge** measures the strongest 15% of the original cross-lock gradients
+  at sigma 2 px. **bright_links** is Dice overlap of horizontal and vertical
+  bright neighbour pairs at sigma 5 px with the original 75th percentile
+  as a fixed threshold. It measures spatial changes to bright areas,
+  including diffuse light. It cannot identify specular material by itself.
+* **dL** and **abs_dL** are mean signed and absolute changes on each crop.
+  Missing or flat data return NA. A perfect identity has no grooming benefit.
+  Review the actual full frames, 1:1 crops and transverse marks separately.
+
+Medians over the same 11 detected protected portraits at original size:
+
+| Silk | Fibre / correlation | Along / correlation | Edge | Bright links | Mean absolute ΔL* |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8729ae6 at 50 | .943 / .987 | .760 / .974 | 1.081 | .982 | .489 |
+| 8729ae6 at 100 | .905 / .944 | .573 / .827 | 1.167 | .960 | .994 |
+| 9ff7d49 at 50 | .964 / .987 | .827 / .963 | 1.108 | .939 | .810 |
+| 9ff7d49 at 100 | .941 / .947 | .701 / .862 | 1.238 | .893 | 1.633 |
+
+In 9ff7d49, the bright lines in 001 and 010 became too even, 005 lost
+fine grain and 009 showed excess edge contrast. The isolated crossing
+gains above do not justify those changes to already aligned hair.
