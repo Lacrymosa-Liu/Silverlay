@@ -1180,3 +1180,97 @@ runs are retained as failures in the private log.
 ```sh
 python -m pytest -q tests/test_single_eye_fit.py tests/test_clipped_portrait.py tests/test_personal_fit.py tests/test_visible_portrait.py tests/test_portrait_targets.py tests/test_group_portraits.py
 ```
+
+### Desktop verification of the inspector fix at d41c958
+
+The opt-in entry probe now supports `--all-people`. It selects the group
+after applying the treatment and checks the saved face list. It records
+the displacement, preview and full-size crops per detected person.
+The GUI and session schema are unchanged.
+
+With the ordinary Linux offscreen Qt controls and exported sRGB PNGs,
+DO05 (adaptive, 5 people), SH13 (f_soft, 3) and BQ23 (adaptive, 3)
+completed original, 25, 74, 98 and manual nose −70 including undo/redo.
+Canvas vs direct preview maximum RGB error was 0 across 15 states.
+Normal stdio replays matched decoded desktop output for all three.
+The largest sampled canvas vs preview proportion discrepancy was 0.007
+percentage points. These three originals fit the preview without downsampling.
+Only ten of eleven people had nonzero displacement. The small BQ23 face
+behind sunglasses was present in the recipe but received zero geometry.
+JC21 completed original and low, then stopped during normal export.
+These results predate the two surface changes below.
+
+```sh
+python -m tests.portrait_entry_probe MANIFEST OUTPUT do05 --split dev --portrait-only --subject adaptive --all-people --manual --rpc normal
+```
+
+### Keep clipped reflections above the surrounding skin
+
+Version 3 with precision skin edits now rolls off the combined Lab change
+on darkened, bright, near-neutral skin before local makeup and final tone.
+This avoids a grey spot when evenness and shine stack. The shoulder stays
+active at zero shine when evenness is enabled so turning up the shine
+control does not brighten the reflection at low strengths. No reconstruction
+of detail lost to clipping is implied. Versions 1 and 2 retain their paths.
+
+On the AM21 full-size 2448 × 3264 surface-only PNG, the fixed 280 × 152
+nose crop had 3,411 source pixels with L* ≥ 96 and chroma < 12. Their
+median L* was 98.83 on input, 89.45 previously and 96.02 with the fix.
+Median L* from the inner core to the adjacent outer rim now decreases
+from 96.97 to 91.55. The crop's L* < 80 pixels were unchanged from the
+previous export. This is an isolated surface comparison, not a new blind
+score. Six of seven scheduled full-size files completed before closeout.
+The highlight, skin quality, skin frequency, portrait finish and selected
+reflection regression tests passed (51 tests).
+
+### Preserve local patterns during spot repair
+
+For v3 faces with freckle protection enabled, count nearby distinct
+compact marks once each. Reduce repair of weak repeated candidates after
+selecting colour donors. Retained marks cannot become new donors for
+adjacent corrections. Isolated and locally prominent marks retain priority.
+The existing freckle control remains continuous and zero bypasses this step.
+
+Replayed 19 development inputs captured at the repair stage from native
+renders. On AQ04 the low-amplitude skin band retained 95.3% of source
+magnitude (85.9% previously). On AQ08 the five strongest red sample sites
+retained the previous mean correction to three decimals. These are
+intermediate measurements. The corresponding fresh full-export run was
+stopped at closeout before its first completed case. The four focused
+pattern checks passed. The two new test files passed together on the
+combined tree (9 tests).
+
+```sh
+python -m pytest -q tests/test_portrait_highlights.py tests/test_portrait_pigment.py
+```
+
+### Private Beta 1 handoff and recovery
+
+Work stopped on request, without a new test round. The last code tree is
+`94179b115e83bdc5566969bc87029a9174a76ec4`. This closing documentation
+commit changes no product files. The branch starts at
+`b899d9abd5ae024f27b568a0deecf615eace9135`. The pre-surface product
+checkpoint is `d41c95841e89417f3d54b986e737b7d062260ef7`.
+For inspection use a separate worktree at the desired SHA. Do not reset
+the integration branch. To isolate the last fixes, the highlight change
+is `e0c14c6a4f4d9757ae8f76e9fea6e72e356e594d` and the pattern fix is
+`94179b115e83bdc5566969bc87029a9174a76ec4`.
+
+At closeout the earlier 7d49972 development run had exported 121 of 150
+full-resolution originals and 118 had visual notes. The 40 author-separated
+blind originals remain sealed. No claim of full blind acceptance or of
+a complete integrated desktop rerun. Existing review books refer to
+57223c6 and 7d49972. The private sources and comparison assets are
+excluded from Git. The original user-reported pink-hair file was not
+available. AM21 is an independent substitute.
+
+Known gaps include missed profiles and heavy occlusions, no movement on
+the small sunglasses face in BQ23, occasional over-even skin or stronger
+liner on already polished portraits, and residual background motion near
+hair or beard boundaries (GA14, GA27). No validation on Windows or GPU.
+Two thumbnail callback tests also failed on the original baseline.
+If work resumes, use the private manifests and only complete entries
+with result.json. Keep the original run and version separate from the
+final code tree. First unfinished checks are the combined surface export,
+JC21 from normal onwards and the remaining native reviews. No blind
+originals should be used for tuning.

@@ -196,6 +196,41 @@ def _reflective_studs(lab, nearby, span):
     return broad_blur(cv2.dilate(reflected, kernel), max(.55, span*.003))
 
 
+def _repeated_marks(confidence, dark_seed, red_seed, contrast, redness, span, guard):
+    """Spare repeated low-contrast marks but repair local outliers.
+
+    Each connected candidate gets one vote, independent of its pixel area
+    and of how many detectors found it. Compare the peak contrast of the
+    whole candidate to its neighbours before expanding the repair matte.
+    This avoids an untreated rim around a genuinely distinct mark.
+    """
+    union = np.uint8(np.maximum(dark_seed, red_seed))
+    n, labels, _, centers = cv2.connectedComponentsWithStats(union, connectivity=8)
+    if n <= 5:
+        return False
+    ids = np.nonzero(union)
+    peaks = np.zeros((n, 2), np.float32)
+    np.maximum.at(peaks[:, 0], labels[ids], contrast[ids])
+    np.maximum.at(peaks[:, 1], labels[ids], redness[ids])
+    # Accumulate the count and two sums at the candidate centres.
+    u, v = np.rint(centers[1:]).astype(np.int32).T
+    votes = np.zeros((*contrast.shape, 3), np.float32)
+    np.add.at(votes, (v, u), np.column_stack((np.ones(n-1), peaks[1:])))
+    side = 2 * max(5, round(.085*span)) + 1
+    local = cv2.boxFilter(votes, -1, (side, side), normalize=False,
+                          borderType=cv2.BORDER_CONSTANT)[v, u]
+    count = local[:, 0] - 1.
+    mean = (local[:, 1:] - peaks[1:]) / np.maximum(1., count[:, None])
+    shade, red = peaks[1:].T
+    standout = np.maximum.reduce((ramp(shade, 5., 9.), ramp(red, 3.5, 5.5),
+                                   ramp(shade-mean[:, 0], 2., 5.), ramp(red-mean[:, 1], 1.5, 4.)))
+    reduction = .91 * guard * ramp(count, 3., 14.) * (1. - standout)
+    if not np.any(reduction):
+        return False
+    confidence[ids] *= 1. - reduction[labels[ids] - 1]
+    return True
+
+
 def repair_spots(rgb, mask, face, params, *, tone=None, matte=None, recovered=None):
     """Independent dark/red candidates with common master, one local repair.
 
@@ -256,8 +291,10 @@ def repair_spots(rgb, mask, face, params, *, tone=None, matte=None, recovered=No
         coverage = np.minimum(1., skin + 1.58 * isolated * allowed)
     radius = max(1, round(span * .00255))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
-    cover = cv2.dilate(confidence, kernel)
-    cover = broad_blur(cover, max(.6, span * .00185))
+    def expand():
+        return broad_blur(cv2.dilate(confidence, kernel), max(.6, span * .00185))
+
+    cover = expand()
     donor_weight = skin * (1. - ramp(cover / max(.001, float(confidence.max())), .1, .55))
     reference, support = _donor(lab, donor_weight, max(1.5, .014 * span))
     difference = reference - lab
@@ -265,9 +302,14 @@ def repair_spots(rgb, mask, face, params, *, tone=None, matte=None, recovered=No
     keep = .74 - .55 * ramp(np.abs(difference[...,0]), 3., 12.)
     difference[..., 0] += np.clip(lum - fine, -4., 4.) * keep
     np.clip(difference, [-25., -17., -16.], [25., 17., 16.], out=difference)
+    freckles = params.get("freckle_guard", 0.)*.01
+    # Protect the pattern only after computing donors. Keeping a dark mark
+    # must not make it a colour source for a real correction next to it.
+    if (face and freckles and params.get("skin_algorithm_version", 2) == 3
+            and _repeated_marks(confidence, dark_seed, red_seed, contrast, red, span, freckles)):
+        cover = expand()
     cover = cover * (1. + .54 * (1. - cover))
     mix = cover * coverage * ramp(support, .07, .31)
-    freckles = params.get("freckle_guard", 0.)*.01
     if freckles and face and np.count_nonzero(dark_seed) > .003*span**2:
         # The texture guard knows individual dark marks. On a face with a
         # broad cluster of small pigment spots, also reduce the chance that
