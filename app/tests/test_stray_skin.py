@@ -137,6 +137,44 @@ def test_only_connected_garment_tips_are_eligible(monkeypatch):
     assert stray_skin.apply(doc, image, face, 100) is image
 
 
+@pytest.mark.parametrize("part", ["forehead", "neck"])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_short_neighbour_needs_an_independent_matched_anchor(monkeypatch, part, sign):
+    _, face, primary, clean, core, stack = _scene(monkeypatch, part, sign)
+    y, x = np.indices(core.shape, np.float32)
+    if part == "forehead":
+        t = y-101.
+        across = x-390.-12.*np.sin(t/30.)
+    else:
+        t = x-249.
+        across = y-559.-.45*t-7.*np.sin(t/41.)
+    short = (t >= 9.) & (t < 33.)
+
+    def hair(offset):
+        return short*np.exp(-.5*((across-offset)/.79)**2)
+
+    near, remote = hair(11.), hair(56.)
+    small = (near > .58) & (t > 14.) & (t < 27.)
+    assert small.sum() > 10
+
+    def render(image):
+        doc = engine.Document('', engine.srgb_to_linear(image))
+        return stray_skin.apply(doc, image, face, 100)
+
+    image = primary-sign*.06*(near+remote)[..., None]
+    repaired = render(image)
+    assert abs(repaired[small]-clean[small]).mean() < .007
+    np.testing.assert_array_equal(repaired[remote > .6], image[remote > .6])
+    alone = clean-sign*.06*near[..., None]
+    np.testing.assert_array_equal(render(alone), alone)
+    opposite = primary+sign*.06*near[..., None]
+    np.testing.assert_array_equal(render(opposite)[small], opposite[small])
+    stack[(across > 6.) & (across < 8.)] = [0, 0, 0, 0, 0, 255]
+    guarded = render(image)
+    np.testing.assert_array_equal(guarded[small], image[small])
+    assert abs(guarded[core]-image[core]).mean() > .03
+
+
 def test_strength_projection_and_cancellation(monkeypatch):
     doc, face, image, _, _, _ = _scene(monkeypatch)
     doc.source_hash = 'a'*64

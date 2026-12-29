@@ -11,7 +11,7 @@ import math
 import cv2
 import numpy as np
 
-from . import hair_masks, hair_view as view, stray_lines, stray_restore
+from . import hair_masks, hair_view as view, stray_detail, stray_lines, stray_restore
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
@@ -170,8 +170,48 @@ def _candidate(line, masks, size, rgb, gray):
                 (line.sigma > 1.35 and line.signal < 4.5) or
                 (line.sign > 0 and (length < .11 or near > .034))):
             return
-    radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))
-    step = max(3.8, radius+1.)
+    return _stroke(line, material, size, rgb, kind, anchored)
+
+
+def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
+    """Use local agreement in place of length only for close, thin neighbours."""
+    material, _, yy, dist = masks
+    y, x = np.rint(line.points).astype(int).T[::-1]
+    if not np.all(material[y, x] == kind):
+        return
+    v = yy[y, x]
+    length = len(v)*pixel/size
+    near = float(dist[y, x].min())
+    vertical = abs(v[5:]-v[:-5]).sum()/(5*length)
+    if line.skew > max(3., .5*line.contrast) or line.variation > max(2.4, .24*line.contrast):
+        return
+    if kind == _CLOTH:
+        root = min(dist[y[0], x[0]], dist[y[-1], x[-1]])
+        if (length < .03 or root > .05 or vertical < .5 or line.grain > 2.6
+                or line.signal < 2.6 or line.contrast < 7.
+                or distance*pixel > .034*size
+                or (line.sign > 0 and (line.signal < 4. or length < .085))):
+            return
+    elif kind == _BODY:
+        if (length < .032 or near > .12 or line.signal < 2.5 or line.sigma > 1.4
+                or line.contrast < 5.1 or (vertical < .45 and line.signal < 4.)
+                or (distance > .75*len(v) and (line.sigma > 1.05 or line.skew > .4*line.contrast))):
+            return
+    elif v.mean() < .05:
+        if (length < .025 or near > .15 or line.signal < 2. or line.sigma > 1.14
+                or vertical < .55 or distance*pixel > .045*size
+                or _within_fringe(gray, line, size)):
+            return
+    elif (length < .038 or near > .16 or v.mean() < .145 or line.signal < 2.
+          or line.sigma > 1.18 or vertical < .47):
+        return
+    return _stroke(line, material, size, rgb, kind, True, pixel)
+
+
+def _stroke(line, material, size, rgb, kind, anchored, pixel=1.):
+    q, contrast = line.points, line.contrast
+    radius = float(np.clip(2.7*line.sigma+.40+1.2*line.halo, 2.1, 6.))*pixel
+    step = max(3.8*pixel, radius+pixel)
     limit = np.array(material.shape[::-1])-1
     left = np.clip(np.rint(q+step*line.normal).astype(int), 0, limit)
     right = np.clip(np.rint(q-step*line.normal).astype(int), 0, limit)
@@ -188,7 +228,7 @@ def _candidate(line, masks, size, rgb, gray):
     # inside the same material. Never use the coarse segmentation as ink.
     trust = cv2.GaussianBlur(line.reliable.astype(np.float32)[:, None], (1, 17), 3.).ravel()
     distance = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])
-    fade = view.smooth((distance+1.)/max(4., min(.15*len(q), .017*size)))
+    fade = view.smooth((distance+1.)/max(4., min(.15*len(q), .017*size/pixel)))
     weight = (fade*banks*(.83+.17*trust)).astype(np.float32)
     return _Path(q, weight, radius, line.sign, kind, anchored)
 
@@ -273,7 +313,7 @@ def _measure(source, face, others):
         return
     rgb = fr.photo(source)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
-    paths = []
+    paths, anchors = [], []
     domain = (material > 0) & (material != _POSSIBLE_BODY)
     for xy, sign in stray_lines.trace(gray, domain, max(31., fr.unit*.05)):
         profile = stray_lines.profile(gray, xy, sign)
@@ -281,9 +321,20 @@ def _measure(source, face, others):
             path = _candidate(profile, masks, fr.unit, rgb, gray)
             if path is not None:
                 paths.append(path)
+                if path.anchored:
+                    anchors.append((profile, path.material))
     active, count = _connect(paths, material, gray, fr.unit)
     if not active:
         return
+    extra = []
+    for kind, line, pixel, distance in stray_detail.companions(source, fr, material, anchors, gray):
+        path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
+        if path is not None:
+            extra.append(path)
+    if extra:
+        distinct = tuple(stray_detail.distinct(extra, material.shape))
+        active += distinct
+        count += len(distinct)
     material.flags.writeable = False
     return fr, material, active, count
 
