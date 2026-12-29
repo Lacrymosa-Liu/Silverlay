@@ -458,7 +458,8 @@ of the flash portrait, grey beard and blue window light visually.
 
 ## Single-frame RAW portraits
 
-The mobile, daylight and mobile_check records are from Samuel W. Hasinoff
+The mobile, daylight, mobile_check, shade and shade_check files are from
+Samuel W. Hasinoff
 et al., [HDR+ burst photography dataset](https://hdrplusdata.org/dataset.html),
 20171106 curated subset. The source files are separately licensed
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
@@ -874,3 +875,29 @@ three formats and three cube frames, was 55 ms versus 43 ms before this
 fallback (five calls after warm-up, single-threaded OpenCV, cloud CPU,
 other checks running). The metering, RAW balance, adaptive grade and film
 exposure suites passed 212 tests.
+
+### Additional daylight and shadow controls
+
+    python app/tests/color/matrix.py ../input ../day-shade --split shade --sets balance adaptive stack
+
+Nine further single DNG frames cover reflected sky on glass, a sunset
+street, people under patchy light, a cave entrance, a blue bottle in front
+of a portrait, shallow water, sunglasses under cloud, a red doorway and
+sunlit sculptures. The six remaining DNGs in `shade_check` have burst
+prefixes (47L8, 6G7M and c1b1) absent from development. 6G7M is also in
+`mobile_check`. A prefix does not establish photographer identity.
+
+Reviewed 135 frames with the 7330b24 renderer. In the backlit hp095
+portrait, the high-confidence face sample averaged L* 27.0 originally,
+33.9 with Balance, 30.7 with Documentary, 34.7 with Studio and 38.5 with
+Balance, detail and Studio. The hp058 group remains unevenly lit, and the
+blue bottle in hp090 is in sharper focus than the person. A warm cast
+in the shadow of hp095 coexists with a cool sky. Assuming all outdoor
+shadows require warming would also affect the rock and red doorway.
+
+For the preceding white balance change, also matched 11 camera files
+between 06cd218 and 7330b24 with `--sets balance adaptive stack` (1955,
+3582, hp001, hp049, hp109, all cube and formats cases). The 66 standalone
+directions matched exactly. Checking all 1100 px output samples with
+`audit.py BEFORE AFTER --same adaptive --endpoints balance balance_detail balance_auto_cinema balance_auto_studio`
+found no new white or black endpoints at 7330b24 in those four treatments.
