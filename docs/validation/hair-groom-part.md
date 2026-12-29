@@ -687,3 +687,32 @@ six curl portraits still look similar at thumbnail scale. The path search
 also costs time at export. Of six signed synthetic crossings on curved
 hair, four failed on 76903c4. All six pass with the path vote, including
 the separate end checks. The hair suite passed 314 tests on CPU.
+
+### A shaded part next to a brighter lock
+
+Ran the 24-file `hair_part_variants` command above with clipping, JPEG
+re-encoding and mirroring. Changed paths were inspected at 1:1. 80 of
+144 renders were accepted before this change, 89 after. All previously
+accepted placements were retained.
+
+* **018** lost the first rows of its short crown ridge under JPEG 88.
+  A compact opening still needs a strong crest and separate flanks.
+  The new centroid (522, 139) is on the short part.
+* **021** now finds the warm bend in all six inputs. The four new
+  centres are within x 381–382 and y 155–156 after undoing the mirror.
+  A quadratic fit checks the bend without changing the transfer path.
+* **023** goes from one to five detections. The retry isolates the
+  exposed lower segment beneath a dark accessory. The 1.11× version
+  remains uncertain. Both sides of the original are almost black.
+  Inspect at maximum strength for loss of detail.
+* **019** is a broad thinning forehead. A discarded colour-only retry
+  marked it in all six cases. The accepted version checks for light
+  rising together across the whole area. All six and the separate
+  **thin** set stayed unchanged. **024** had a chain of bright glints.
+  The old internal fit on the mirror passed but the crop guard blocked
+  it. The profile check now rejects the fit itself.
+
+The hair tests passed 325 cases. Five of the first nine new arc,
+glint and short-crest cases failed with 995a24d. The remaining pair
+isolates the check for simultaneous brightening in the candidate and
+both donor bands.

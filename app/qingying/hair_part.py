@@ -151,7 +151,15 @@ def _separated(gray, x, y, *, minimum=.12):
     rows = np.arange(y[0], y[-1] + 1)
     cols = np.rint(np.interp(rows, y, x)).astype(int)
     centre = gray[rows[:, None], cols[:, None] + np.arange(-5, 6)].mean(axis=1)
-    return bool(np.percentile(centre, 5) > .50 * np.median(centre))
+    # A row of alternating specular beads can follow an otherwise
+    # plausible path. Check curvature in the along-part light profile,
+    # including the skipped rows and allowing a steady light gradient.
+    median = np.median(centre)
+    if len(centre) >= 9:
+        steps = centre[:-4] - 2. * centre[2:-2] + centre[4:]
+        if np.mean(abs(steps)) > .085 * (median + 8.):
+            return False
+    return bool(np.percentile(centre, 5) > .50 * median)
 
 
 def _validate(x, y, peak, gray, warm, red, sem):
@@ -368,7 +376,7 @@ def _crown_path(gray, warm, red, sem, ridge):
     paths = []
     for i in range(1,n):
         a,b,w,h,area = stats[i]
-        if h < 25 or h > 97 or w > 65 or area < 70:
+        if h < 21 or h > 97 or w > 65 or area < 70:
             continue
         ys, xs = [], []
         for row in range(b,b+h):
@@ -376,7 +384,7 @@ def _crown_path(gray, warm, red, sem, ridge):
             if weights.max() < .22:
                 continue
             ys.append(row); xs.append(int(np.argmax(weights)))
-        if len(ys)<25 or len(ys)<.73*h:
+        if len(ys) < 21 or len(ys) < .73 * h:
             continue
         yy=np.asarray(ys); xx=np.asarray(xs)
         if float(np.median(yy[:8]-top[xx[:8]])) > 55 or top[xx[0]] < 12:
@@ -398,7 +406,10 @@ def _crown_path(gray, warm, red, sem, ridge):
             continue
         if np.std(np.diff(xx.astype(np.float32))) > 5.:
             continue
-        if np.mean(gray[yy,xx]-np.maximum(l[yy,xx],r[yy,xx])>9.) < .65:
+        bright = np.mean(gray[yy,xx] - np.maximum(l[yy,xx], r[yy,xx]) > 9.)
+        # A compact, high-confidence crest can lose its first rows to
+        # compression. Keep the minimum evidence for shorter candidates.
+        if bright < .65 or (len(yy) < 25 and (bright < .90 or area < 9 * h)):
             continue
         if _separated(gray, xx, yy, minimum=.40):
             paths.append((float(score[yy,xx].sum()),xx,yy))
@@ -432,6 +443,25 @@ def _rooted_path(gray, warm, red, sem, ridge):
     path = _path(evidence[::2], sem[..., 1])
     if path is None:
         return
+    found = _rooted_segment(path, gray, warm, red, sem, evidence)
+    if found is not None:
+        return found
+    # A long hot lock can still outrank the true part. Retry only where
+    # several rows support a redder, warm opening matching the forehead.
+    hue_match = (amber * warm + blush * red) / (np.hypot(amber, blush) * np.hypot(warm, red) + .01)
+    support = smooth((hue_match - .92) / .063) * smooth((excess - 2.) / 14.)
+    support *= smooth((red - .20 * warm - .8) / 5.)
+    if np.count_nonzero(np.max(evidence * support, axis=1) > .60) < 42:
+        return
+    evidence *= .40 + .60 * support
+    path = _path(evidence[::2], sem[..., 1])
+    if path is not None and path[2] >= 18.:
+        return _rooted_segment(path, gray, warm, red, sem, evidence, strict_hue=True)
+
+
+def _rooted_segment(path, gray, warm, red, sem, evidence, *, strict_hue=False):
+    """Verify a connected forehead segment and its two donor bands."""
+    yy, xx = np.ogrid[:_H, :_W]
     x, y, peak = path
     # A specular fleck at the skin boundary can be separated from a real
     # division by a lock. Drop that fleck and test the remaining endpoint.
@@ -444,9 +474,28 @@ def _rooted_path(gray, warm, red, sem, ridge):
         # let a disconnected bright lock raise the score of that piece.
         x, y = x[breaks[-1]:], y[breaks[-1]:]
         peak = min(peak, float(np.sum(evidence[y, x] - .26)))
-    if (len(y) < 18 or peak < 8. or not 90 < y[-1] < 267 or abs(x[-1] - _CX) >= 110
-            or np.std(x - np.polyfit(y, x, 1)[0] * y) >= 7.):
+    if strict_hue:
+        near = gray[y[:, None], x[:, None] + np.arange(-5, 6)].mean(axis=1)
+        # Re-evaluate the connected section at the forehead. A dark
+        # lock above it can truncate the available transfer.
+        low = np.flatnonzero(near < .58 * np.median(near))
+        if len(low):
+            start = low[-1] + 1
+            if start > .40 * len(y):
+                return
+            x, y = x[start:], y[start:]
+            peak = min(peak, float(np.sum(evidence[y, x] - .26)))
+    if len(y) < 18 or peak < 8. or not 90 < y[-1] < 267 or abs(x[-1] - _CX) >= 110:
         return
+    scatter = np.std(x - np.polyfit(y, x, 1)[0] * y)
+    if scatter >= 7.:
+        # A long part may have a single turn. Do not substitute the
+        # fitted curve for the actual photographed slit.
+        if len(y) < 32 or scatter >= 11.:
+            return
+        curve = np.polyval(np.polyfit(y, x, 2), y)
+        if np.std(x - curve) >= 4.:
+            return
     # A secondary path needs its own evidence. Reject glints embedded in
     # lighter locks, exposed skin without donors, and disconnected ridges.
     region = ((sem[..., 0] > 155) & (abs(xx - np.median(x)) < 115)
@@ -458,10 +507,11 @@ def _rooted_path(gray, warm, red, sem, ridge):
     if np.mean(sem[rows, cols, 0] > 125) < .90:
         return
     flanks = gray[rows, cols]
-    high = np.maximum(flanks[:, :20].mean(1), flanks[:, 20:].mean(1))
+    left, right = flanks[:, :20].mean(1), flanks[:, 20:].mean(1)
+    high = np.maximum(left, right)
     contrast = gray[y, x] - high
-    if (np.median(high) >= 102. or np.median(contrast) < 10.
-            or np.mean(contrast > np.maximum(6., .11 * gray[y, x])) < .60):
+    strong = np.mean(contrast > np.maximum(6., .11 * gray[y, x]))
+    if np.median(high) >= 102. or np.median(contrast) < 10. or strong < .50:
         return
     root = np.s_[y[-1]:y[-1] + 76, x[-1] - 32:x[-1] + 33]
     skin = sem[root][..., 1] > 165
@@ -479,8 +529,26 @@ def _rooted_path(gray, warm, red, sem, ridge):
     surrounding = np.median(np.hypot(warm[rows, cols], red[rows, cols]))
     if chroma > 1.45 * max(skin_chroma, surrounding):
         return
-    dw, dr = (np.median(v[y, x] - np.median(v[rows, cols], axis=1)) for v in (warm, red))
-    if dw + dr > 4. and dr > .5 and _separated(gray, x, y, minimum=.20):
+    dw, dr = (v[y, x] - np.median(v[rows, cols], axis=1) for v in (warm, red))
+    minimum = .20
+    if scatter >= 7. or strong < .60 or strict_hue:
+        # On a long bend a bright neighbour can exceed the scalp in a
+        # few rows. Require row-wise agreement with the nearby forehead.
+        w, r = warm[y, x], red[y, x]
+        same = (w * ref[1] + r * ref[2]) > .97 * skin_chroma * np.hypot(w, r)
+        if len(y) < 24 or peak < 18. or np.mean(same & (dw + dr > 9.) & (dr > 2.5)) < .90:
+            return
+        minimum = .17
+    if strict_hue:
+        # Darker hair must be present on both flanks. A broad scalp
+        # gradient also gets warmer as the forehead approaches.
+        n = len(y) // 3
+        v = np.stack((left, right, gray[y, x]))
+        trend = np.median(v[:, -n:], axis=1) - np.median(v[:, :n], axis=1)
+        if np.min(trend) > .25 * np.median(v[2]):
+            return
+    dw, dr = np.median(dw), np.median(dr)
+    if dw + dr > 4. and dr > .5 and _separated(gray, x, y, minimum=minimum):
         return x, y
 
 

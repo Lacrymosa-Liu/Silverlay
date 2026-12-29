@@ -136,3 +136,76 @@ def test_transfer_preserves_a_narrow_irregular_core_and_keeps_donors_on_their_si
     assert left[0] > .8 and left[1] < .1
     assert right[1] > .8 and right[0] < .1
     assert np.all(layer.field >= 0.) and layer.field.sum(axis=2).max() < 1.00001
+
+
+def _amber_bend(side, turn, beads=False):
+    """A dark side part next to the strongest light on a glossy lock."""
+    y, x = np.indices((part._H, part._W), np.float32)
+    p = (x - part._CX) * side
+    u = p + 46. - turn * ((y - 150.) / 66.)**2
+    sem = np.zeros((part._H, part._W, 4), np.uint8)
+    sem[(y >= 42) & (y < 218), 0] = 255
+    sem[y >= 218, 1] = 255
+    sem[y < 42, 3] = 255
+    texture = 4. * np.cos(.33 * u + .59 * y * np.sign(u)) + 2. * np.cos(.66 * y + .15 * u)
+    hair = np.float32([43., 38., 37.5])
+    rgb = hair + texture[..., None]
+    root = np.exp(-.5 * (u / 7.)**2) * np.clip((y - 81.) / 12., 0., 1.)
+    rgb += root[..., None] * (np.array([131., 83., 65.]) - hair)
+    rgb += np.exp(-.5 * ((p - 68.) / 7.5)**2)[..., None] * [100., 122., 109.]
+    if beads:
+        rgb += (40. * root * np.sin(y * .66))[..., None]
+    rgb[y >= 218] = [184., 134., 113.]
+    rgb[y < 42] = 90.
+    return np.uint8(np.clip(rgb + .5, 0, 255)), sem
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+@pytest.mark.parametrize("turn", [27., 36.])
+def test_warm_curved_part_keeps_its_forehead_anchor_in_both_directions(side, turn):
+    # A straight-line check can truncate a genuine arc near its crown.
+    layer = part._fit(*_amber_bend(side, turn))
+    assert layer.status == "ok"
+    y, x = np.where(layer.field.sum(2) > .18)
+    y += layer.y
+    x += layer.x
+    assert y.min() < 100 and 200 < y.max() < 218
+    error = (x - part._CX) * side + 46. - turn * ((y - 150.) / 66.)**2
+    assert np.percentile(abs(error), 95) < 19.
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_repeated_glints_on_a_curve_do_not_qualify_as_exposed_scalp(side):
+    assert part._fit(*_amber_bend(side, 30., beads=True)).field is None
+
+
+@pytest.mark.parametrize("extent, expected", [(14, False), (20, True), (27, True)])
+def test_short_crown_ridge_needs_enough_continuous_bright_rows(extent, expected):
+    rgb, sem = _scene("split")
+    rgb[55 + extent:212] = [40, 34, 32]
+    result = part._fit(rgb, sem)
+    assert (result.field is not None) == expected
+    if expected:
+        assert result.y + np.where(result.field.sum(2) > .05)[0].max() < 100
+
+
+@pytest.mark.parametrize("rise, expected", [(8., True), (60., False)])
+def test_colour_retry_requires_independent_lock_shading_beside_the_root(rise, expected):
+    # The same warm central ridge on a broad forehead can win a colour
+    # search. All three bands brighten together when the coverage thins.
+    y, x = np.indices((part._H, part._W), dtype=np.float32)
+    u = x - part._CX - .12 * (y - 152.)
+    sem = np.zeros((part._H, part._W, 4), np.uint8)
+    sem[(y > 48) & (y < 216), 0] = 235
+    sem[y >= 216, 1] = 255
+    base = 39. + rise * np.clip((y - 116.) / 86., 0., 1.)
+    texture = 5. * np.cos(.35 * u + .57 * y * np.sign(u))
+    root = np.exp(-.5 * (u / 10.)**2)
+    gray = base + texture + 30. * root
+    warm, red = .35 * base + 25. * root, .22 * base + 15. * root
+    gray[y >= 216], warm[y >= 216], red[y >= 216] = 180., 93., 58.
+    rows = np.r_[116:198:2]
+    cols = np.rint(part._CX + .12 * (rows - 152.)).astype(int)
+    path = part._rooted_segment((cols, rows, 31.), gray, warm, red, sem, np.ones_like(gray),
+                                strict_hue=True)
+    assert (path is not None) == expected
