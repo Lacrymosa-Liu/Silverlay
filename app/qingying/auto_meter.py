@@ -393,7 +393,7 @@ def _pinpoints(doc, *, chromatic=False):
     return np.array(peaks)
 
 
-def _reserve_highlights(samples, patch, strength, peaks):
+def _reserve_highlights(samples, patch, strength, peaks, *, reduced_raw=False):
     """Check the final editable stack on a small set of measured highlights.
 
     A linear shoulder alone cannot budget for the later display contrast,
@@ -403,6 +403,13 @@ def _reserve_highlights(samples, patch, strength, peaks):
     from . import recipe
     count = min(128, len(samples))
     rows = np.argpartition(samples, -count, axis=0)[-count:].ravel()
+    if reduced_raw and len(peaks):
+        # The editor meters a smaller demosaic. A bright reflection on one
+        # sensel can be diluted even in a 1800 px preview. Try the measured
+        # colours up to a third of a stop brighter, preserving channel ratios.
+        extra_ev = _ramp(peaks.max(), .75, .90) / 3.
+        projected = peaks / np.maximum(peaks.max(axis=1, keepdims=True), 2.**-extra_ev)
+        peaks = np.concatenate((peaks, projected))
     measured = np.concatenate((samples[rows], peaks))
     highlights = engine.Document("", measured[None])
     params = recipe.default_params()
@@ -421,6 +428,8 @@ def _reserve_highlights(samples, patch, strength, peaks):
     # Let a very weak correction approach identity. The square root accounts
     # for the renderer's feathered shoulder at low slider settings.
     high = 60. * math.sqrt(strength)
+    if reduced_raw and not safe(high):
+        high = 85. * math.sqrt(strength)
     for _ in range(7):
         middle = (low + high) * .5
         if safe(middle):
@@ -493,8 +502,10 @@ def balance(doc, strength):
                  blacks=blacks, whites=3. * top_room * s,
                  highlight_rolloff=rolloff * s, vibrance=(7. - 6. * vivid + 4. * fill) * s)
     if s:
-        peaks = (_pinpoints(doc, chromatic=bool(fill))
-                 if fill or linear is not doc.rgb else samples[:0])
+        original = max(doc.metadata.get("original_width", 0), doc.metadata.get("original_height", 0))
+        reduced = bool(doc.metadata.get("raw") and original > max(doc.width, doc.height))
+        peaks = (_pinpoints(doc, chromatic=reduced or bool(fill))
+                 if reduced or fill or linear is not doc.rgb else samples[:0])
         if projected > .84 or peaks.max(initial=0.) * 2. ** (exposure * s) > .64:
-            _reserve_highlights(samples, patch, s, peaks)
+            _reserve_highlights(samples, patch, s, peaks, reduced_raw=reduced)
     return patch, confidence

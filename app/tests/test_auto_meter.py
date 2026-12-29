@@ -446,6 +446,39 @@ def test_fill_protects_coloured_specular_next_to_a_brighter_white(monkeypatch, l
     assert np.max(result[0, -1]) < .999
 
 
+@pytest.mark.parametrize("light", [[.30, .20, .995], [.999, .08, .02], [.99, .91, .96]])
+@pytest.mark.parametrize("strength", [45, 85])
+def test_reduced_raw_reserves_unresolved_colour_and_white_reflections(light, strength):
+    # A subpixel reflection loses energy in the editor preview. The same
+    # RGB sample in a full-resolution source needs no extra reserve.
+    doc = frame(ramp(.06, .41), raw=True)
+    doc.rgb[1, 0] = np.asarray(light) * .86
+    native = engine.Document("", doc.rgb.copy())
+    native.rgb[1, 0] = light
+    measured = balance(doc, strength)["patch"]
+    doc.metadata.update(original_width=4096, original_height=3072, preview_only=True)
+    reduced = balance(doc, strength)["patch"]
+    assert reduced["highlight_rolloff"] > measured["highlight_rolloff"]
+    assert {**measured, "highlight_rolloff": reduced["highlight_rolloff"]} == reduced
+    before, after = (engine.render(native, patch) for patch in (measured, reduced))
+    np.testing.assert_array_equal(after[2:], before[2:])
+    assert .95 < after[1, 0].max() < .995
+    assert after[1, 0].argmax() == np.argmax(light)
+    doc.metadata["raw"] = False
+    assert balance(doc, strength)["patch"] == measured
+
+
+def test_reduced_raw_with_strong_fill_can_protect_a_coloured_peak_beside_white():
+    peaks = np.array([[1., 1., 1.], [.83, .034, .85]], "f4")
+    patch = dict(exposure=.22, shadows=60., highlights=-8., vibrance=9., highlight_rolloff=22.)
+    auto_meter._reserve_highlights(np.full((150, 3), .25, "f4"), patch, .85, peaks, reduced_raw=True)
+    doc = engine.Document("", np.array([[[1., 1., 1.], [.96, .04, .99]]], "f4"))
+    out = engine.render(doc, patch)
+    assert .88 < out[0, 0].min() and .95 < out[0, 1].max() < .998
+    assert out[0, 1].argmax() == 2
+    assert 56. < patch["highlight_rolloff"] < 85.
+
+
 def test_large_raw_balance_reuses_the_desktop_decode_only_on_reduced_inputs(monkeypatch):
     source = frame(ramp(.13, .45, (32, 3650)), raw=True, original_width=3650, original_height=32)
     source.path = "image.dng"

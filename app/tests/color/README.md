@@ -1005,3 +1005,38 @@ On 8d598b2, Balance at 85 with no detail produced 3, 2, 8, 3 and 2 new
 very small highlights or isolated coloured pixels that a resized
 preview can miss. The affected regions include the backlit strands in
 hp102, a noisy edge in hp109, and the distant building in 3115.
+
+For a reduced RAW only, test each measured reflection at up to +1/3
+stop, preserving its channel ratios. The extension rises smoothly from
+zero at a linear peak of 0.75 to a third stop at 0.90. It affects only
+the shoulder, with the larger search bound reserved for strong fill.
+The proposed exposure, WB, shadows, vibrance and contrast stay identical.
+A quarter stop still rounded to 255 on hp102. Relaxing the headroom to
+0.8% also missed hp109 and mp028. This is a finite safety margin, not a
+guarantee that a preview contains every colour of the full demosaic.
+
+Across the 66 RAWs above (936,007,672 native pixels), new peaks fell
+from 18 to 0 at 8 bits and from 15 to 0 at 16 bits. New blacks remained
+zero. The median rolloff change was +1.9 slider points, 13 patches
+stayed identical and the largest change was +14.1 on hp102. The first
+five cases also passed the standalone script against 8d598b2 with
+matching original peak hashes. Inspected native crops at the failures
+and at the brightest areas of 1142, hp091, mp014, hp049 and mp037.
+For the five failures the sampled mean absolute RGB change was at most
+0.18 of an 8-bit level. Every fourth pixel in both axes was measured.
+Below a prior peak of 170 the sampled RGB was unchanged. The bright
+strands, ripples and tree edges are still visible. A featureless blown
+lamp in the source stays featureless. Dedicated tests now pass 227 cases.
+
+Through `interop.py --depth 8 --canvas preview --only base balance`
+on the same five failures, add `balance_auto_studio` to the selection
+on mp026 and hp102. All 12 desktop versus MCP stdio export pairs
+matched exactly, including all five patches from the independent meter
+run. Mean absolute edit drift from the fitted preview to the resized
+native Balance export ranged from 0.135 to 0.739 levels on a 255 scale.
+
+The combination adds detail before the Studio grade. Relative to base
+there were 204 new black and 4 new peak pixels in mp026, and 1 and 2
+in hp102. Replaying the patch with sharpness off or checking Balance
+alone gave 0 and 0 on both. Studio itself added no endpoint to the
+sharpened result. The detail pass is outside this change.
