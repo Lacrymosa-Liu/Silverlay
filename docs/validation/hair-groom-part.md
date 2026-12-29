@@ -816,3 +816,32 @@ decreased mean core error to 4.848 but increased shoulder P97 to 8.356
 and weakened a real curling tip. It was excluded. Four new synthetic
 phase checks on partially visible fibres failed on f9168f9. All 336
 hair tests passed on CPU with this change.
+
+### Native photograph and entry checks on 5054aab
+
+Repeated isolated silk at 0, 50 and 100 on the eight original portraits,
+eight challenge cases, six curl cases and twelve protection cases.
+Two photos appear in both the challenge and protection lists. The face
+detector missed protected/008 again. In the eleven remaining protection
+crops the median signed L* change, fine RMS ratio, fine correlation,
+along-lock derivative ratio, edge ratio and bright-link Dice were
+
+| Silk | ΔL* | Fine | Correlation | Along | Edge | Bright links |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | −0.012 | .980 | .996 | .930 | .992 | .998 |
+| 100 | −0.023 | .964 | .984 | .871 | .985 | .996 |
+
+On curlnative/006, the upper turning strand retained .904 of its
+contrast at 100, up from .830 on 995a24d. Two crossing loops retained
+.191 and .196. The back of dev29/004 still lost some curl contrast
+(.897). Residual contrast on the short loose arc in dev18/002 **rose**
+from .542 to .571. The left and right brown arcs on dev29/005 retained
+.324 and .206 and the diagonal .093. Native crops show less interruption
+there. The full portraits still have limited visible change, especially
+the short blond cut. These figures do not establish a visual pass.
+
+Five separate Linux offscreen desktop checks passed with matching MCP
+previews, recipe reloads, undo/redo and native PNG pixels. They used
+dev18/001 and dev18/002 at silk 100, dev18/006 at silk 50,
+challenge8/004 at silk 100 and protected/011 at part fill 65. The eight
+isolated lustre PNGs matched the 995a24d run byte for byte.
