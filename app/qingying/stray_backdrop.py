@@ -59,16 +59,25 @@ def continues(gray, distance, background, span, points, sign, contrast):
     hit = ((peak-.38*abs(lo-hi) > max(1.42, .14*contrast)) &
            (peak < 2.5*contrast) & (np.minimum(np.minimum(lo, mid), hi) >= 0) &
            clear[height-8:height+9])
-    # Allow two pixels of transverse jitter, with a fixed offset along
-    # each extrapolated ray. Random texture cannot vote at a new offset
-    # every column.
+    # Allow two pixels of transverse jitter along each straight ray.
+    # Random texture cannot vote at a new offset every column.
     votes = cv2.dilate(hit.astype(np.uint8), np.ones((5, 1), np.uint8))
     extent = reach-4
     # Allow a ray to exit the image, but a tiny visible fragment cannot
     # supply evidence for an entire line.
     def support(tip):
         visible = np.count_nonzero(mid[8, tip] >= 0)
-        return votes[:, tip].sum(1).max()/max(.67*extent, visible)
+        rows = votes[:, tip]
+        best = rows.sum(1).max()
+        if len(points) < 60:
+            # A subpixel change at a short tip can move the projected
+            # end several pixels. Test the two neighbouring directions.
+            j = np.arange(extent)
+            shift = np.rint((j-.5*extent)*.024).astype(int)
+            offsets = np.arange(2, 15)[:, None]
+            for positions in (offsets+shift, offsets-shift):
+                best = max(best, rows[positions, j].sum(1).max())
+        return best/max(.67*extent, visible)
 
     persistence = max(support(slice(extent)), support(slice(-extent, None)))
     if persistence > .5:

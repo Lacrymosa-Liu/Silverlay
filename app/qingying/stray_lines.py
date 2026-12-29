@@ -227,6 +227,17 @@ def _join(lines, gray, domain, max_gap):
 
 def trace(gray, domain, min_length):
     """Yield ordered (xy, polarity) in a bounded frame, in 0..255 luma."""
+    for xy, sign, _ in measured_traces(gray, domain, min_length):
+        yield xy, sign
+
+
+def measured_traces(gray, domain, min_length):
+    """Report the largest qualifying length for independent downstream gates.
+
+    A resampled path may contain interpolated gaps. Its length alone cannot
+    qualify it for the longer-curve test. Preserve both original sample
+    count and chord constraints when sharing a graph between two searches.
+    """
     if min(gray.shape) <= 12:
         return
     peaks = _peaks(gray, domain)
@@ -250,13 +261,20 @@ def trace(gray, domain, min_length):
         xy = np.column_stack([np.interp(along, distance, axis) for axis in q.T]).astype(np.float32)
         y, x = np.rint(xy).astype(int).T[::-1]
         if domain[y, x].all():
-            yield xy, float(line[0, 2])
+            supported = min(len(line)/.6, float(chord)/.63, float(distance[-1]))
+            yield xy, float(line[0, 2]), supported
 
 
 def _smooth(vectors, sigma):
     kernel = (1, round(sigma*2.8)*2+1)
     return cv2.GaussianBlur(vectors[:, None], kernel, sigma,
                             borderType=cv2.BORDER_REPLICATE)[:, 0]
+
+
+def normals(xy, sigma):
+    tangent = np.gradient(xy, axis=0)
+    normal = _smooth(np.column_stack((-tangent[:, 1], tangent[:, 0])), sigma)
+    return normal/np.maximum(.1, np.linalg.norm(normal, axis=1, keepdims=True))
 
 
 def _read(image, x, y):
@@ -310,8 +328,7 @@ def profile(gray, xy, sign):
     """
     if len(xy) < 20:
         return
-    normal = _smooth(np.column_stack((-np.gradient(xy[:, 1]), np.gradient(xy[:, 0]))), 4.)
-    normal /= np.maximum(.1, np.linalg.norm(normal, axis=1, keepdims=True))
+    normal = normals(xy, 4.)
     turn = np.linalg.norm(normal[8:] - normal[:-8], axis=1)
     # Tangents at the ends are one-sided. They can rotate quickly at a
     # taper, unlike an abrupt turn in the middle of a proposed path.
@@ -358,8 +375,7 @@ def profiles(gray, xy, sign):
         return
     if len(xy) < 33:
         return
-    normal = _smooth(np.column_stack((-np.gradient(xy[:, 1]), np.gradient(xy[:, 0]))), 4.)
-    normal /= np.maximum(.1, np.linalg.norm(normal, axis=1, keepdims=True))
+    normal = normals(xy, 4.)
     turn = np.linalg.norm(normal[8:] - normal[:-8], axis=1)
     strip = sample(gray, xy, normal, [-6, -4, -2, 0, 2, 4, 6])
     left, right = strip[:, 2::-1], strip[:, 4:]

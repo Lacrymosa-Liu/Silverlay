@@ -14,7 +14,8 @@ import threading
 import cv2
 import numpy as np
 
-from . import hand_masks, model_runtime, segmentation, stray_backdrop, stray_lines, stray_restore
+from . import (hand_masks, model_runtime, segmentation, stray_backdrop,
+               stray_lines, stray_restore, stray_tips)
 from .hairline_auto import _frame
 from .portrait import _OVAL
 
@@ -221,14 +222,18 @@ def _exterior(gray, distance, background, span, scale, line):
         return
     if stray_backdrop.continues(gray, distance, background, span, q, line.sign, he):
         return
+    anchor = curved and near <= max(10., span*.042)+min(.08*span, .18*n)
+    return _pack(line, radius), anchor
+
+
+def _pack(line, radius):
     # Preserve an independent weight for each tip and for short occlusions.
     # Packed columns: x y nx ny contrast radius sign weight.
+    n = len(line.points)
     tip = np.minimum(np.arange(n), np.arange(n)[::-1])
     fade = _ramp(tip+1., 0., min(6., .12*n))
-    values = np.broadcast_to([he, radius, line.sign], (n, 3))
-    points = np.column_stack((q, line.normal, values, fade))
-    anchor = curved and near <= max(10., span*.042)+min(.08*span, .18*n)
-    return points.astype(np.float32), anchor
+    values = np.broadcast_to([line.contrast, radius, line.sign], (n, 3))
+    return np.column_stack((line.points, line.normal, values, fade)).astype(np.float32)
 
 
 def _ridges(gray, domain, distance, background, span, scale, checkpoint):
@@ -239,25 +244,34 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint):
         local = cv2.GaussianBlur(gray, (9, 9), 1.6)
         energy = cv2.blur(abs(gray-local), (15, 15))
         search &= (distance < span*.19) | (energy < 3.)
-    accepted, detached = [], []
+    accepted, detached, tips = [], [], []
     minimum = max(22., min(45., .049*span))
-    for i, (q, sign) in enumerate(stray_lines.trace(gray, search, minimum)):
+    traces = stray_lines.measured_traces(gray, search, 17. if scale == 1 else minimum)
+    for i, (q, sign, supported) in enumerate(traces):
         if not i % 32:
             checkpoint()
-        for line in stray_lines.profiles(gray, q, sign):
-            arc = _exterior(gray, distance, background, span, scale, line)
-            if arc is None:
-                continue
-            points, anchor = arc
-            (accepted if anchor else detached).append(points)
-    if not accepted:
+        covered = False
+        if supported >= minimum:
+            for line in stray_lines.profiles(gray, q, sign):
+                arc = _exterior(gray, distance, background, span, scale, line)
+                if arc is None:
+                    continue
+                points, anchor = arc
+                (accepted if anchor else detached).append(points)
+                covered |= anchor and len(points) > .55*len(q)
+        if scale == 1 and not covered:
+            line = stray_tips.exposed(gray, distance, background, span, q, sign)
+            if line is not None:
+                radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
+                tips.append(_pack(line, radius))
+    if not accepted and not tips:
         return
-    anchors = np.concatenate(accepted)
-    if detached:
+    if detached and accepted:
+        anchors = np.concatenate(accepted)
         reach = np.clip(.04*span, 8., 21.)
         accepted.extend(trace for trace in detached if _connected_tail(trace, anchors, reach))
-        anchors = np.concatenate(accepted)
-    return anchors
+    # Only the original anchors qualify otherwise detached segments.
+    return np.concatenate(accepted+tips)
 
 
 def _best(records):
