@@ -473,6 +473,61 @@ def test_raw_grade_leaves_bright_frames_flat_fields_and_empty_shadows_alone(boun
         assert auto_grade._measure(rgb, None, None, direction, {"raw": True}, doc).lift == 0.
 
 
+@pytest.mark.parametrize("key", ("auto_studio", "auto_documentary"))
+def test_raw_shadow_density_separates_raised_blacks_but_keeps_low_steps_ordered(monkeypatch, key):
+    ramp = np.linspace(.09, .55, 301, dtype="f4")
+    image = np.broadcast_to(ramp[None, :, None], (100, 301, 3)).copy()
+    doc = document(image)
+    doc.metadata.update(raw=True, iso_speed=100)
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    direction = auto_grade.DIRECTIONS[key]
+    settings = parameters(key, 100)
+    before = engine.render(doc, {})
+    scene = auto_grade._measure(before, None, None, direction, doc.metadata, doc)
+    assert scene.density is not None
+    corrected = engine.render(doc, settings)[50]
+    monkeypatch.setitem(auto_grade.DIRECTIONS, key, replace(direction, density=0.))
+    lifted = engine.render(doc, settings)[50]
+    assert corrected[0, 1] < lifted[0, 1] - .003
+    assert corrected[150, 1] > lifted[150, 1] + .003
+    assert np.diff(corrected[:, 1]).min() > 0
+    assert np.ptp(corrected, axis=1).max() < 2e-6
+
+
+def test_shadow_density_is_raw_only_and_keeps_the_capture_anchor_across_edits(monkeypatch):
+    ramp = np.linspace(.09, .55, 301, dtype="f4")
+    image = np.broadcast_to(ramp[None, :, None], (100, 301, 3)).copy()
+    doc = document(image)
+    for key, d in auto_grade.DIRECTIONS.items():
+        assert auto_grade._measure(image, None, None, d, {}, doc).density is None
+        measured = auto_grade._measure(image, None, None, d, {"raw": True}, doc)
+        assert bool(measured.density) == (key in ("auto_studio", "auto_documentary"))
+    d = auto_grade.DIRECTIONS["auto_studio"]
+    doc.metadata["raw"] = True
+    anchors = [auto_grade._measure(engine.render(doc, {"exposure": ev}), None, None,
+                                  d, doc.metadata, doc).density for ev in (-1., 0., 1.)]
+    assert anchors[0] == anchors[1] == anchors[2]
+    monkeypatch.setattr(auto_grade, "_chroma_noise", lambda *args: 1.)
+    assert auto_grade._measure(image, None, None, d, doc.metadata, doc).density is None
+
+
+def test_a_narrow_black_strip_does_not_flip_raw_shadow_density(monkeypatch):
+    monkeypatch.setattr(auto_grade, "_protection", lambda source: None)
+    ramp = np.linspace(.09, .55, 301, dtype="f4")
+    image = np.broadcast_to(ramp[None, :, None], (100, 301, 3)).copy()
+    lines = []
+    # The 4th percentile falls from the beginning of the ramp to black.
+    # Compare successive frames with one extra black row at a time.
+    for rows in range(2, 7):
+        image[:rows] = 0.
+        doc = document(image)
+        doc.metadata["raw"] = True
+        rendered = engine.render(doc, parameters("auto_studio", 100))
+        assert rendered[0].max() == 0.
+        lines.append(rendered[50])
+    assert np.max(np.abs(np.diff(lines, axis=0))) < .015
+
+
 def test_raw_curve_meters_noise_at_the_reference_exposure_and_obeys_user_controls(monkeypatch):
     # A dark capture can cross the noise threshold while the photographer
     # moves the exposure slider. This must not disable the tonal allowance.

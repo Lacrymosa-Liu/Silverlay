@@ -38,6 +38,21 @@ def test_optional_meter_is_continuous_around_a_diffuse_highlight():
     assert np.all(np.diff(estimates) <= 0)
 
 
+@pytest.mark.parametrize("area, light", [(.002, [.99, .04, .014]), (.03, .19), (.5, .19)])
+def test_optional_meter_does_not_jump_when_a_light_crosses_a_rank(area, light):
+    frame = np.full((200, 200, 3), .001, "f4")
+    # A bright patch growing by one pixel on an otherwise dark stage.
+    y, x = np.indices(frame.shape[:2])
+    order = np.argsort(((x - 100) ** 2 + (y - 100) ** 2).ravel())
+    count = round(len(order) * area)
+    frame.reshape(-1, 3)[order[:count - 3]] = light
+    readings = []
+    for point in order[count - 3:count + 4]:
+        frame.reshape(-1, 3)[point] = light
+        readings.append(film_cpu.exposure_ev(frame))
+    assert np.max(np.abs(np.diff(readings))) < .012
+
+
 def test_dark_backdrop_and_a_small_specular_do_not_force_maximum_lift():
     original = np.full((300, 300, 3), .001, "f4")
     original[60:140, 100:165] = [.07, .04, .03]

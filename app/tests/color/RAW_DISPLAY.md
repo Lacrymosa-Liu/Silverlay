@@ -531,3 +531,39 @@ RGB levels on a 255 scale. Both used their own camera for 5000 K.
 6168 and w1 reported the expected skip warning, received the grade
 and matched the look-only output exactly. The preset contained only
 the four look fields plus raw_kelvin when explicitly requested.
+
+### Raised RAW shadows in Studio and Documentary
+
+Against c9611d5, with the editor proxy, 1100 px output, as-shot WB, zero
+input EV, 80% strength and no other edit, the additional curve is limited
+to RAW Studio and Documentary. It reads the bottom 8% of the capture to
+preserve separation above black and reduces the adjustment when the
+measured noise is high. No saved parameter or sync group changes.
+
+Reproduce with matrix.py using --input-ev 0 --edge 1100 --sets adaptive
+balance and the following --split and --ids combinations.
+
+    series       mp014 mp096 mp043 mp057
+    open_shade   mp058 mp026 mp028
+    daylight     hp049 hp009
+    midday       dp087 dp061
+    variety      vp140 vp125 vp003 vp014 vp065
+    community    pr61227 pr62836 pr57266
+
+The 19 original, Balance and four unaffected direction hashes agreed
+for each input. Reopening all 38 Studio and Documentary PNGs showed no
+new black or white endpoints versus their unedited source. Median change
+in the 5th to 95th percentile L* span was +0.879 for Studio and +0.659
+for Documentary. In the 16 measurable face areas, median change in mean
+L* was +0.999 and +0.020 respectively, minimum −0.278 and −0.412.
+The sunset silhouettes in pr62836 remain dark. The image contains no
+reliable support for additional fill.
+
+The grade suite passed 107 tests. Desktop and MCP produced identical
+16-bit RGB in eight exports of mp043 (875 px, Studio 80 with slider
+settings −0.5, 0, +0.3, +0.7, +1.0 and +1.3 EV plus original and
+initial style) and two of dp087 (950 px, both directions at 50).
+When the run was stopped, four of 22 planned native pairs had finished
+(dp124, dp087, hp109, hp102). All 46,629,568 input pixels matched
+before grading. Neither direction introduced a new black or white peak
+at 8 or 16 bits at strength 80. Do not extrapolate to the other 18.
