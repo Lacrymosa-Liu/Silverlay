@@ -196,7 +196,7 @@ def _small_spot_candidates(luminance: np.ndarray, a_channel: np.ndarray,
     return selected * skin
 
 
-def _shine_reduction(lab: np.ndarray, skin: np.ndarray, scale: float, blur=_blur) -> np.ndarray:
+def _shine_reduction(lab: np.ndarray, skin: np.ndarray, scale: float, blur=_blur, *, protected=False) -> np.ndarray:
     """Local specular excess, not a global highlight/face darkening curve.
 
     Estimate diffuse tone from masked neighbours. Work on a low-frequency
@@ -206,7 +206,12 @@ def _shine_reduction(lab: np.ndarray, skin: np.ndarray, scale: float, blur=_blur
     sample=skin>.3
     if not np.any(sample):return np.zeros(skin.shape,np.float32)
     lum=lab[...,0]
-    fine=_blur(lum,max(.55,scale*.003))
+    def surface_blur(a, radius):
+        if protected:
+            from .portrait_precision import skin_blur
+            return skin_blur(a,skin,radius)
+        return _blur(a,radius)
+    fine=surface_blur(lum,max(.55,scale*.003))
     sigma=max(1.,scale*.055)
     support=blur(skin,sigma)
     local=blur(fine*skin,sigma)/np.maximum(support,1e-5)
@@ -220,7 +225,7 @@ def _shine_reduction(lab: np.ndarray, skin: np.ndarray, scale: float, blur=_blur
     local_peak=excess*(.78+.22*desaturation)
     broad_peak=np.maximum(fine-q60-3.,0)*desaturation*.45
     reduction=np.minimum(np.maximum(local_peak,broad_peak),18.)*bright
-    reduction=_blur(reduction,max(.5,scale*.002))
+    reduction=surface_blur(reduction,max(.5,scale*.002))
     reduction[support<.15]=0
     return reduction.astype(np.float32)
 
@@ -362,9 +367,13 @@ def apply_features(rgb_display: np.ndarray, mask: np.ndarray | None,
             changed |= np.abs(step) > 1e-6
         touched |= changed
 
+    protected = params.get("skin_algorithm_version", 2) == 3
+    def surface_blur(a, radius):
+        return precision.skin_blur(a, skin, radius) if protected else _blur(a, radius)
+
     if strengths["skin_uniform"] and np.any(skin):
-        small = _blur(lab[..., 1:], face_scale * 0.006)
-        if enhanced:
+        small = surface_blur(lab[..., 1:], face_scale * 0.006)
+        if enhanced or protected:
             broad, support = precision._donor(small, skin, face_scale * .035)
             broad[support < .12] = small[support < .12]
         else:
@@ -393,9 +402,9 @@ def apply_features(rgb_display: np.ndarray, mask: np.ndarray | None,
             shine = _blur(peak*bright, face_scale*0.003)
             alter(delta_l=-7.0, weight=skin*shine*strengths["skin_shine"])
         elif enhanced:
-            precision.reduce_shine(lab,skin,face_scale,strengths["skin_shine"],alter)
+            precision.reduce_shine(lab,skin,face_scale,strengths["skin_shine"],alter,protected=protected)
         else:
-            alter(delta_l=-_shine_reduction(lab,skin,face_scale,blur),
+            alter(delta_l=-_shine_reduction(lab,skin,face_scale,blur,protected=protected),
                   weight=skin*strengths["skin_shine"])
     if strengths["skin_blemish"] and np.any(skin):
         if params.get("skin_algorithm_version",2)==1:
@@ -416,8 +425,8 @@ def apply_features(rgb_display: np.ndarray, mask: np.ndarray | None,
             alter(delta[...,0],delta[...,1],delta[...,2],
                   spots*strengths["skin_blemish"]*.95*(support>.2))
     if strengths["skin_wrinkles"]:
-        fine = _blur(lab[..., 0], face_scale*0.0018)
-        medium = _blur(fine, face_scale*0.007)
+        fine = surface_blur(lab[..., 0], face_scale*0.0018)
+        medium = surface_blur(fine, face_scale*0.007)
         shadow = np.clip(medium-fine-0.5, 0, 5)
         alter(delta_l=shadow, weight=skin*strengths["skin_wrinkles"]*0.7)
 

@@ -76,3 +76,48 @@ def test_native_detail_limits_amplification_on_white_noise_but_keeps_real_struct
         return cv2.cvtColor(output,cv2.COLOR_RGB2Lab)[...,0].std()/field.std()
     assert 1.01 < gain(grain) < 1.17
     assert gain(pores) > 1.19
+
+
+def _neighbours(h, w):
+    y, x = np.indices((h,w), np.float32)
+    mask = ((x >= .31*w) & (x < .73*w) & (y >= .16*h) & (y < .79*h)).astype(np.float32)
+    # Include an erased patch as well as a vertical outer edge.
+    mask[(x-.44*w)**2+(y-.41*h)**2<(.057*w)**2] = 0.
+    value = .025*np.sin(x*.35+y*.52) + .028*np.sin(x*.12)
+    skin = np.stack((.58+value,.43+value*.54,.37+value*.38),axis=-1)
+    samples = []
+    for fill in ((.09,.04,.03),(.96,.78,.85)):
+        rgb = np.where(mask[...,None] > 0., skin, np.float32(fill))
+        samples.append(rgb)
+    return mask, samples
+
+
+@pytest.mark.parametrize("control", ["skin_even", "skin_sculpt", "skin_gloss",
+    "skin_uniform", "skin_shine", "skin_wrinkles", "face_fill", "all"])
+def test_unselected_colour_cannot_drive_a_skin_adjustment(control):
+    from qingying import portrait_features, recipe
+    keys = ("skin_even","skin_sculpt","skin_gloss","skin_uniform","skin_shine",
+            "skin_wrinkles","face_fill","cheek_lines")
+    values = dict.fromkeys(keys,82.) if control == "all" else {control: 82.}
+    p = recipe.validate_params(dict(values,skin_algorithm_version=3,skin_guard=97.))
+    mask, inputs = _neighbours(260,276)
+    results = [portrait_features.apply_features(a,mask,_face(),p,detail_mask=mask,
+                                                include_tone=True) for a in inputs]
+    active = mask > 0.
+    for a,b in zip(inputs,results):
+        np.testing.assert_array_equal(a[~active], b[~active])
+    np.testing.assert_allclose(results[0][active], results[1][active], atol=2.e-5)
+    assert np.max(np.abs(results[0]-inputs[0])) > .0002
+
+
+@pytest.mark.parametrize("size", [372, 1460])
+def test_native_smoothing_skips_excluded_donors_even_when_reduced(size):
+    mask, inputs = _neighbours(size, size+37)
+    settings = dict(skin_smooth=74., skin_detail=87., skin_brighten=0.)
+    results = [portrait_scale.skin_layers(a,mask,mask,_face(),settings,lambda:None)
+               for a in inputs]
+    active = mask > 0.
+    for a,b in zip(inputs,results):
+        np.testing.assert_array_equal(a[~active],b[~active])
+    np.testing.assert_allclose(results[0][active], results[1][active], atol=2.e-5)
+    assert np.max(np.abs(results[0]-inputs[0])) > .001

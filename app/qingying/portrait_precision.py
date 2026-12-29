@@ -40,6 +40,33 @@ def _donor(values, skin, sigma):
     return summed / (safe if values.ndim == 2 else safe[..., None]), support
 
 
+def skin_blur(values, skin, sigma):
+    """Use the same editable footprint in the numerator and denominator."""
+    return _donor(values, skin, sigma)[0]
+
+
+def guided_change(values, skin, radius, epsilon):
+    """Self-guided residual estimated from visible skin only.
+
+    Weighted first and second moments estimate the local slope. Average
+    the regression coefficients over the same support. A blocked pixel
+    contributes neither colour nor variance to the neighbouring skin.
+    """
+    side = (2*radius+1,)*2
+
+    def mean(x):
+        return cv2.boxFilter(x, -1, side)
+
+    support = mean(skin)
+    divisor = np.maximum(support, 1e-5)
+    weighted = values*skin
+    centre = mean(weighted)/divisor
+    variance = np.maximum(0., mean(weighted*values)/divisor-centre*centre)
+    blend = skin*(epsilon/(variance+epsilon))
+    residual = (mean(blend*centre)-values*mean(blend))/divisor
+    return residual*ramp(support, .025, .21)
+
+
 def _larger_red_patches(lab, skin, tone, span, guard):
     """Confirm broad red marks with a complete, relatively even skin surround.
 
@@ -316,7 +343,11 @@ def side_weights(shape, points, sides: dict) -> dict:
 def _frequency(lab, skin, scale, params, alter, detail_mask):
     """Separate microtexture from broad tonal variation in perceptual L*."""
     light = lab[..., 0]
-    base = broad_blur(light, max(.58, scale * .0029))
+    protected = params.get("skin_algorithm_version", 2) == 3
+    def diffuse_light(radius):
+        return skin_blur(light, skin, radius) if protected else broad_blur(light, radius)
+
+    base = diffuse_light(max(.58, scale * .0029))
     if params.get("skin_texture"):
         residual = light - base
         detail = np.clip(residual, -5., 5.) * .72
@@ -325,10 +356,11 @@ def _frequency(lab, skin, scale, params, alter, detail_mask):
         radius = max(3, round(.053 * scale))
         # Self guidance preserves large lighting transitions. Blend in a
         # masked reference so a dark eyelash cannot cast a halo on the cheek.
-        mid = broad_blur(light, max(1.1, scale * .008))
-        guided = cv2.ximgproc.guidedFilter(mid, mid, radius, 55.)
+        mid = diffuse_light(max(1.1, scale * .008))
+        guided = (guided_change(mid, skin, radius, 55.) if protected else
+                  cv2.ximgproc.guidedFilter(mid, mid, radius, 55.) - mid)
         diffuse, support = _donor(mid, skin, max(1.2, .030 * scale))
-        correction = (.60 * (guided - mid) + .40 * (diffuse - mid))
+        correction = .60 * guided + .40 * (diffuse - mid)
         amount = ramp(support, .25, .77) * ramp(mid, 9., 32.)
         correction = np.clip(correction, -7., 9.)
         correction = broad_blur(correction * skin * amount, max(.8, scale * .005))
@@ -391,7 +423,9 @@ def _lights(lab, skin, params, geo, alter):
     """Dodge and burn continuous fields, respecting the editable skin mask."""
     points = geo.points
     light = lab[..., 0]
-    diffuse = broad_blur(light, max(.7, geo.scale * .013))
+    radius = max(.7, geo.scale * .013)
+    diffuse = (skin_blur(light, skin, radius) if params.get("skin_algorithm_version", 2) == 3
+               else broad_blur(light, radius))
     field = np.zeros_like(light)
     if params.get("face_fill"):
         field += (14.2 - diffuse * .071) * params["face_fill"] * .01
@@ -438,22 +472,29 @@ def _lines(lab, skin, params, geo, alter):
     }
     scale = geo.scale
     light = lab[..., 0]
-    fine = broad_blur(light, max(.55, scale * .0016))
-    medium = broad_blur(fine, max(1.2, scale * .009))
-    shadow = np.clip(medium - fine - .27, 0., 10.)
+    def line_band(weights=None):
+        def blur(a, radius):
+            return skin_blur(a, weights, radius) if weights is not None else broad_blur(a, radius)
+        fine = blur(light, max(.55, scale * .0016))
+        return fine, blur(fine, max(1.2, scale * .009))
+
     if any(params.get(k) for k in areas):
+        fine, medium = line_band(skin if params.get("skin_algorithm_version", 2) == 3 else None)
+        shadow = np.clip(medium - fine - .27, 0., 10.)
         coverage = np.zeros_like(light)
         for key, area in areas.items():
             if params.get(key):
                 np.maximum(coverage, area() * (params[key] * .01), out=coverage)
         alter(delta_l=shadow * .91, weight=skin * coverage)
     if params.get("lip_lines"):
+        # Lips are intentionally excluded from the skin mask.
+        fine, medium = line_band()
         lips = _feature_masks(light.shape, p, scale, {"lip_tint"})["lips"]
         alter(delta_l=np.clip(medium - fine, -2., 6.) * .86,
               weight=lips * params["lip_lines"] * .01 * ramp(fine, 12., 30.))
 
 
-def reduce_shine(lab,skin,scale,strength,alter):
+def reduce_shine(lab,skin,scale,strength,alter,*,protected=False):
     """Reduce compact specular peaks and recover their diffuse skin colour.
 
     A pure L* reduction leaves a grey patch on clipped or desaturated skin.
@@ -461,7 +502,7 @@ def reduce_shine(lab,skin,scale,strength,alter):
     brighter *and* more neutral. Broad key light and pores remain visible.
     """
     from .portrait_features import _shine_reduction
-    excess = _shine_reduction(lab,skin,scale,broad_blur)
+    excess = _shine_reduction(lab,skin,scale,broad_blur,protected=protected)
     if not np.any(excess):
         return
     diffuse = skin * (1. - ramp(excess,.8,7.5))

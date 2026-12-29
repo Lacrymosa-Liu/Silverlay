@@ -12,7 +12,7 @@ import numpy as np
 from .portrait_specs import SIDE_PAIRS
 from .portrait import _LEFT_EYE, _RIGHT_EYE, _LEFT_BROW, _RIGHT_BROW, _LIPS
 from .portrait_features import _INNER_LIPS
-from .portrait_precision import _support
+from .portrait_precision import _support, guided_change, skin_blur
 from .skin_guard import broad_blur, ramp
 
 
@@ -165,16 +165,20 @@ def skin_layers(rgb, tone, texture, face, params, checkpoint):
     brightness = params["skin_brighten"] * .01
     if smoothing:
         ratio = min(1., 928. / max(h, w))
+        selected = texture[rect]
         if ratio == 1.:
             small = light
         else:
-            small = cv2.resize(light, (max(1, round(w*ratio)), max(1, round(h*ratio))),
-                               interpolation=cv2.INTER_AREA)
+            size = (max(1, round(w*ratio)), max(1, round(h*ratio)))
+            # Premultiply before reducing so a strand excluded at native
+            # size cannot re-enter as a dark low-frequency skin sample.
+            numerator = cv2.resize(light*selected, size, interpolation=cv2.INTER_AREA)
+            selected = cv2.resize(selected, size, interpolation=cv2.INTER_AREA)
+            small = numerator/np.maximum(selected, 1e-5)
         sigma = max(.58, span * ratio * .00265)
         radius = max(2, round(span * ratio * .018))
-        base = broad_blur(small, sigma)
-        smooth = cv2.ximgproc.guidedFilter(base, base, radius, .0028)
-        change = np.clip(smooth - base, -.084, .084)
+        base = skin_blur(small, selected, sigma)
+        change = np.clip(guided_change(base, selected, radius, .0028), -.084, .084)
         checkpoint()
         if ratio < 1.:
             change = cv2.resize(change, (w, h), interpolation=cv2.INTER_LINEAR)

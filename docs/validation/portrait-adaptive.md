@@ -517,3 +517,35 @@ Nine intermediate crops are omitted from the two medians. Inspected
 examples included grain, mixed colour noise and clean pores. The five
 focused tests passed on uniform, uncorrelated, structured, signed and
 repaired examples. The smooth control still acts separately.
+
+### Visible donors at the boundary
+
+A final mask alone cannot prevent dark or brightly coloured areas from
+contaminating a blur. In v3 the low pass, local variance, guided slope and
+offset use only supported samples. Before reducing the native light plane,
+accumulate the premultiplied plane and coverage separately. Leave the
+independent lip-line estimate on the lip pathway.
+
+On a constant editable patch (566 by 600 fixture, controls at 80, detail
+88, guard 97), swap only the excluded surround between matching skin,
+dark brown and pink. Compare the same two-pixel-wide strips at offsets 0,
+3 and 9 px inside the patch. At the first strip the largest deviation in
+8-bit units was 13.33 for shine, 7.24 for wrinkle relief and 4.22 for
+smoothing. After weighting, all 11 tested controls were below 0.01 on
+all three strips. The test file also covers a textured patch, negative
+controls, a native downsample and exact identity outside the mask.
+
+Repeated the 24 development photographs at up to 1500 px in surface
+isolation. For the cover preset, guide-scale median fine/middle ratios
+were 0.943/0.935 before weighting and 0.942/0.945 after. None of the
+14 sufficiently large hair cores, 23 hair joins, 13 background joins or
+three secondary sitters exceeded the two-level threshold in either version.
+These high-confidence samples miss fine strands. In a separately traced
+pale fringe (15,702 px) the upstream baseline changed 641 px above that
+threshold, compared to zero before and after weighting. A different thin
+strand (298 px) still had one pixel above threshold, down from a peak of
+four levels to three. These small hand-marked regions describe examples,
+not a general hair accuracy score.
+
+The 14 frequency regressions passed. The combined portrait suite passed
+484 tests and six subtests on CPU. Native checks continue separately.
