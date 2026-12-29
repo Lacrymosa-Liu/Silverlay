@@ -324,3 +324,37 @@ def profile(gray, xy, sign):
     halo = float(np.clip((max(p2, p3)-p6)/max(3., .12*power), 0., 1.))
     return Profile(q, normal, sign, power, sigma, signal, grain, variation,
                    np.median(slope[:, 3]), halo, clear & far)
+
+
+def profiles(gray, xy, sign):
+    """Keep a supported portion of a line entering a lock or an occlusion.
+
+    A complete trace is preferred. If its two-sided profile fails, remove
+    the buried ends and split at long interruptions. Recheck every remaining
+    run against the same profile test before offering it to a caller.
+    """
+    whole = profile(gray, xy, sign)
+    if whole is not None:
+        yield whole
+        return
+    if len(xy) < 33:
+        return
+    normal = _smooth(np.column_stack((-np.gradient(xy[:, 1]), np.gradient(xy[:, 0]))), 4.)
+    normal /= np.maximum(.1, np.linalg.norm(normal, axis=1, keepdims=True))
+    turn = np.linalg.norm(normal[8:] - normal[:-8], axis=1)
+    strip = sample(gray, xy, normal, [-6, -4, -2, 0, 2, 4, 6])
+    left, right = strip[:, 2::-1], strip[:, 4:]
+    p2, p4, p6 = (sign*(.5*(left+right)-strip[:, 3:4])).T
+    both = p4-.35*abs(left[:, 1]-right[:, 1])
+    keep = ((p4 > 2.5) & (both > 1.) & (p2 > .33*p4) &
+            (p6 < 1.64*p4) & (p6 > .22*p4))
+    keep[4:-4] &= turn < .32
+    count = cv2.blur(keep.astype(np.float32)[:, None], (1, 11), borderType=cv2.BORDER_REPLICATE)
+    hit = np.flatnonzero(count > .56)
+    if len(hit) < 19:
+        return
+    for run in np.split(hit, np.flatnonzero(np.diff(hit) > 11)+1):
+        if len(run) >= 19:
+            valid = profile(gray, xy[run[0]:run[-1]+1], sign)
+            if valid is not None:
+                yield valid

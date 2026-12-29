@@ -194,3 +194,30 @@ def estimate(rgb, selected, donors, radius, reach):
     if radius >= 1.5:
         _detail(rgb, selected, donors, radius, reach, values, repeated)
     return np.clip(values, 0., 1.), supported
+
+
+def paint(rgb, allowed, dark, bright, radius, strength):
+    """Return row-major sparse corrections for a tile, including its halo.
+
+    Ink is the actual projected footprint, never a semantic selection. An
+    overlapping arc of either polarity is unknown to all the other arcs.
+    """
+    ink = np.maximum(dark, bright)
+    selected = (ink > .015) & allowed
+    if not selected.any():
+        return
+    reach = int(np.clip(math.ceil(1.8*radius), 3, 12))
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*reach+1,)*2)
+    donors = allowed & (cv2.dilate(selected.astype(np.uint8), disk) > 0) & ~selected
+    values, supported = estimate(rgb, selected, donors, radius, reach)
+    y, x = np.nonzero(selected)
+    # Preserve unrelated strong opposite-polarity edges. Allow a small
+    # photographic halo on either side of the true peak to be reconstructed.
+    delta = values-rgb[y, x]
+    sign = np.where(dark[y, x] >= bright[y, x], 1., -1.).astype(np.float32)
+    change = sign*(delta @ np.float32([.299, .587, .114]))
+    t = np.clip((change+.18)/.073, 0., 1.)
+    weight = ink[y, x]*(t*t*(3.-2.*t))*(strength*.01)
+    use = supported & (weight > 0.)
+    if use.any():
+        return x[use], y[use], delta[use]*weight[use, None]

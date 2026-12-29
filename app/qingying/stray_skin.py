@@ -366,7 +366,6 @@ def _rebuild(doc, rgb, plan, strength, checkpoint):
                  np.all(p.points.max(0) >= [a-margin, b-margin]) and
                  np.all(p.points.min(0) <= [c+margin, d+margin])]
         radius = max(p.radius for p in local)
-        reach = int(np.clip(math.ceil(1.8*radius), 3, 12))
         halo = math.ceil(3.6*radius+8)
         left, top = max(0, a-halo), max(0, b-halo)
         right, bottom = min(w, c+halo), min(h, d+halo)
@@ -385,27 +384,16 @@ def _rebuild(doc, rgb, plan, strength, checkpoint):
         allowed = classes == kind
         if doc.alpha is not None:
             allowed &= doc.alpha[box] >= .999999
-        selected = (ink > .015) & allowed
-        if not selected.any():
+        patch = stray_restore.paint(rgb[box], allowed, dark, bright, radius, strength)
+        if patch is None:
             continue
-        disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*reach+1,)*2)
-        donors = allowed & (cv2.dilate(selected.astype(np.uint8), disk) > 0) & ~selected
-        tile = rgb[box]
-        values, supported = stray_restore.estimate(tile, selected, donors, radius, reach)
-        v, u = np.nonzero(selected)
+        u, v, delta = patch
         x, y = u+left, v+top
-        use = supported & (x >= a) & (x < c) & (y >= b) & (y < d)
-        if not use.any():
-            continue
-        # Preserve unrelated strong opposite-polarity edges. Let a small
-        # photographic halo on either side of the true peak be reconstructed.
-        delta = values-tile[v, u]
-        sign = np.where(dark[v, u] >= bright[v, u], 1., -1.).astype(np.float32)
-        change = sign*(delta @ np.float32([.299, .587, .114]))
-        weight = ink[v, u]*view.smooth((change+.18)/.073)*(strength*.01)
-        if result is None:
-            result = rgb.copy()
-        result[y[use], x[use]] += delta[use]*weight[use, None]
+        use = (x >= a) & (x < c) & (y >= b) & (y < d)
+        if use.any():
+            if result is None:
+                result = rgb.copy()
+            result[y[use], x[use]] += delta[use]
     return rgb if result is None else result
 
 
