@@ -130,6 +130,30 @@ def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign)
     assert sign * (silk(clean + aligned) - reference)[intact].mean() > .85 * abs(aligned[intact]).mean()
 
 
+@pytest.mark.parametrize("sign", [-1., 1.])
+@pytest.mark.parametrize("angle", [33., 55.])
+def test_partly_visible_fibres_keep_their_phase_under_a_crossing(angle, sign):
+    from tests.hair_groom_recovery import _occlusion, _score
+
+    y, x = np.indices((168, 202), np.float32)
+    y -= 83.
+    x -= 100.
+    scale = .68
+    u = x + 1.8 * scale * np.sin(.051 * y / scale) + .9 * np.sin(.078 * y)
+    gain = 1. + .1 * np.cos(u * .079) + .17 * np.sin(.134 * y)
+    fine = 5.8 * np.cos(1.42 * u) + 3.25 * np.sin(1.1 * u + .2 * np.sin(.22 * u)) + .92 * np.cos(1.88 * u)
+    light = 5.2 * np.sin(.22 * u / scale) + 3.7 * np.exp(-.5 * (y / 21.)**2)
+    src = np.float32(38. + light + gain * fine + np.random.default_rng(11).normal(size=x.shape) * .45)
+    photo, core, side = _occlusion(src, angle, 1.04, sign)
+    edited = _flow(photo, scale=scale, values={"hair_silk": 100.})
+    result = _score(src, edited, core, side)
+    # Averages of the two ends lose the texture under a translucent
+    # streak. Leaving it untouched fails the error check.
+    assert result["phase"] > .75
+    assert result["core_L"] < .52 * _score(src, photo, core, side)["core_L"]
+    assert result["side97_L"] < 1.5
+
+
 @pytest.mark.parametrize("scale, turn, sign", [(.68, .15, 1.), (1., -.48, -1.), (1.65, .5, 1.), (3.1, -.7, -1.)])
 def test_oblique_crest_is_repaired_to_both_shoulders_in_luminance_and_colour(scale, turn, sign):
     y, x = np.indices((170, 184), np.float32)

@@ -662,12 +662,67 @@ def _slant_support(y, mask, scale, field):
     paths = _trace_locks(y, mask, field, (ax, ay, local), ridge, sharp, texture)
     strength = np.maximum(0., strength - paths[..., 0])
     info = paths + np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
-    return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62)), local * abs(ax * ty - ay * tx)
+    # Estimate the obstruction and the underlying lock separately.
+    # Both axes are unsigned. The third foreground channel tracks the
+    # polarity of the obstruction.
+    weight = info[..., 0]
+    crest = np.dstack((weight * (ax * ax - ay * ay), 2. * weight * ax * ay,
+                       weight * np.sign(residual)))
+    background = cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62))
+    foreground = cv2.split(cv2.GaussianBlur(crest, (11, 11), 1.62))
+    return background, foreground, local * abs(ax * ty - ay * tx), local
+
+
+def _turn_guard(y, transverse, local, support, rate, sine):
+    """A shallow crossing in busy hair can be a turn within the lock."""
+    # Count competing local directions in a ring surrounding the crest.
+    strength = abs(y - cv2.GaussianBlur(y, (0, 0), 1.12))
+    energy = view.smooth((strength - 1.2) / 4.3) * local * local * view.smooth((transverse - .05) / .27)
+    ring = cv2.boxFilter(energy, -1, (33, 33)) - (9. / 33.)**2 * cv2.boxFilter(energy, -1, (9, 9))
+    uncertain = view.smooth((ring - .045) / .065) * view.smooth((.64 - sine) / .30)
+    # Accept an extended path or one that also crosses at steeper angles.
+    evidence = .77 * support + 1.82 * np.maximum(0., rate - .34 * support)
+    extent = cv2.boxFilter(evidence, -1, (29, 29))
+    return 1. - uncertain * view.smooth((.085 - extent) / .05)
+
+
+def _shared_residual(crest, support, guard, y, a, b, delta, blend):
+    """Subtract the interruption common to consecutive crest samples.
+
+    Interpolating the whole gap can remove a real fibre that is still
+    visible under the crossing. Average only the proposed *change* along
+    the foreground crest. Preserve the centre's own texture in the rest.
+    """
+    u, v, signed = crest
+    angle = .5 * cv2.phase(u, v)
+    tx, ty = np.cos(angle), np.sin(angle)
+    coherence = cv2.magnitude(u, v) / (support + .001)
+    coverage = view.smooth((support - .01) / .09) * guard
+    weight = coverage * view.smooth((coherence - .37) / .38)
+    if not np.any(weight):
+        return delta, blend
+    data = np.dstack((delta * weight, weight))
+    total = data.copy()
+    for step in (1.48, 3.14):
+        dx, dy = step * tx, step * ty
+        total += _shift(data, dx, dy, cv2.INTER_CUBIC) + _shift(data, -dx, -dy, cv2.INTER_CUBIC)
+    value, mass = cv2.split(total)
+    change = value / np.maximum(.35, mass)
+    # Prefer a correction opposing the measured sign of the obstruction.
+    valid = view.smooth((mass - .91) / 2.41) * view.smooth((coherence - .26) / .46)
+    valid *= view.smooth((.62 - change * signed / (support + .008)) / 2.7)
+    # Bound the result by the two observed donor tones, with limited
+    # leeway for a highlight between samples.
+    cap = np.minimum(.18 + .16 * abs(delta), 3.)
+    proposal = np.clip(change, np.minimum(a, b) - y - cap, np.maximum(a, b) - y + cap)
+    correction = delta + .83 * valid * (proposal - delta)
+    extra = np.maximum(0., coverage - blend) * view.smooth((support - .055) / .16)
+    return correction, blend + .79 * valid * extra
 
 
 def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     """Connect the two ends of a hidden fibre, including its colour."""
-    (support, u, r, rate), transverse = _slant_support(y, mask, scale, field)
+    (support, u, r, rate), crest, transverse, local = _slant_support(y, mask, scale, field)
     # A real crossing changes the measured orientation or has strong
     # signed support over consecutive pixels. A noisy highlight can be
     # a local extremum yet agree with its parent lock.
@@ -689,6 +744,11 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     reach = np.clip(reach, step, 17.)
     distance = cv2.distanceTransform(np.uint8(mask > .28), cv2.DIST_C, 3)
     guard = view.smooth((distance - reach) / 3.5) * view.smooth((mask - .51) / .36)
+    confirmed = _turn_guard(y, transverse, local, support, rate, sine)
+    keep = 1. - .8 * (1. - confirmed) * view.smooth((support - .01) / .032)
+    base *= keep
+    opacity *= keep
+    guard *= confirmed
     blend = view.smooth((support - .035) / .12) * guard
     steer = view.smooth(blend * 4.)
     norm = np.maximum(cv2.magnitude(vx, vy), .001)
@@ -705,12 +765,13 @@ def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step, vote):
     a, b = sample(-left), sample(right)
     delta = (a - lab) + (b - a) * (left / (left + right))[..., None]
     blend /= 1. + np.square((a[..., 0] - b[..., 0]) / 24.)
+    change, blend = _shared_residual(crest, support, guard, y, a[..., 0], b[..., 0], delta[..., 0], blend)
     # Leaving the chroma in place can turn a removed white line into a
     # red one in dark hair. Require compatible colour on the two donors.
     amount = opacity + blend * (1. - opacity)
     amount /= 1. + (np.square(a[..., 1] - b[..., 1]) + np.square(a[..., 2] - b[..., 2])) / 64.
     chroma = amount[..., None] * np.clip(delta[..., 1:], -12., 12.)
-    return base + blend * (delta[..., 0] - base), chroma
+    return base + blend * (change - base), chroma
 
 
 def _fibre_delta(y, mask, scale, field):

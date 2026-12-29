@@ -794,3 +794,25 @@ lines too. The protected and tidy examples in this report overlap
 earlier tests and provide no independent holdout. The original eight
 lock reports were byte-identical after sharing the crop reader. Both
 new scoring tests and four existing lock tests passed.
+
+### Recover a partly visible lock under an interruption
+
+The foreground crest and the underlying lock now carry separate axes.
+Pool the two-sided correction along the measured crest when it has the
+expected sign. Limit the result to the donor envelope with a small
+allowance for a highlight. A ring of competing, resolved directions
+reduces the vote for a short shallow crossing near a turn.
+
+Repeated the 32-patch test above at both scales after this change
+
+| Scale | Silk | Core error | Shoulder P97 | Phase correlation |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 100 | 6.608 | 3.675 | 0.559 |
+| 2.8 | 100 | 5.578 | 5.096 | 0.575 |
+
+Each row averages 128 trials. A shoulder error of 5.096 still warrants
+inspection. At scale 2.8 the earlier wide directional search prototype
+decreased mean core error to 4.848 but increased shoulder P97 to 8.356
+and weakened a real curling tip. It was excluded. Four new synthetic
+phase checks on partially visible fibres failed on f9168f9. All 336
+hair tests passed on CPU with this change.
