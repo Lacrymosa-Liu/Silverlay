@@ -92,6 +92,67 @@ def test_silk_reconnects_a_bent_lock_behind_a_crossing_fibre(scale, angle, sign)
     assert sign * (silk(clean + aligned) - reference)[intact].mean() > .85 * abs(aligned[intact]).mean()
 
 
+@pytest.mark.parametrize("scale, turn, sign", [(.68, .15, 1.), (1., -.48, -1.), (1.65, .5, 1.), (3.1, -.7, -1.)])
+def test_oblique_crest_is_repaired_to_both_shoulders_in_luminance_and_colour(scale, turn, sign):
+    y, x = np.indices((170, 184), np.float32)
+    y -= 85
+    x -= 92
+    u = x * np.cos(turn) + y * np.sin(turn)
+    v = y * np.cos(turn) - x * np.sin(turn)
+    # A thin fibre crossing by only 28 degrees. The short prediction
+    # samples are still inside it. Add a displaced colour fringe.
+    axis = u * np.cos(.49) - v * np.sin(.49)
+    u += .95 * np.sin(v * .061)
+    light = 28. + 2.6 * np.sin(u * 1.47 / scale) + 1.72 * np.cos(.77 * u / scale)
+    light += 1.5 * np.cos(.24 * u / scale) + 1.6 * np.sin(v * .032)
+    dye = 5. + .68 * np.sin(u * 1.4 / scale) + .75 * np.cos(.23 * u / scale)
+    src = np.dstack((light, dye, 3.5 + .48 * dye))
+    src += np.random.default_rng(178).normal(0., .25, src.shape)
+
+    def crest(offset):
+        return np.exp(-.5 * ((axis - offset) / .78)**2)
+
+    strand = np.dstack((sign * 20. * crest(0.), 4. * crest(-.6), 4. * crest(-.5) - 1.5 * crest(1.3)))
+
+    def silk(image, amount):
+        lab = image.astype(np.float32)
+        hair._flow(lab, np.ones_like(y), scale, {"hair_silk": amount})
+        return lab
+
+    edited = silk(src + strand, 100.)
+    error = edited - silk(src, 100.)
+    inside = (abs(y) < 52) & (abs(x) < 61)
+    body = inside & (abs(axis) <= 3.2)
+    side = inside & (abs(axis) > 3.9) & (abs(axis) <= 10.)
+    assert abs(error[body, 0]).mean() < .6 * abs(strand[body, 0]).mean()
+    assert np.linalg.norm(error[body, 1:], axis=1).mean() < .6 * np.linalg.norm(strand[body, 1:], axis=1).mean()
+    assert np.percentile(abs(error[side, 0]), 98) < 2.
+    np.testing.assert_allclose(silk(src + strand, 50.), (src + strand + edited) * .5, atol=1.e-5)
+
+
+def test_crossing_cannot_sample_colour_through_a_gap_or_repaint_an_aligned_stripe():
+    y, x = np.indices((165, 192), np.float32)
+    u = x + .16 * y
+    axis = x - .32 * y - 74.
+    source = 27. + 2.2 * np.cos(.65 * u) + 20. * np.exp(-.5 * (axis / .92)**2)
+    mask = np.float32((x > 8) & (x < 180) & (abs(y - 84) > 1))
+
+    def apply(tint):
+        lab = np.dstack((source, np.where(mask, 6., tint), np.where(mask, -2., -tint))).astype(np.float32)
+        before = lab.copy()
+        hair._flow(lab, mask, 1.3, {"hair_silk": 100.})
+        np.testing.assert_array_equal(lab[mask == 0], before[mask == 0])
+        np.testing.assert_array_equal(lab[mask > 0, 1:], before[mask > 0, 1:])
+        return lab[mask > 0]
+
+    np.testing.assert_allclose(apply(85.), apply(-65.), atol=1.e-5, rtol=0.)
+    stripe = np.exp(-.5 * ((u - 112.) / .9)**2)
+    lab = np.dstack((27. + 2.2 * np.cos(.65 * u) + 18. * stripe, 10. * stripe, -6. * stripe))
+    original = lab.copy()
+    hair._flow(lab, np.ones_like(y), 1.3, {"hair_silk": 100.})
+    np.testing.assert_allclose(lab[20:-20, 20:-20, 1:], original[20:-20, 20:-20, 1:], atol=.02)
+
+
 def test_groom_ignores_content_under_exclusions_and_has_no_spurious_colour_cast():
     y, x = np.indices((120, 140), dtype=np.float32)
     mask = np.float32((x > 13) & (x < 127) & (abs(y - 60.) > 3.))

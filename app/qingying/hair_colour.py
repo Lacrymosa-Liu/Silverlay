@@ -457,7 +457,97 @@ def _crossing_delta(y, mask, scale, field):
     coverage = cv2.erode(mask, np.ones((radius * 2 + 1,) * 2, np.uint8))
     confidence *= view.smooth((coverage - .04) / .50)
     confidence *= view.smooth((cv2.boxFilter(mask, -1, (13, 13)) - .82) / .17)
-    return -residual * agreement * confidence * view.smooth((mask - .65) / .30)
+    mix = agreement * confidence * view.smooth((mask - .65) / .30)
+    return -residual * mix, mix, 1.66 * step
+
+
+def _slant_support(y, mask, scale, field):
+    """Isolate coherent oblique crests between similarly oriented locks."""
+    tx, ty, coh = field
+    ax, ay, local = _luma_guide(y, .48)
+    h, w = y.shape
+    xx = np.arange(w, dtype=np.float32)
+    yy = np.arange(h, dtype=np.float32)[:, None]
+
+    def at(image, dx, dy):
+        return cv2.remap(image, xx + dx, yy + dy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    # Look for an extremum across the local fibre, with the same sign
+    # sustained in both directions. This rejects the two false echoes.
+    left = at(y, -2.5 * ay, 2.5 * ax)
+    right = at(y, 2.5 * ay, -2.5 * ax)
+    residual = y - .5 * (left + right)
+    texture = cv2.boxFilter(abs(y - cv2.GaussianBlur(y, (0, 0), 1.32)), -1, (17, 17))
+    sharp = abs(residual) - .5 * abs(left - right)
+    ridge = residual / (texture + .30 * abs(residual) + .38)
+    ridge *= .2 + .8 * view.smooth((sharp + .15 * abs(residual)) / (.56 * abs(residual) + .42))
+    a = at(ridge, -3.6 * ax, -3.6 * ay)
+    b = at(ridge, 3.6 * ax, 3.6 * ay)
+    vote = .4 * (a + b) + .2 * ridge
+    strength = view.smooth((abs(vote) - .75 - .25 * abs(a - b)) / .54)
+    strength *= view.smooth((sharp - .34 * texture) / (.74 * texture + .39))
+    strength *= view.smooth((local - .50) / .32) * (ridge * vote > 0.) * mask
+
+    # The slant pulls the centre tangent towards itself. Inspect the
+    # enclosing tangent on both sides. A bend or fork has no such pair.
+    distance = max(5., 4.4 * scale)
+    axes = np.dstack((tx * tx, tx * ty, coh))
+    u, r, c = cv2.split(at(axes, -distance * ay, distance * ax))
+    z, t, d = cv2.split(at(axes, distance * ay, -distance * ax))
+    p = ay * ay * u - 2. * ax * ay * r + ax * ax * (1. - u)
+    q = ay * ay * z - 2. * ax * ay * t + ax * ax * (1. - z)
+    separation = np.sqrt(np.maximum(0., np.minimum(p, q)))
+    strength *= view.smooth((separation - .15) / .16) * view.smooth((.87 - abs(ax * ty - ay * tx)) / .22)
+    strength *= view.smooth((np.minimum(c, d) - .19) / .22)
+    strength *= view.smooth((.30 - (u - z)**2 - (r - t)**2) / .24)
+    # Pool axial projections. A change of tangent sign is not a bend.
+    u, r = .5 * (u + z), .5 * (r + t)
+    vx, vy = u * tx + r * ty, r * tx + (1. - u) * ty
+    norm = np.maximum(cv2.magnitude(vx, vy), .7)
+    vx /= norm
+    vy /= norm
+    sine = abs(ax * vy - ay * vx)
+    info = np.dstack((strength, strength * vx * vx, strength * vx * vy, strength * sine))
+    return cv2.split(cv2.GaussianBlur(info, (11, 11), 1.62))
+
+
+def _bridge_crossings(lab, y, mask, scale, field, base, opacity, step):
+    """Connect the two ends of a hidden fibre, including its colour."""
+    support, u, r, rate = _slant_support(y, mask, scale, field)
+    guard = cv2.erode(mask, np.ones((35, 35), np.uint8))
+    blend = view.smooth((support - .035) / .12) * view.smooth((guard - .1) / .5)
+    tx, ty, _ = field
+    # Along a near-perpendicular crossing a short fixed span suffices.
+    # Move the endpoints of a shallow crossing past its two shoulders.
+    # The log-gradient of Gaussian density estimates the offset to the crest.
+    dx = cv2.Sobel(support, -1, 1, 0, scale=1.62**2 / 8.)
+    dy = cv2.Sobel(support, -1, 0, 1, scale=1.62**2 / 8.)
+    vx, vy = u * tx + r * ty, r * tx + (support - u) * ty
+    steer = view.smooth(blend * 4.)
+    norm = np.maximum(cv2.magnitude(vx, vy), .001)
+    tx = tx + steer * (vx / norm - tx)
+    ty = ty + steer * (vy / norm - ty)
+    sine = np.clip(rate / (support + .0001), .23, 1.)
+    offset = (dx * tx + dy * ty) / ((support + .002) * sine * sine)
+    span = 3.4 / sine
+    left = step + steer * (np.clip(span - offset, 1.55, 17.) - step)
+    right = step + steer * (np.clip(span + offset, 1.55, 17.) - step)
+    h, w = y.shape
+    xx = np.arange(w, dtype=np.float32)
+    yy = np.arange(h, dtype=np.float32)[:, None]
+
+    def sample(s):
+        return cv2.remap(lab, xx + s * tx, yy + s * ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    a, b = sample(-left), sample(right)
+    delta = (a - lab) + (b - a) * (left / (left + right))[..., None]
+    blend /= 1. + np.square((a[..., 0] - b[..., 0]) / 24.)
+    # Leaving the chroma in place can turn a removed white line into a
+    # red one in dark hair. Require compatible colour on the two donors.
+    amount = opacity + blend * (1. - opacity)
+    amount /= 1. + (np.square(a[..., 1] - b[..., 1]) + np.square(a[..., 2] - b[..., 2])) / 64.
+    chroma = amount[..., None] * np.clip(delta[..., 1:], -12., 12.)
+    return base + blend * (delta[..., 0] - base), chroma
 
 
 def _fibre_delta(y, mask, scale):
@@ -629,11 +719,14 @@ def _flow(lab,mask,scale,values,exclude=None):
         target = mask if exclude is None else np.where(exclude, 0., mask)
         clean = np.where(target > 0., y, 0.)
         field = _bundle_field(clean, target, scale)
-        crossing = _crossing_delta(clean, target, scale, field)
+        crossing, opacity, stride = _crossing_delta(clean, target, scale, field)
         # Both settings can clear an interruption. Reconstruct it once.
         delta = (silk + stray - silk * stray) * crossing
         if silk:
-            repaired = clean + crossing
+            bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride)
+            delta += silk * (bridge - crossing)
+            lab[..., 1:] += silk * chroma
+            repaired = clean + bridge
             delta += silk * (_fibre_delta(repaired, target, scale)
                              + _lock_relief(clean, target, scale, field, repaired))
         if stray:
@@ -701,7 +794,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     if groom:
         pad = max(pad, 32, round(35 * scale) + 4)
     if values.get("hair_silk"):
-        pad = max(pad, 53, round(39 * scale) + 14)
+        pad = max(pad, 55, round(44 * scale) + 10)
     for row in range(0, h, 416):
         checkpoint()
         stop = min(h, row + 416)

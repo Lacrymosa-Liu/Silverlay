@@ -456,3 +456,35 @@ in **023** still caused intermittent misses. For the separate six **thin**
 cases at 1280, wide areas of receding hair and exposed forehead all stayed
 unchanged at fill 85. This checks that sparse hair does not trigger a broad
 clone. It does not demonstrate restoration of a receded hairline.
+
+### Shallow crossings in long hair
+
+Use the same eight native solo silk files and frozen line marks as the
+9b71851 run. The short predictor sees both donors inside a shallow diagonal.
+Measure a local extremum sustained along the fine strand and compare the
+two enclosing lock orientations across it. Where they agree, pool their
+axial projections across the occlusion and follow the covered fibre past
+both shoulders. Interpolate the original colour as well as luminance.
+Colour agreement between the two donors limits changes near a dye edge.
+
+| Source line | 9b71851 at 50 / 100 | With extended donors at 50 / 100 |
+| --- | ---: | ---: |
+| Brown diagonal, 147 samples | 97.1% / 94.4% | 50.4% / 8.9% |
+| Brown right arc, 198 | 48.5% / 21.1% | 48.4% / 20.8% |
+| Brown left arc, 158 | 57.8% / 28.6% | 58.5% / 30.7% |
+| Short loose arc, 65 | 82.1% / 65.5% | 76.4% / 54.5% |
+
+The original diagonal was marked for review because it diverges less
+than the horizontal crossings. At 100 its lower end still has a faint
+trace. The three dark crossings retained 10.5–17.5% of their luminance
+contrast, similar to before. Their residual reddish traces receded on
+visual inspection. The six protected lines retained 84.6–105.5%. The
+bright diagonal in challenge8 004 running into the backlit lock is still
+largely untouched. In some already straight, glossy hair the earlier
+lock shaping can still amplify unevenness. This step addresses crossings
+only. It does not resolve that broader problem.
+
+The hair suite passed 296 tests. Four rotated, slightly curved, coloured
+fixtures check both sides of the occlusion at 0.68–3.1 face scale, including
+the half-dose and a bound on neighbouring luminance echoes. Another test
+checks a supported colour stripe and protects the donors across a mask gap.
