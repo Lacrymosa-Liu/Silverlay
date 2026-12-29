@@ -460,6 +460,19 @@ class _Layout:
         return np.maximum(*(self.field(self.points[i] + depth * self.scale * self.down, sx, sy)
                             for i in ids))
 
+    def centres(self, ids, depth=0.):
+        return self.points[list(ids)] + depth * self.scale * self.down
+
+    def fields(self, *specs):
+        """Each light has one centre or a pair joined by pixelwise maximum."""
+        from . import portrait_gpu
+        result = portrait_gpu.fields(self, specs)
+        if result is not None:
+            return result
+        return tuple(self.field(c, sx, sy) if c.ndim == 1 else
+                     np.maximum(self.field(c[0], sx, sy), self.field(c[1], sx, sy))
+                     for c, sx, sy in specs)
+
 
 def _lights(lab, skin, params, geo, alter):
     """Dodge and burn continuous fields, respecting the editable skin mask."""
@@ -475,20 +488,22 @@ def _lights(lab, skin, params, geo, alter):
         # Positive values move the light toward the viewer's right.
         field += np.tanh(geo.x * 3.7) * (params["face_key"] * .13)
     if params.get("face_highlight"):
-        forehead = geo.field(.49 * points[10] + .51 * points[168], .15, .113)
-        bridge = geo.field(.46 * points[168] + .54 * points[4], .045, .138)
-        cheeks = geo.pair((50, 280), .115, .077, -.028)
-        chin = geo.field(.56 * points[17] + .44 * points[152], .11, .064)
+        forehead, bridge, cheeks, chin = geo.fields(
+            (.49 * points[10] + .51 * points[168], .15, .113),
+            (.46 * points[168] + .54 * points[4], .045, .138),
+            (geo.centres((50, 280), -.028), .115, .077),
+            (.56 * points[17] + .44 * points[152], .11, .064))
         highlights = np.maximum.reduce((.8 * forehead, .68 * bridge, cheeks, .56 * chin))
         field += highlights * (params["face_highlight"] * .112)
     if params.get("face_shadow"):
-        cheeks = geo.pair((123, 352), .128, .089, .09)
-        sides = geo.pair((127, 356), .084, .20)
-        nose = geo.pair((98, 327), .037, .099, -.051)
+        cheeks, sides, nose = geo.fields(
+            (geo.centres((123, 352), .09), .128, .089),
+            (geo.centres((127, 356)), .084, .20),
+            (geo.centres((98, 327), -.051), .037, .099))
         field -= np.maximum.reduce((cheeks, sides * .74, nose * .54)) * (params["face_shadow"] * .101)
     if params.get("jaw_define"):
-        jaw = geo.pair((172, 397), .106, .084, .014)
-        chin = geo.pair((176, 400), .090, .062)
+        jaw, chin = geo.fields((geo.centres((172, 397), .014), .106, .084),
+                              (geo.centres((176, 400)), .090, .062))
         field -= np.maximum(jaw, chin * .62) * (params["jaw_define"] * .118)
     # Use smooth limits when several artists' controls coincide. Keep the
     # darkest and brightest pixels out of the shoulder of the tone curve.

@@ -35,6 +35,8 @@ def test_strength_changes_share_the_search_and_keep_the_same_render(portrait, mo
         {"hair_silk": 100.},
         {"hair_silk": 65.5},
         {"hair_silk": 71.4, "hair_lustre": 30., "hair_strand": 80.},
+        {"hair_silk": 56., "hair_lustre": 94., "hair_strand": 12.},
+        {"hair_silk": 75.},
     ]
     mask = np.float32(support.matte) / 255.
     direct = [hair._tile(rgb, mask, None, support, v, 1.) for v in values]
@@ -48,13 +50,21 @@ def test_strength_changes_share_the_search_and_keep_the_same_render(portrait, mo
         calls.append(1)
         return original(*args)
 
+    strand_calls = []
+    search = hair._cross_flow
+
+    def strands(*args):
+        strand_calls.append(1)
+        return search(*args)
+
     monkeypatch.setattr(hair, "_bundle_field", count)
+    monkeypatch.setattr(hair, "_cross_flow", strands)
     doc = SimpleNamespace(alpha=None)
     for v, expected in zip(values, direct):
         actual = hair.finish(doc, rgb.copy(), {}, v)
         np.testing.assert_allclose(actual, expected, atol=2.e-6)
         np.testing.assert_array_equal(actual[mask == 0], rgb[mask == 0])
-    assert len(calls) == 1
+    assert len(calls) == len(strand_calls) == 1
     plan, = hair._silk_plans.values()
     assert all(a.shape[0] == (mask > 0).sum() and not a.flags.writeable for a in plan)
 

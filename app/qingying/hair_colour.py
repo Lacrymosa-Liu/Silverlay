@@ -183,6 +183,43 @@ def _estimate(image,best,progress):
     return median,ends,position,luminance
 
 
+def _texture(image, matte, unit):
+    """Measure mild fibre disorder separately from strong transverse lines.
+
+    Two local structure tensors give *axes*, so a 180 degree reversal counts
+    as the same direction. Smooth curls bend together at both scales. Flat
+    shadows and isotropic grain provide little evidence for either setting.
+    """
+    y = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    shrink = min(1., 320. / unit, 760. / max(y.shape))
+    valid = np.float32(matte >= 166)
+    if shrink < 1.:
+        size = tuple(max(1, round(n * shrink)) for n in y.shape[::-1])
+        # Reject mixed downsampled pixels instead of creating a false edge.
+        y = cv2.resize(y * valid, size, interpolation=cv2.INTER_AREA)
+        valid = cv2.resize(valid, size, interpolation=cv2.INTER_AREA)
+    # 17-pixel field plus the gradient and prefilter support on both sides.
+    use = cv2.erode(valid, np.ones((23, 23), np.uint8)) >= .99999
+    if np.count_nonzero(use) < 120:
+        return None
+    y = cv2.GaussianBlur(y, (5, 5), .72)
+    gx, gy = cv2.Sobel(y, -1, 1, 0), cv2.Sobel(y, -1, 0, 1)
+    xx, yy = gx * gx, gy * gy
+    tensor = xx - yy, 2. * gx * gy, xx + yy
+
+    def field(k):
+        a, b, energy = (cv2.boxFilter(v, -1, (k, k))[use] for v in tensor)
+        magnitude = cv2.magnitude(a, b).ravel()
+        return a / (magnitude + 1.e-8), b / (magnitude + 1.e-8), magnitude / (energy + .0025)
+
+    x, z, fine = field(5)
+    bx, bz, wide = field(17)
+    transverse = .5 * (1. - np.clip(x * bx + z * bz, -1., 1.))
+    transverse *= np.clip((fine - .2) / .5, 0., 1.) * np.clip((wide - .12) / .48, 0., 1.)
+    # Cap the contribution of a single crossing to the overall softness.
+    return float(np.minimum(.04, transverse).mean()), float(np.maximum(0., transverse - .04).mean())
+
+
 @view.memo(capacity=8)
 def _support(source,face,others):
     fr=view.frame(source,face,extent=(-3.2,-1.67,3.2,5.8),limit=1330,minwidth=56)
@@ -212,17 +249,44 @@ def _support(source,face,others):
     return Support(fr,rect,a,prog,med,ends,int(usable.sum()),luminance)
 
 
-def inspect(doc,face,others=()):
-    d=_support(doc,face,others)
+@view.memo(capacity=8)
+def _diagnosis(source, face, others):
+    """Only auto planning needs source texture. Manual rendering skips it."""
+    d = _support(source, face, others)
     if d is None:
+        return
+    x, y, r, b = d.rect
+    image = d.frame.photo(source)[y:b, x:r]
+    matte = d.matte
+    levels = d.luminance
+    excluded = _groom_exclusion(source, face, others)
+    if excluded is not None:
+        from .vision import brightness
+        matte = np.where(excluded, 0, matte)
+        hair = image[matte >= 166]
+        if len(hair) < 75:
+            return
+        levels = brightness(cv2.cvtColor(hair[::max(1, len(hair)//45000)].reshape(-1, 1, 3),
+                                         cv2.COLOR_RGB2GRAY))
+    return levels, _texture(image, matte, d.frame.unit), d.ends is not None, excluded is not None
+
+
+def inspect(doc,face,others=()):
+    data=_diagnosis(doc,face,others)
+    if data is None:
         return {"status":"skip","message":"未定位到足够清晰的发区"}
+    levels,texture,has_ends,detached=data
     keys=list(spec.FINISH)
     reasons={}
-    if d.ends is None:
+    if not has_ends:
         keys.remove("hair_root_balance")
         reasons["hair_root_balance"]="发根或发尾可见范围不足"
-    return {"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons,
-            "person_hair_median":d.luminance[0],"person_hair_p90":d.luminance[1]}
+    report={"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons,
+            "person_hair_median":levels[0],"person_hair_p90":levels[1],
+            "detached_hair":detached}
+    if texture is not None:
+        report.update(person_hair_disorder=texture[0],person_hair_crossings=texture[1])
+    return report
 
 
 def _recolour(lab,progress,d,values):
@@ -436,13 +500,13 @@ def _bundle_field(y, mask, scale):
 
 def _line_support(residual, tx, ty):
     """Find thin, transverse runs of a consistent sign on both sides."""
+    from . import hair_gpu
+    response = hair_gpu.line_support(residual, tx, ty)
+    if response is not None:
+        return response
     response = np.zeros_like(residual)
-    for angle in np.linspace(0., np.pi, 8, endpoint=False):
-        dx, dy = float(np.cos(angle)), float(np.sin(angle))
-        distance = np.arange(-4, 1) / max(abs(dx), abs(dy))
+    for dx, dy, row, col in hair_gpu.directions():
         kernel = np.zeros((9, 9), np.float32)
-        row = np.rint(4 + dy * distance).astype(int)
-        col = np.rint(4 + dx * distance).astype(int)
         kernel[row, col] = .2
         left = cv2.filter2D(residual, -1, kernel)
         right = cv2.filter2D(residual, -1, cv2.flip(kernel, -1))
@@ -914,8 +978,6 @@ def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
 
     # Avoid measuring the removed strand as a bright crest.
     body, coverage = blur(y if repaired is None else repaired, max(2.15, 2.55 * scale))
-    axes = np.dstack((tx * tx, tx * ty, coherence))
-
     # Measure the crest relative to nearby hair on both sides.
     # A wide specular band may interrupt many locks at once.
     radius = max(6., 6. * scale)
@@ -924,6 +986,11 @@ def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
     b, q = cv2.split(_shift(band, ty * radius, -tx * radius))
     mass = np.minimum(coverage, np.minimum(p, q))
     centre = body - .5 * (a + b)
+    from . import hair_gpu
+    relief = hair_gpu.relief(field, centre, mass, mask, y, disorder, scale)
+    if relief is not None:
+        return relief
+    axes = np.dstack((tx * tx, tx * ty, coherence))
     donors = np.dstack((centre, mass))
 
     def follow(step):
@@ -988,15 +1055,16 @@ def _profile_intent(field, mask, unit, disorder, texture, envelope):
     return active * view.smooth((mean(mask) - .62) / .34) * view.smooth((mask - .58) / .39)
 
 
-def _follow_profile(field, mask, unit, bands, room):
-    """Borrow two spatial bands from within the same curved lock."""
-    tx, ty, coherence = field
-    axes = np.dstack((tx * tx, tx * ty, coherence, mask))
-    sample = np.dstack((*bands, mask, coherence))
-    sums = [.56 * b for b in bands]
+def _profile_samples(tx, ty, axes, sample, room, unit):
+    from . import hair_gpu
+    distances = (2.56, 5.6, 9.8, 15.45)
+    accelerated = hair_gpu.profiles(tx, ty, axes, sample, room, unit, distances)
+    if accelerated is not None:
+        return accelerated
+    sums = [.56 * b for b in (sample[..., 0], sample[..., 1])]
     totals = [.56, .56]
     near = []
-    for distance in (2.56, 5.6, 9.8, 15.45):
+    for distance in distances:
         span = distance * unit
         inside = view.smooth((room - span - .5) / 2.)
         for sign in (-1., 1.):
@@ -1020,6 +1088,15 @@ def _follow_profile(field, mask, unit, bands, room):
                 weight = valid * (1. - distance / (17., 31.)[i])
                 sums[i] += weight * value
                 totals[i] = totals[i] + weight
+    return sums, totals, near
+
+
+def _follow_profile(field, mask, unit, bands, room):
+    """Borrow two spatial bands from within the same curved lock."""
+    tx, ty, coherence = field
+    axes = np.dstack((tx * tx, tx * ty, coherence, mask))
+    sample = np.dstack((*bands, mask, coherence))
+    sums, totals, near = _profile_samples(tx, ty, axes, sample, room, unit)
     result = np.zeros_like(mask)
     for i, band in enumerate(bands):
         radius = round((6.1, 9.)[i] * unit)
@@ -1182,22 +1259,7 @@ def _clear_silk():
 model_runtime.register_close(_clear_silk)
 
 
-def _silk_plan(lab, clean, target, scale, reuse):
-    use = slice(None)
-    if reuse:
-        # Earlier edits (including a scalp fill), the exact active mask
-        # and the sampling scale all affect the search. Source identity
-        # alone cannot distinguish two versions of an upstream edit.
-        stamp = hashlib.sha256(np.ascontiguousarray(lab))
-        stamp.update(np.ascontiguousarray(target))
-        key = (clean.shape, scale, stamp.digest())
-        use = target > 0.
-        with _silk_lock:
-            cache = _silk_plans
-            if key in cache:
-                cache.move_to_end(key)
-                return use, cache[key]
-
+def _silk_search(lab, clean, target, scale):
     field = _bundle_field(clean, target, scale)
     crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
     bridge, chroma, protect = _bridge_crossings(
@@ -1211,11 +1273,40 @@ def _silk_plan(lab, clean, target, scale, reuse):
     profile = np.clip(profile, -.33 * available, .36 * available + .4)
     # Do not cut through a protected turn in a coarser band.
     response = bridge + fine + (1. - protect) * (lock + profile)
-    plan = crossing, resolved, response, chroma
-    if not reuse:
-        return use, plan
+    return crossing, resolved, response, chroma
 
-    compact = tuple(a[use] for a in plan)
+
+def _strand_search(clean, target, scale):
+    fine = _luma_guide(clean, min(1.65, scale))
+    return _cross_flow(clean, target, scale, *fine)
+
+
+def _silk_plan(lab, clean, target, scale, reuse, strand):
+    if not reuse:
+        return slice(None), _silk_search(lab, clean, target, scale)
+
+    # Earlier edits (including a scalp fill), the exact active mask
+    # and the sampling scale all affect the search. Source identity
+    # alone cannot distinguish two versions of an upstream edit.
+    stamp = hashlib.sha256(np.ascontiguousarray(lab))
+    stamp.update(np.ascontiguousarray(target))
+    from . import gpu
+    key = (clean.shape, scale, gpu.enabled(), stamp.digest())
+    use = target > 0.
+    with _silk_lock:
+        cache = _silk_plans
+        compact = cache.get(key)
+        if compact is not None:
+            cache.move_to_end(key)
+            if not strand or len(compact) == 6:
+                return use, compact
+
+    if compact is None:
+        compact = tuple(a[use] for a in _silk_search(lab, clean, target, scale))
+    # Add the two strand fields lazily when this slider first becomes
+    # active. Keep the same budget and never retain a full-resolution field.
+    if strand:
+        compact += tuple(a[use] for a in _strand_search(clean, target, scale))
     for a in compact:
         a.flags.writeable = False
     with _silk_lock:
@@ -1239,8 +1330,8 @@ def _flow(lab,mask,scale,values,exclude=None,reuse=False):
         target = mask if exclude is None else np.where(exclude, 0., mask)
         clean = np.where(target > 0., y, 0.)
         if silk:
-            use, plan = _silk_plan(lab, clean, target, scale, reuse)
-            crossing, resolved, response, chroma = plan
+            use, plan = _silk_plan(lab, clean, target, scale, reuse, stray)
+            crossing, resolved, response, chroma = plan[:4]
             # Both settings can clear an interruption. Reconstruct it once.
             factor = silk * resolved
             delta[use] = (1. - silk) * stray * crossing + factor * response
@@ -1250,9 +1341,13 @@ def _flow(lab,mask,scale,values,exclude=None,reuse=False):
             crossing, _, _, _ = _crossing_delta(clean, target, scale, field)
             delta = stray * crossing
         if stray:
-            fine = _luma_guide(clean, min(1.65, scale))
-            cross, trust = _cross_flow(clean, target, scale, *fine)
-            delta += min(1., stray * (1.38 + silk * .16)) * trust * (cross - delta)
+            amount = min(1., stray * (1.38 + silk * .16))
+            if silk and reuse:
+                cross, trust = plan[4:]
+                delta[use] += amount * trust * (cross - delta[use])
+            else:
+                cross, trust = _strand_search(clean, target, scale)
+                delta += amount * trust * (cross - delta)
         delta[target <= 0.] = 0.
     if gloss:
         delta=_lustre_delta(lab,mask,scale,gloss,delta)
@@ -1303,14 +1398,13 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     checkpoint()
     if doc.alpha is not None:
         m[doc.alpha[area]<.999999]=0
-    h,w=m.shape
     if not m.any():
         return rgb
     out=rgb.copy()
     groom = bool(values.get("hair_silk") or values.get("hair_strand"))
     exclude = _groom_exclusion(doc, face, others) if groom else None
     if exclude is not None:
-        exclude = cv2.resize(exclude, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+        exclude = cv2.resize(exclude, m.shape[::-1], interpolation=cv2.INTER_NEAREST).astype(bool)
         if not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
             m[exclude] = 0
             exclude = None
@@ -1331,6 +1425,35 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     silk = bool(values.get("hair_silk"))
     reuse = silk and max(rgb.shape[:2]) <= 1800
     snap = _profile_step(scale) if silk else 1
+    def apply(bounds):
+        a, b, end_x, end_y, x0, y0, x1, y1 = bounds
+        sl = np.s_[b:end_y, a:end_x]
+        edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
+                       t[sl].astype(np.float32) / 255., d, values, scale,
+                       None if exclude is None else exclude[sl], reuse)
+        # Only halos overlap. Workers read src and own disjoint output cores.
+        out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
+
+    pending = None
+    for tile in _tiles(m, groom, silk, pad, rim, snap, checkpoint):
+        pixels = (tile[2] - tile[0]) * (tile[3] - tile[1])
+        # Two live tiles must fit the previous single padded tile budget.
+        if silk and 128_000 <= pixels <= 691_200:
+            if pending is None:
+                pending = tile
+                continue
+            view.paired(lambda: apply(pending), lambda: apply(tile))
+            pending = None
+        else:
+            apply(tile)
+    if pending is not None:
+        checkpoint()
+        apply(pending)
+    return out
+
+
+def _tiles(m, groom, silk, pad, rim, snap, checkpoint):
+    h, w = m.shape
     rows = _tile_extent(h, 816) if silk else 416
     for row in range(0, h, rows):
         checkpoint()
@@ -1373,12 +1496,7 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
                 # Keep the same sampling grid as a single full render.
                 a -= a % snap
                 b -= b % snap
-                sl = np.s_[b:end_y, a:end_x]
-                edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
-                               t[sl].astype(np.float32) / 255., d, values, scale,
-                               None if exclude is None else exclude[sl], reuse)
-                out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
-    return out
+                yield a, b, end_x, end_y, x0, y0, x1, y1
 
 
 def swatches(doc,face,others=()):

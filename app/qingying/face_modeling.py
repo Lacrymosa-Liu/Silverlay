@@ -32,17 +32,17 @@ def model(lab,skin,params,geo,alter):
     # from acquiring a second, contradictory catchlight.
     lit=np.zeros_like(skin)
     dark=np.zeros_like(skin)
-    points=geo.points
     def pair_centers(a,b,sx,sy,offset=0.):
         dy=geo.down*(scale*offset)
-        return np.maximum(geo.field(a+dy,sx,sy),geo.field(b+dy,sx,sy))
+        return np.stack((a+dy,b+dy)),sx,sy
 
     if volume:
         # Keep the lash line and lower lid. Lift the hollow below, with more
         # gain at a visible trough than on already flat high-key skin.
-        cheek=pair_centers(.53*pt[50]+.47*pt[117],.53*pt[280]+.47*pt[346],.104,.071,-.009)
-        hollow=pair_centers(.65*pt[133]+.35*pt[145],.65*pt[362]+.35*pt[374],.060,.040,.070)
-        centre=pair_centers(.64*pt[50]+.36*pt[98],.64*pt[280]+.36*pt[327],.099,.088,.017)
+        cheek,hollow,centre=geo.fields(
+            pair_centers(.53*pt[50]+.47*pt[117],.53*pt[280]+.47*pt[346],.104,.071,-.009),
+            pair_centers(.65*pt[133]+.35*pt[145],.65*pt[362]+.35*pt[374],.060,.040,.070),
+            pair_centers(.64*pt[50]+.36*pt[98],.64*pt[280]+.36*pt[327],.099,.088,.017))
         fill=np.maximum(cheek,.76*centre)
         lit+=volume*(fill*(3.9+.33*np.maximum(0.,residual))+
                      hollow*(1.8+.67*np.maximum(0.,residual)))
@@ -57,31 +57,34 @@ def model(lab,skin,params,geo,alter):
         mid=.39*pt[6]+.61*pt[4]
         base=.54*pt[4]+.46*pt[1]
         height=max(.04,float(np.linalg.norm(pt[168]-pt[4]))/max(1.,scale))
-        bridge=np.maximum(geo.field(line,.031,height*.28),geo.field(mid,.026,height*.23))
-        tip=geo.field(base,.037,.031)
-        outer=pair_centers(.54*pt[98]+.46*pt[6],.54*pt[327]+.46*pt[6],.032,.084)
-        wing=geo.pair((98,327),.037,.040,-.004)
+        upper,lower,tip,outer,wing=geo.fields(
+            (line,.031,height*.28),(mid,.026,height*.23),(base,.037,.031),
+            pair_centers(.54*pt[98]+.46*pt[6],.54*pt[327]+.46*pt[6],.032,.084),
+            (geo.centres((98,327),-.004),.037,.040))
+        bridge=np.maximum(upper,lower)
         lit+=nose*np.maximum(bridge*(6.7+.23*np.clip(residual,-5.,7.)),tip*5.1)
         dark+=nose*np.maximum(outer*5.9,wing*3.8)
 
     if orbit:
         # Eyelid bone and the natural crease are distinct. Do not paint the
         # eyeball or put a line through the eyebrow.
-        lid=pair_centers(.52*pt[159]+.48*pt[105],.52*pt[386]+.48*pt[334],.107,.038)
-        high=geo.pair((105,334),.100,.048,-.028)
-        corners=geo.pair((33,263),.044,.038,-.009)
-        root=geo.pair((107,336),.042,.080,.036)
+        lid,high,corners,root=geo.fields(
+            pair_centers(.52*pt[159]+.48*pt[105],.52*pt[386]+.48*pt[334],.107,.038),
+            (geo.centres((105,334),-.028),.100,.048),
+            (geo.centres((33,263),-.009),.044,.038),
+            (geo.centres((107,336),.036),.042,.080))
         dark+=orbit*np.maximum.reduce((lid*6.9,corners*6.,root*4.2))
         lit+=orbit*high*4.8
 
     if edge:
         # Shape the side of each photographed cheek. The highlight stays
         # inboard, with no bright fringe at the silhouette or the hairline.
-        hollow=pair_centers(.6*pt[132]+.4*pt[50],.6*pt[361]+.4*pt[280],.123,.077,.069)
-        rim=pair_centers(.73*pt[172]+.27*pt[57],.73*pt[397]+.27*pt[287],.081,.115)
-        side=pair_centers(.72*pt[234]+.28*pt[50],.72*pt[454]+.28*pt[280],.079,.151)
+        hollow,rim,side,chin=geo.fields(
+            pair_centers(.6*pt[132]+.4*pt[50],.6*pt[361]+.4*pt[280],.123,.077,.069),
+            pair_centers(.73*pt[172]+.27*pt[57],.73*pt[397]+.27*pt[287],.081,.115),
+            pair_centers(.72*pt[234]+.28*pt[50],.72*pt[454]+.28*pt[280],.079,.151),
+            (.48*pt[17]+.52*pt[152],.091,.054))
         dark+=edge*np.maximum.reduce((6.5*hollow,9.3*rim,7.6*side))
-        chin=geo.field(.48*pt[17]+.52*pt[152],.091,.054)
         lit+=edge*(2.5*chin)
 
     # Respect the original key light and strong shadows. Blur the correction,

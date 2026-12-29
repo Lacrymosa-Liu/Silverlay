@@ -6,7 +6,9 @@ only its bounds and coordinate conversion in the cache, never a Document.
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import os
 from threading import RLock
 import hashlib
 
@@ -25,6 +27,23 @@ def smooth(v):
 def original(doc):
     parent=getattr(doc,"_analysis_source",None)
     return (parent() if parent else None) or doc
+
+
+def paired(first, second):
+    """Run two independent CPU passes. Keep the second on the caller."""
+    if (os.cpu_count() or 1) >= 4:
+        pool = None
+        try:
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Hair")
+            future = pool.submit(first)
+        except (OSError, RuntimeError, MemoryError):
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+        else:
+            with pool:
+                right = second()
+                return future.result(), right
+    return first(), second()
 
 
 def memo(capacity=9):

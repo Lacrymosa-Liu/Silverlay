@@ -29,6 +29,8 @@ def _directions():
 
 
 _DIRECTIONS = tuple(_directions())
+_PEAK_BATCH = 65_536
+_MAX_PEAKS = 200_000
 
 
 def _peaks(gray, domain, fine_sign=None):
@@ -57,45 +59,68 @@ def _peaks(gray, domain, fine_sign=None):
     bank = 2.25 if fine else 3.2
     noise = cv2.blur(abs(gray - cv2.GaussianBlur(gray, (7, 7), 1.15)), (19, 19))
     best = np.maximum(2., noise[y, x] * 1.83 + .42)
+    from . import stray_gpu
+    selected = stray_gpu.select(base, sites, best, _DIRECTIONS, bank, fine_sign, _MAX_PEAKS)
+    if selected is not None:
+        if not selected:
+            return
+        use, nx, ny, z, sign = selected
+        x, y = x[use] + left_px, y[use] + top_px
+        return x, y, x.astype(np.float32)+nx*z, y.astype(np.float32)+ny*z, nx, ny, sign
     strength = np.zeros(len(sites), np.float32)
     nx, ny, offset = (np.zeros_like(strength) for _ in range(3))
+    # The six-pixel domain inset covers every rounded bank shift (<= 3
+    # per axis). Shift views of the filtered image instead of allocating
+    # two new full-length index arrays for each orientation.
+    margin = 3 * (width + 1)
+    samples = (sites - margin).astype(np.intp)
+    filtered = np.empty_like(base, order='C')
     for kernel, u, v in _DIRECTIONS:
-        avg = cv2.filter2D(base, -1, kernel).ravel()
+        avg = cv2.filter2D(base, -1, kernel, dst=filtered).ravel()
         d = round(bank*u) + width*round(bank*v)
-        left, right = avg[sites-d], avg[sites+d]
-        center = avg[sites]
-        contrast = .5*(left+right) - center
-        score = (fine_sign*contrast if fine else abs(contrast)) - .25*abs(left-right)
-        idx = np.flatnonzero(score > best)
-        if not len(idx):
-            continue
-        if not fine:
-            best[idx] = score[idx]
-        p = sites[idx]
         j, k = round(u), round(v)
         step = j + width*k
-        sign = np.sign(contrast[idx])
-        lo = (avg[p-step] - center[idx])*sign
-        hi = (avg[p+step] - center[idx])*sign
-        peak = (lo >= 0.) & (hi > 0.)
-        chosen = idx[peak]
-        if fine:
-            best[chosen] = score[chosen]
-        nx[chosen], ny[chosen] = u, v
-        offset[chosen] = .5*(lo[peak]-hi[peak])/(lo[peak]+hi[peak])*(j*u+k*v)
-        strength[chosen] = score[chosen]*sign[peak]
+        # Only the independent site comparisons are batched. Filtering and
+        # duplicate suppression still see the whole domain, including seams.
+        for start in range(0, len(sites), _PEAK_BATCH):
+            block = slice(start, start + _PEAK_BATCH)
+            index = samples[block]
+            left, right = avg[margin-d:][index], avg[margin+d:][index]
+            center = avg[margin:][index]
+            contrast = .5*(left+right) - center
+            score = (fine_sign*contrast if fine else abs(contrast)) - .25*abs(left-right)
+            idx = np.flatnonzero(score > best[block])
+            if not len(idx):
+                continue
+            if not fine:
+                best[start+idx] = score[idx]
+            p = sites[block][idx]
+            sign = np.sign(contrast[idx])
+            lo = (avg[p-step] - center[idx])*sign
+            hi = (avg[p+step] - center[idx])*sign
+            peak = (lo >= 0.) & (hi > 0.)
+            chosen = idx[peak]
+            target = start + chosen
+            if fine:
+                best[target] = score[chosen]
+            nx[target], ny[target] = u, v
+            offset[target] = .5*(lo[peak]-hi[peak])/(lo[peak]+hi[peak])*(j*u+k*v)
+            strength[target] = score[chosen]*sign[peak]
 
     # A nearby orientation may just graze a stronger ridge. Suppress that
     # duplicate before building links, including along diagonals.
     plane = np.zeros(gray.size, np.float32)
     plane[sites] = strength
-    step = np.where(abs(nx) >= abs(ny), 1, width)
+    candidates = np.flatnonzero(abs(strength) > .77*best)
+    step = np.where(abs(nx[candidates]) >= abs(ny[candidates]), 1, width)
+    p = sites[candidates]
     sign = np.sign(strength)
-    use = np.flatnonzero((abs(strength) > .77*best) &
-                         (plane[sites-step]*sign < abs(strength)) &
-                         (plane[sites+step]*sign <= abs(strength)))
+    magnitude = abs(strength[candidates])
+    polarity = sign[candidates]
+    use = candidates[(plane[p-step]*polarity < magnitude) &
+                     (plane[p+step]*polarity <= magnitude)]
     # Dense repeating fields are ambiguous. Bound the graph's working set.
-    if not 1 < len(use) <= 200_000:
+    if not 1 < len(use) <= _MAX_PEAKS:
         return
     x, y, nx, ny, z = x[use], y[use], nx[use], ny[use], offset[use]
     x += left_px

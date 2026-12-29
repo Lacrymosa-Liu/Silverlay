@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import cv2
 
+from . import hair_view
 from .people import match_face
 
 
@@ -31,28 +32,42 @@ def plan(doc,face,others,scene,strength):
     s=strength*.01
     result={}
     report={}
-    def inspect(name,module):
+    def inspect(module):
         try:
             r=module.inspect(doc,face,unique)
-            report[name]=r.get("status")=="ok"
-            return r if report[name] else None
+            return r if r.get("status")=="ok" else None,False
         except (ImportError,OSError,RuntimeError,ValueError,cv2.error):
-            report[name]=False
-            report[name.removesuffix("_available")+"_failed"]=True
-            return None
-    part=inspect("hair_part_available",hair_part)
+            return None,True
+
+    def record(name,reading):
+        value,failed=reading
+        report[name+"_available"]=value is not None
+        if failed:
+            report[name+"_failed"]=True
+        return value
+
+    part=record("hair_part",inspect(hair_part))
+    # The backdrop search and the interior checks use immutable source
+    # pixels. Keep the two large interior crops out of memory together.
+    def interior():
+        return inspect(stray_skin),inspect(hair_colour)
+    if hair_view.original(doc).width*face["bbox"][2]>=300:
+        background,(skin,finish)=hair_view.paired(lambda:inspect(stray_auto),interior)
+    else:
+        background=inspect(stray_auto)
+        skin,finish=interior()
     if part:
         width=float(part.get("width_px",0.))
         face_px=max(1.,face["bbox"][2]*doc.width)
         # Keep the natural part visible while reducing conspicuous scalp.
         result["hair_part_fill"]=(42.+24.*_unit(width/(.047*face_px)))*s
-    stray=inspect("hair_stray_face_available",stray_skin)
+    stray=record("hair_stray_face",skin)
     if stray:
         traces=float(stray.get("traces",1.))
         result["hair_stray_face"]=(74.+18.*_unit(traces/6.))*s
-    if inspect("hair_stray_background_available",stray_auto):
+    if record("hair_stray_background",background):
         result["hair_stray_background"]=76.*s
-    color=inspect("hair_finish_available",hair_colour)
+    color=record("hair_finish",finish)
     if color:
         # Dark hair benefits from sheen separation rather than uniform lift;
         # bright hair should retain real specular headroom.
@@ -68,8 +83,21 @@ def plan(doc,face,others,scene,strength):
             peak=fallback.get("hair_p90",mid+.16)
         bright=_unit((peak-.61)/.34)
         separation=_unit((peak-mid-.05)/.23)
-        result.update(hair_lustre=(55.+18.*separation-28.*bright)*s,
-                      hair_silk=(62.-12.*bright)*s,
-                      hair_strand=(52.-8.*bright)*s)
+        silk,strand=62.,52.
+        if "person_hair_disorder" in color and "person_hair_crossings" in color:
+            disorder=color["person_hair_disorder"]
+            crossings=color["person_hair_crossings"]
+            report.update(person_hair_disorder=disorder,person_hair_crossings=crossings)
+            # The two energies have distinct ranges. Give smooth locks a
+            # light finish and spend more of the slider range on real breaks.
+            silk=39.+47.*_unit((disorder-.002)/.011)
+            strand=24.+56.*_unit(crossings/.014)
+        # The manual lustre tool has a wider mask than grooming. Do not
+        # suggest it when that mask also contains a detached second head.
+        if color.get("detached_hair"):
+            report["hair_lustre_unassigned"]=True
+        else:
+            result["hair_lustre"]=(55.+18.*separation-28.*bright)*s
+        result.update(hair_silk=(silk-12.*bright)*s,hair_strand=(strand-8.*bright)*s)
     report["hair_available"]=float(bool(result))
     return result,report
