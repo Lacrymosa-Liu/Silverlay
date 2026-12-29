@@ -35,7 +35,7 @@ def _sheets(samples, folder, prefix):
         Image.fromarray(np.concatenate(cells, axis=1)).save(folder / f"{prefix}-{name}.png")
 
 
-def _desktop(source, folder, digest, intent, portrait_only, manual):
+def _desktop(source, folder, digest, intent, portrait_only, manual, subject=None):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
     from qingying import dialogs, engine, geometry, portrait, ui
@@ -146,6 +146,11 @@ def _desktop(source, folder, digest, intent, portrait_only, manual):
             idle()
         if not window.portrait.get("face"):
             raise ValueError("No detected primary face")
+        if subject:
+            window.nav_buttons[2].click()
+            idle()
+            if not window.subject_select.isVisible() or not window.subject_select.isEnabled():
+                raise ValueError("Portrait treatment selector is unavailable")
         if window.just_person.isChecked() != portrait_only:
             window.just_person.click()
         if intent:
@@ -155,9 +160,22 @@ def _desktop(source, folder, digest, intent, portrait_only, manual):
         for label, level in (("low", 25), ("normal", 74), ("high", 98)):
             window.auto_shape.slider.setValue(level)
             if label == "low":
-                window.balanced_button.click()
+                if subject:
+                    # Activating the treatment combo itself requests auto.
+                    # A second click would hide a disconnected selector.
+                    combo = window.subject_select
+                    index = combo.findData(subject)
+                    if index < 0:
+                        raise ValueError("Treatment missing from desktop")
+                    combo.setCurrentIndex(index)
+                    combo.activated.emit(index)
+                else:
+                    window.balanced_button.click()
             idle()
-            if window.last_report[window.current_path]["shape"] != level:
+            report = window.last_report[window.current_path]
+            if subject and (report["subject"] != subject or window._choices()["subject"] != subject):
+                raise ValueError("Treatment changed between slider steps")
+            if report["shape"] != level:
                 raise ValueError("Shape did not reach the automatic recommendation")
             record(label)
 
@@ -227,6 +245,8 @@ def main():
     parser.add_argument("--split", choices=("dev", "blind"), required=True)
     parser.add_argument("--intent", choices=("cover", "natural"))
     parser.add_argument("--portrait-only", action="store_true")
+    parser.add_argument("--subject", choices=list(dict(bench.treatments.CHOICES)),
+                        help="activate a treatment in the visible portrait selector")
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--rpc", nargs="+", choices=("low", "normal", "high"))
     args = parser.parse_args()
@@ -243,7 +263,7 @@ def main():
         raise ValueError("Unexpected input bytes")
     cv2.setNumThreads(1)
     os.environ["SILVERLAY_HOME"] = os.environ["QINGYING_HOME"] = str(folder / "qt-home")
-    entries = _desktop(source, folder, digest, args.intent, args.portrait_only, args.manual)
+    entries = _desktop(source, folder, digest, args.intent, args.portrait_only, args.manual, args.subject)
     if args.rpc:
         os.environ["SILVERLAY_HOME"] = os.environ["QINGYING_HOME"] = str(folder / "rpc-home")
         _replay(source, folder, entries, args.rpc)

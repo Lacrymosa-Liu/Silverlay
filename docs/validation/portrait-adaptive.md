@@ -799,3 +799,60 @@ or `--directions cover_low cover_normal cover_high` for a shape-slider
 change at constant portrait strength. Use `--measure` for the composed
 coordinate map. Keep the blend of makeup and skin active for the end
 result and compare with `--isolate-shape` on the identical originals.
+
+### Selecting a treatment on the desktop at 7d49972
+
+Start the application probe with the treatment in addition to portrait
+scope. Select a different output directory for each repeat.
+
+```sh
+QT_QPA_PLATFORM=offscreen python -m tests.portrait_entry_probe /private/sources.json /private/ui-check CASE --split dev --portrait-only --subject m_pop --manual --rpc low normal high
+```
+
+The probe switches to the portrait panel, checks that the selector is
+visible and enabled and sends its activation signal. No additional
+automatic button click is used. Check both the persisted choices and
+analysis report after each shape change. Portrait strength remains 92
+and makeup 100. The actual Qt export dialog writes full-size PNGs.
+
+* Short hair, 961 × 1440, `m_pop`. At 25, 74 and 98 the measured width
+  gains were 1.50%, 3.96% and 5.60%. Lid opening grew by 1.38%, 3.72%
+  and 5.23%. The jaw narrowed by 0.58%, 1.02% and 1.16%. Nose width
+  moved from −4.55% at 98 to −9.46% with a manual setting of −70.
+* Pink fringe, 824 × 969, `f_polished`. At the same amounts the exposed
+  eye widened by 1.20%, 3.54% and 4.68%. Peak measured travel there was
+  0.42, 1.24 and 1.64 px. Both corner and lid samples under the fringe
+  had zero measured movement. The jaw stayed still. Nose width moved
+  from −5.77% to −8.40% with the manual edit.
+
+On these two photos all ten canvas captures matched their separate
+preview renders exactly. Both manual edits preserved the eye readings.
+All three automatic settings of the first and the middle setting of the
+second matched independent stdio MCP replays, both the face controls and
+the decoded export RGB. Inspected the panel screenshot and both eye
+windows at source resolution. These two images fit the preview limit.
+
+### Matched full-size checks
+
+For the surface-only PNG pair at 2d396da and 3aceb0e the high cheek
+ratios on the moustached portrait were 0.804 / 0.817 before and
+0.864 / 0.868 after. On the bright makeup portrait the corresponding
+ratios were 0.872 / 0.893 and 0.925 / 0.950. Both cheeks across all six
+paired photos at 50 and 100 had higher band contrast and positive change
+in signed similarity. The source crops were byte-identical across the
+runs. The two small face windows in a group photo largely overlap, so
+these are paired image diagnostics, not independent skin observations.
+
+Repeated the eleven combined controls on original-size images including
+7044 × 5760 with 69 traced scene segments. The two arms at 9dd54de and
+2ba67d8 used the same sources, shape settings and sampler. On the
+confident-background grid, sites travelling over half an output pixel
+fell from 8504 to 435 at normal and from 8829 to 444 at high. Maximum
+travel went from 11.39 to 3.23 px and 12.21 to 3.45 px. The maximum
+absolute marked-line displacement was unchanged at 1.01 and 1.12 px,
+as was its worst bend RMS at 0.049 and 0.054 px. Primary eye width
+readings were unchanged to the reported precision. Across the eleven
+silhouettes the median of high edge medians was only 0.048 px. The
+white shoulder had 3.39 px median travel and its exterior peak fell
+from 12.21 to 0.40 px. Residuals on a striped wall behind an ear and
+at a jaw against a bright window need separate investigation.
