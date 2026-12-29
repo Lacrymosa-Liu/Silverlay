@@ -320,3 +320,59 @@ def test_scene_and_model_fallbacks_can_reach_the_real_exposure_control(studio, t
     QTest.qWait(50)
     assert w.tabs.currentIndex() == 3 and w.controls["exposure"].number.hasFocus()
     assert w.history_index == 0
+
+
+def test_releasing_strength_before_switch_applies_once_and_blocks_stale_export(studio, tmp_path, monkeypatch):
+    from threading import Event
+
+    from qingying import batch
+
+    release = Event()
+    applied = []
+
+    def adjust(doc, params, state, faces, **options):
+        amount = options["strength"]
+        applied.append(amount)
+        if amount != 92:
+            assert release.wait(5)
+        patch = {"exposure": amount / 100}
+        return {**params, **patch}, state, {"patch": patch}
+
+    monkeypatch.setattr(batch, "auto_pair", adjust)
+    monkeypatch.setattr(batch, "_detect", lambda _: [])
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    click(w.balanced_button)
+    settle(w)
+    assert w.params["exposure"] == .92
+    track = w.balanced_strength.slider
+    track.setSliderDown(True)
+    track.setValue(80)
+    track.setValue(55)
+    assert applied == [92]
+    track.setSliderDown(False)
+    try:
+        assert w.locked() and not w.export_button.isEnabled() and not w.save_button.isEnabled()
+        assert not w.balanced_strength.isEnabled()
+        click(w.dir_actions["filter"])
+        click(w.dir_actions["film"])
+    finally:
+        release.set()
+    settle(w)
+    assert applied == [92, 55]
+    assert w.params["exposure"] == .55 and w.history_index == 2
+    assert w.direction_tab == "film" and w.export_button.isEnabled()
+    assert w._last_auto[4]["strength"] == 55
+    click(w.dir_actions["full"])
+    assert w.balanced_strength.number.value() == 55 and w._auto_current()
+    # Return commits the precise typed value before a subsequent switch.
+    box = w.balanced_strength.number
+    box.setFocus()
+    box.selectAll()
+    QTest.keyClicks(box, "43")
+    QTest.keyClick(box, Qt.Key.Key_Return)
+    click(w.dir_actions["film"])
+    settle(w)
+    assert applied == [92, 55, 43] and w.params["exposure"] == .43
+    assert w.direction_tab == "film" and w.history_index == 3

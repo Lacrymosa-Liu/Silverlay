@@ -1675,7 +1675,11 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         self.canvas.setEnabled(not exclusive)
         self.welcome.setEnabled(not exclusive)
         for w in [self.open_button,self.recipe_open_button,self.filmstrip]:w.setEnabled(not exclusive)
-        for w in [self.sidebar,self.save_button,self.export_button,self.undo_button,self.redo_button]:w.setEnabled(not exclusive and self.doc is not None)
+        for w in [self.save_button,self.export_button,self.undo_button,self.redo_button]:w.setEnabled(not exclusive and self.doc is not None)
+        analyzing=self._analyzing_direction()
+        self.sidebar.setEnabled(self.doc is not None and (not exclusive or analyzing))
+        for region in self.edit_regions:
+            region.setEnabled(not analyzing)
         self.gallery.setEnabled(not exclusive)
         self.open_button.setEnabled(not exclusive)
         self.project_button.setEnabled(not exclusive)
@@ -1704,7 +1708,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                 self.on_load_failure(path,message)
                 self._start_next()
                 return
-            if message=="cancelled":self._start_next();self._schedule_thumbnails();return
+            if message=="cancelled":
+                if kind=="analysis":self._finish_direction()
+                self._start_next();self._schedule_thumbnails();return
             self.canvas.pixel_pending=False
             self.canvas.set_feedback(None)
             if kind=="render":
@@ -1720,6 +1726,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
         else:
             try:callback(result)
             except Exception as exc:self.error(str(exc))
+        if kind=="analysis":self._finish_direction()
         self._start_next()
         self._schedule_thumbnails()
 

@@ -422,6 +422,9 @@ def build(o):
     r.addWidget(o.preset_button,1)
     r.addWidget(o.sync_button,2)
     ins.addWidget(foot)
+    # Keep the direction switcher reachable during an automatic adjustment.
+    # The destination can be selected while the current edit finishes.
+    o.edit_regions=(o.person_bar,o.tabs,o.direction_footer,foot)
     rail,rv=box("rail",True,(5,6,5,6),3)
     o.tool_rail=rail
     rail.setFixedWidth(60)

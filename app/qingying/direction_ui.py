@@ -141,6 +141,7 @@ class Directions:
         self._tile_frames={}
         self._amount_by_tab={}
         self._keep_group=False
+        self._next_direction=None
         self.dir_bar,row=box("directionBar",margins=(2,2,2,2),gap=2)
         self.dir_actions={}
         self.dir_group=QButtonGroup(self)
@@ -169,6 +170,7 @@ class Directions:
         """Retire outstanding source work, including cached views of the last job."""
         self._dir_timer.stop()
         self._auto_timer.stop()
+        self._next_direction=None
         self._dir_generation+=1
         self._dir_requests=[]
         self._dir_dirty=True
@@ -319,6 +321,7 @@ class Directions:
             control.reset_value=value
             control.set_value(value)
             control.changing.connect(self._auto_changed)
+            control.committed.connect(self._commit_direction)
             sliders.addWidget(control)
         self.auto_shape.setToolTip("0 保留比例。侧脸、遮挡或脸部尺寸不合适时将跳过自动塑形。")
         self.single_actions,row=box("panelbar",gap=7)
@@ -478,12 +481,17 @@ class Directions:
     def _options_changed(self,*_):
         self._auto_configure()
         self._auto_changed()
+        self._commit_direction()
 
     def expand_options(self):
         self._auto_configure()
         self.tabs.widget(2).verticalScrollBar().setValue(0)
 
     def change_direction_tab(self,key):
+        if key in TABS and self._analyzing_direction():
+            self._next_direction=key
+            self.dir_actions[key].setChecked(True)
+            return
         if self.locked() or key not in TABS:
             self.dir_actions[self.direction_tab].setChecked(True)
             return
@@ -950,7 +958,7 @@ class Directions:
         self.request_render()
 
     def _auto_changed(self,*_):
-        if self.syncing:
+        if self.syncing or self.locked():
             return
         # A zero-strength preview has to restore the original session values.
         # It should not silently move a treatment to a different face.
@@ -963,6 +971,22 @@ class Directions:
         if ((self._auto_current() and self.direction_tab=="full")
                 or (self.direction_tab in ("shape","makeup") and self.portrait.get("face"))):
             self._auto_timer.start()
+
+    def _commit_direction(self):
+        # Mouse release, Return and double-click reset must win over the
+        # debounce timer. Otherwise a fast switch or export gets old pixels.
+        if self._auto_timer.isActive():
+            self._auto_timer.stop()
+            self._repeat_if_current()
+
+    def _analyzing_direction(self):
+        return ((self.active_job is not None and self.active_job[0].kind=="analysis")
+                or any(job[0]=="analysis" for job in self.jobs))
+
+    def _finish_direction(self):
+        key,self._next_direction=self._next_direction,None
+        if key is not None:
+            self.change_direction_tab(key)
 
     def _repeat_if_current(self):
         if (self.locked() or self.direction_tab not in NAMES or not self.doc
@@ -1007,7 +1031,7 @@ class Directions:
             self._sync_controls()
             self.commit()
             self.request_render()
-        self.queue_job("analysis",work,done,"正在分析原片的光线与肤质…")
+        self.queue_job("analysis",work,done,"正在计算精修参数…")
 
     def _directions_visible(self):
         return bool(self.thumbnails_active and self.doc and self.direction_tab in TILES
