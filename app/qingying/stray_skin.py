@@ -223,8 +223,10 @@ def _stroke(line, material, size, rgb, kind, anchored, pixel=1., *, trim=False):
     if trim:
         # A bundle can cover one bank at the root. Require an uninterrupted
         # exposed part and taper inside it, never into the obscured region.
-        ok = np.flatnonzero(banks)
-        if len(ok) < max(16, .64*len(q)) or ok[-1]-ok[0]+1 != len(ok):
+        x, y = np.rint(q).astype(int).T
+        ok = np.flatnonzero(banks & (material[y, x] == kind))
+        ok = max(np.split(ok, np.flatnonzero(np.diff(ok) > 1)+1), key=len)
+        if len(ok) < max(16, .64*len(q)):
             return
         q, left, right, reliable, banks = (a[ok] for a in (q, left, right, reliable, banks))
     if banks.mean() < .78:
@@ -355,6 +357,7 @@ def _measure(source, face, others):
     paths, anchors, evidence, tips = [], [], {}, []
     domain = (material > 0) & (material != _POSSIBLE_BODY)
     cloth = material == _CLOTH
+    textile = []
     main = max(31., fr.unit*.05)
     short = max(19., fr.unit*.026) if cloth.any() else main
     for xy, sign, supported in stray_lines.measured_traces(gray, domain, short):
@@ -372,11 +375,16 @@ def _measure(source, face, others):
         x, y = np.rint(xy[0]).astype(int)
         if not cloth[y, x]:
             continue
+        textile.append((xy, sign))
         tip = stray_textile.rooted(rgb, gray, cloth, masks[2], masks[3], fr.unit, xy, sign)
         if tip is not None:
             path = _stroke(tip, material, fr.unit, rgb, _CLOTH, True, trim=True)
             if path is not None:
                 tips.append(path)
+    for line in stray_textile.patterned(rgb, gray, cloth, masks[2], masks[3], fr.unit, textile):
+        path = _stroke(line, material, fr.unit, rgb, _CLOTH, True, trim=True)
+        if path is not None:
+            tips.append(path)
     active, count = _connect(paths, material, gray, fr.unit)
     extra = tips if len(tips) <= 24 else []
     if not active and not extra:

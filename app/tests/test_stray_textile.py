@@ -53,3 +53,62 @@ def test_two_close_filaments_differ_from_a_repeating_weave(sign):
     assert stray_textile.compact(scene([-12., -6., 0., 6., 12.]), track, sign) is None
     wide = cv2.GaussianBlur(pair, (15, 15), 2.6)
     assert stray_textile.compact(wide, track, sign) is None
+
+
+@pytest.mark.parametrize('sign', [1., -1.])
+@pytest.mark.parametrize('slope,blur', [(.35, 9.), (.56, 3.5), (.74, 6.)])
+def test_render_crossing_recovers_the_different_underlying_tones(monkeypatch, sign, slope, blur):
+    _, face, _, clean, _, stack = _scene(monkeypatch, 'cloth')
+    y, x = np.indices(clean.shape[:2], np.float32)
+    t = y-632.
+    axis = x-208.+slope*t-.002*t*t
+    active = (t >= 0.) & (t <= 54.)
+    stripe = np.exp(-.5*((t-26.-.1*(x-201.))/blur)**2)
+    fabric = stack[..., 4] > 0
+    noise = np.random.default_rng(221).normal(0., .003, axis.shape).astype(np.float32)
+    field = (.81-.47*stripe if sign > 0 else .19+.47*stripe)+noise
+    clean[fabric] = field[fabric, None]
+    impact = active*.12*np.exp(-.5*(axis/.8)**2)
+    image = clean-sign*impact[..., None]
+    doc = engine.Document('', engine.srgb_to_linear(image))
+
+    def render():
+        return engine.render(doc, {'hair_stray_face': 100}, portrait_state={'face': face})
+
+    core = (impact > .064) & (t > 4.) & (t < 50.)
+    out = render()
+    for part in (core & (stripe > .7), core & (stripe < .2)):
+        assert part.any()
+        assert np.mean(abs(out[part]-clean[part])) < .018
+    far = active & (abs(axis) > 5.)
+    np.testing.assert_allclose(out[far], image[far], atol=2e-5)
+    monkeypatch.setattr(stray_textile, 'patterned', lambda *args: ())
+    np.testing.assert_allclose(render()[core], image[core], atol=2e-5)
+
+
+@pytest.mark.parametrize('sign', [1., -1.])
+@pytest.mark.parametrize('veto', ['none', 'gap', 'step', 'one_side', 'different_polarity', 'shift'])
+def test_join_requires_collinearity_a_crossed_stripe_and_full_permission(sign, veto):
+    y, x = np.indices((150, 92), np.float32)
+    level = 180. if sign > 0 else 75.
+    if veto == 'step':
+        shade = (y >= 74.)
+    else:
+        shade = np.exp(-.5*((y-74.)/6.)**2)
+    if veto == 'one_side':
+        shade *= x > 46.
+    image = level-sign*80.*shade.astype(np.float32)
+    domain = np.ones(x.shape, bool)
+    if veto == 'gap':
+        domain[73] = False
+
+    def arm(start, xx, polarity):
+        t = np.arange(26, dtype=np.float32)+start
+        q = np.column_stack((np.full_like(t, xx), t))
+        return stray_lines.Profile(q, stray_lines.normals(q, 3.), polarity, 20., 1.,
+                                   8., 1., 1., 1., 0., np.ones(len(t), bool))
+
+    first = arm(36., 46., sign)
+    second = arm(87., 54. if veto == 'shift' else 46.,
+                 -sign if veto == 'different_polarity' else sign)
+    assert bool(stray_textile._pair(first, second, domain, image, 580.)) == (veto == 'none')
