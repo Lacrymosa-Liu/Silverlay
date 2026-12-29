@@ -248,7 +248,7 @@ def run(args):
         if args.sweep:
             assert ("filter", args.sweep) in looks
             checks = [("source", "base"), ("filter", args.sweep)]
-            checks.extend(("slider", f"ev{step}") for step in (20, 40, 60, 80))
+            checks.extend(("slider", f"ev{round(ev * 100)}") for ev in args.sweep_ev)
         for group, key in checks:
             if args.only and key not in args.only:
                 continue
@@ -358,10 +358,19 @@ def main():
     parser.add_argument("--only", nargs="+", help="base, style IDs, films with _ae, balance, "
                         "balance_detail, balance_auto_*, wb_auto or wb_pick")
     parser.add_argument("--sweep", help="Select one adaptive style ID, then move the exposure slider")
+    parser.add_argument("--sweep-ev", type=float, nargs="+", metavar="EV",
+                        help="Use these stops for --sweep, e.g. 1 1.1 1.2")
     parser.add_argument("--canvas", choices=("preview", "full"),
                         help="Measure the fitted preview or check 100 percent view against native export")
     parser.add_argument("--kelvin", type=int, help="Enter a manual RAW temperature before testing styles")
     args = parser.parse_args()
+    if args.sweep_ev:
+        if not args.sweep or any(not -3. <= ev <= 3. or round(ev, 2) != ev for ev in args.sweep_ev):
+            parser.error("--sweep-ev needs --sweep and stops within ±3 at slider precision")
+        if len(set(args.sweep_ev)) != len(args.sweep_ev):
+            parser.error("Specify each stop only once")
+    else:
+        args.sweep_ev = [.2, .4, .6, .8]
     if args.sweep and (args.kelvin or args.only):
         parser.error("Use --sweep independently of --kelvin and --only")
     if args.canvas:

@@ -41,10 +41,16 @@ def arguments(*, charts=False):
                             default=["balance", "film", "reference"])
         parser.add_argument("--amount", type=int, choices=range(101), default=80, metavar="0..100")
         parser.add_argument("--edge", type=int, default=1100)
+        parser.add_argument("--bracket-end", type=float, default=1., metavar="EV",
+                            help="Last exposure slider stop in bracket (0.1 steps through +3)")
         parser.add_argument("--input-ev", type=float, metavar="EV",
                             help="Meter the 1800 px decoded input after a simulated exposure change")
 
     args = parser.parse_args()
+    if not charts:
+        if not 0.1 <= args.bracket_end <= 3. or round(args.bracket_end, 1) != args.bracket_end:
+            parser.error("--bracket-end requires tenths of a stop from 0.1 to 3")
+        args.steps = range(-2, round(args.bracket_end * 10) + 1)
     if not charts and args.edge < 32:
         parser.error("--edge must be at least 32")
     if not charts and args.input_ev is not None:
@@ -86,7 +92,7 @@ def recipes(args, doc):
         if "bracket" in args.sets:
             # Probe the exposure control with a fixed look. All six directions
             # must see the same user edit at each step.
-            for step in range(-2, 11):
+            for step in args.steps:
                 for key in adaptive:
                     yield f"ev{step:+03d}_{key}", {"exposure": step / 10., "filter_style": key,
                                                    "filter_amount": args.amount}
@@ -187,11 +193,12 @@ def compare(args, source):
         changes = {}
         for name in groups["ev+00"]:
             key = name.removeprefix("ev+00_")
-            readings = [results[f"ev{step:+03d}_{key}"] for step in range(-2, 11)]
+            readings = [results[f"ev{step:+03d}_{key}"] for step in args.steps]
             if "skin" in readings[0]:
                 increments = np.diff([r["skin"]["mean_l"] for r in readings])
                 changes[key] = dict(minimum_step=float(increments.min()),
                                     reversals=int((increments < 0.).sum()))
+        report["exposure_steps"] = [step / 10. for step in args.steps]
         report["skin_exposure_response"] = changes
     if "film_meter" in args.sets:
         from qingying import film_cpu
