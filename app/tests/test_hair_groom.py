@@ -44,6 +44,17 @@ def test_bending_fibres_survive_while_uncorrelated_noise_falls(scale, angle):
     assert np.sqrt(np.mean(error ** 2)) < 1.25
 
 
+@pytest.mark.parametrize("scale", [.68, 1., 2.35, 3.7])
+def test_unresolved_shadow_grain_does_not_supply_fibre_directions(scale):
+    y, x = np.indices((165, 238), dtype=np.float32)
+    shade = 19. + .8 * np.cos(.11 * x / scale) + .65 * np.sin(.122 * y / scale)
+    source = np.float32(shade + np.random.default_rng(102).normal(0., 3., y.shape))
+    result = _flow(source, scale=scale, values={"hair_silk": 100.})
+    change = abs(result - source)[34:-34, 34:-34]
+    assert change.mean() < .025
+    assert np.quantile(change, .98) < .25
+
+
 def test_silk_keeps_light_and_shade_of_uninterrupted_locks():
     y, x = np.indices((160, 280), dtype=np.float32)
     x += 5. * np.sin(.04 * y)

@@ -629,7 +629,11 @@ def _fibre_delta(y, mask, scale, field):
     grain = view.smooth((local(evidence) - .5) / .33)
     grain *= view.smooth((local(coarse + coherence) - 1.14) / .26)
     gain *= np.maximum(grain, .06 + .94 * np.maximum(.72 * picked, disorder))
-    return gain * correction, disorder
+    # In unresolved shadow, sensor grain alone can suggest both a ridge
+    # and a crossing. Require evidence of fibres around that ridge. Pool
+    # the confidence separately from the tangent so bends still qualify.
+    resolved = avg(mask * coherence) / np.maximum(.05, avg(mask))
+    return gain * correction, disorder, view.smooth((resolved - .21) / .26)
 
 
 def _lock_relief(y, mask, scale, field, repaired=None, disorder=1.):
@@ -762,14 +766,14 @@ def _flow(lab,mask,scale,values,exclude=None):
         field = _bundle_field(clean, target, scale)
         crossing, opacity, stride, vote = _crossing_delta(clean, target, scale, field)
         # Both settings can clear an interruption. Reconstruct it once.
-        delta = (silk + stray - silk * stray) * crossing
+        delta = (1. - silk) * stray * crossing
         if silk:
             bridge, chroma = _bridge_crossings(lab, clean, target, scale, field, crossing, opacity, stride, vote)
-            delta += silk * (bridge - crossing)
-            lab[..., 1:] += silk * chroma
             repaired = clean + bridge
-            fine, disorder = _fibre_delta(repaired, target, scale, field)
-            delta += silk * (fine + _lock_relief(clean, target, scale, field, repaired, disorder))
+            fine, disorder, resolved = _fibre_delta(repaired, target, scale, field)
+            lock = _lock_relief(clean, target, scale, field, repaired, disorder)
+            delta += silk * resolved * (bridge + fine + lock)
+            lab[..., 1:] += (silk * resolved)[..., None] * chroma
         if stray:
             fine = _luma_guide(clean, min(1.65, scale))
             cross, trust = _cross_flow(clean, target, scale, *fine)

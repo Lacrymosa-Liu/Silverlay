@@ -599,3 +599,22 @@ specified originals with the isolated silk and lock commands above.
   aligned lock. Its annotated convergence retained 95.2%, the upper arc
   90.7%. Follow the visible path through its turn on both edits. A line
   that disappears only through its middle can leave conspicuous stubs.
+
+### Distinguishing grain from conflicting hairs
+
+A sharp grain peak and two adjacent troughs can pass the crossing test.
+Require a neighbourhood of resolved fibres before applying an interior
+repair, including its chroma correction. Average the local confidences
+without averaging their angles. A turn in a resolved curl should still
+pass. The synthetic test uses unstructured noise over slowly varying
+shadow at four preview and export scales. Keep the existing positive test
+of embedded sensor noise on realigned, curving fibres.
+
+Replayed **wind_native5** at source resolution with just silk at 0/50/100.
+The marked shadow interior in 003 (9,726 measured pixels) had zero
+measured change at both strengths, up from 74.7% fibre RMS at 100 on
+bdd4cdf. The whole picture still had 669 pixels over one RGB code at
+100. The reduction scores on both crossings and the retained strand in
+001 matched bdd4cdf to three decimals. Viewed the same pixels in all five
+portraits. The central trace on the arc and the backlit boundary miss
+remain. All 308 hair tests passed.
