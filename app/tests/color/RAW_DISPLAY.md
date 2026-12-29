@@ -321,3 +321,28 @@ black pixels. The first affected positions were (2243, 2247) on a pale
 rock in vp121, (2207, 1370) on sea spray in vp148 and (3466, 1417) on
 a reflective backpack strap in vp152. These are 5, 3 and 3 pixels
 respectively. Check the native frames even when the preview looks fine.
+
+The reduced RAW meter now probes measured colours with up to two
+thirds of a stop of additional **test** gain. Above a linear maximum
+of 0.794 it keeps the earlier one-third-stop reserve. Between the two
+limits, the brightest sample is projected to unity. This only selects
+a shoulder for the user's editable stack. It cannot recover detail
+already lost at the sensor. It does not change exposure or lift a scene.
+
+On the 24 variety photos at the same strength, native Balance had zero
+new peaks and zero new blacks at either depth. Relative to 8d3678a,
+the 8-bit outputs changed in only 66 pixel positions across the three
+failures. The rolloff control changed for five photos, including two
+with identical 8-bit output. A constant one-third stop changed 65
+positions but failed the dimmer simulated reflections. A constant two
+thirds changed 678,437 positions across 12 photos. Both alternatives
+prevented the 11 new peaks. The bounded version passed 273 tests across
+the four colour suites including 24 combinations of light, strength
+and preview loss. For each of vp121, vp148, vp152 also run
+
+    python app/tests/color/interop.py ../input ../desktop --id vp121 --canvas preview --only base balance --depth 8
+
+Six original and Balance exports matched between Qt and stdio, the
+patches matched the independent meter, and all three actual exports
+had zero added endpoint pixels. Fitted-preview mean edit differences
+were 0.21, 0.16 and 0.15 levels respectively on a 255 scale.

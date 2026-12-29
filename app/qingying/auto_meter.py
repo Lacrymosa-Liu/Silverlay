@@ -405,11 +405,13 @@ def _reserve_highlights(samples, patch, strength, peaks, *, reduced_raw=False):
     count = min(128, len(samples))
     rows = np.argpartition(samples, -count, axis=0)[-count:].ravel()
     if reduced_raw and len(peaks):
-        # The editor meters a smaller demosaic. A bright reflection on one
-        # sensel can be diluted even in a 1800 px preview. Try the measured
-        # colours up to a third of a stop brighter, preserving channel ratios.
-        extra_ev = _ramp(peaks.max(), .75, .90) / 3.
-        projected = peaks / np.maximum(peaks.max(axis=1, keepdims=True), 2.**-extra_ev)
+        # A reduced demosaic can dilute a reflection even when no
+        # preview pixel is near white. Project the brightest observation
+        # toward white with between 1/3 and 2/3 stop of gain. Keep the
+        # smaller reserve on secondary colours if the frame already has
+        # strong highlights. Cap each sample without changing its hue.
+        scale = np.clip(peaks.max(), 2.**(-2. / 3.), 2.**(-1. / 3.))
+        projected = peaks / np.maximum(peaks.max(axis=1, keepdims=True), scale)
         peaks = np.concatenate((peaks, projected))
     measured = np.concatenate((samples[rows], peaks))
     highlights = engine.Document("", measured[None])
@@ -507,6 +509,6 @@ def balance(doc, strength):
         reduced = bool(doc.metadata.get("raw") and original > max(doc.width, doc.height))
         peaks = (_pinpoints(doc, chromatic=reduced or bool(fill))
                  if reduced or fill or linear is not doc.rgb else samples[:0])
-        if projected > .84 or peaks.max(initial=0.) * 2. ** (exposure * s) > .64:
+        if reduced or projected > .84 or peaks.max(initial=0.) * 2. ** (exposure * s) > .64:
             _reserve_highlights(samples, patch, s, peaks, reduced_raw=reduced)
     return patch, confidence

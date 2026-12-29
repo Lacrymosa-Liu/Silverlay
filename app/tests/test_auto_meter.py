@@ -464,11 +464,12 @@ def test_fill_protects_coloured_specular_next_to_a_brighter_white(monkeypatch, l
 
 @pytest.mark.parametrize("light", [[.30, .20, .995], [.999, .08, .02], [.99, .91, .96]])
 @pytest.mark.parametrize("strength", [45, 85])
-def test_reduced_raw_reserves_unresolved_colour_and_white_reflections(light, strength):
+@pytest.mark.parametrize("fraction", [.60, .69, .80, .86])
+def test_reduced_raw_reserves_unresolved_colour_and_white_reflections(light, strength, fraction):
     # A subpixel reflection loses energy in the editor preview. The same
     # RGB sample in a full-resolution source needs no extra reserve.
     doc = frame(ramp(.06, .41), raw=True)
-    doc.rgb[1, 0] = np.asarray(light) * .86
+    doc.rgb[1, 0] = np.asarray(light) * fraction
     native = engine.Document("", doc.rgb.copy())
     native.rgb[1, 0] = light
     measured = balance(doc, strength)["patch"]
