@@ -509,6 +509,7 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
     def _tab_changed(self,index):
         if self._drag_session is not None:
             self._stop_drag()
+        self.set_focus_view(False)
         for i,button in self.nav_buttons.items():button.setChecked(i==index)
         title,hint=self.MODE_TEXT.get(index,("",""));self.mode_title.setText(title);self.mode_hint.setText(hint)
         if index!=1 and self.canvas.tool in ("hairline","hair_cleanup","hair_fill","hair_restore"):
@@ -1937,7 +1938,9 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
     def _show_before(self,value):self.canvas.original=value;self.canvas.update()
     def _toggle_compare(self):
         if self.canvas.tool!="pan":self.compare_button.setChecked(False)
-        self.canvas.compare=self.compare_button.isChecked();self.canvas.update()
+        self.canvas.compare=self.compare_button.isChecked()
+        self.canvas.keep_split_visible()
+        self.canvas.update()
 
     def _zoom_changed(self,native):
         self.face_zoom_button.setChecked(self.canvas.face_bookmark is not None)

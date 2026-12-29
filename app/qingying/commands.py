@@ -31,7 +31,8 @@ NON_SLIDERS={"hair_dye":"染发色彩","raw_kelvin":"RAW 指定色温","hsl":"�
 class Commands:
     def install_keys(self):
         self.actions=[]
-        for key,fn in (("Ctrl+O",self.open_dialog),("Ctrl+Shift+O",self.open_folder),
+        for key,fn in (("F11",lambda:self.set_focus_view(not self.focus_view)),
+                       ("Ctrl+O",self.open_dialog),("Ctrl+Shift+O",self.open_folder),
                        ("Ctrl+S",self.save_whole_project),("Ctrl+Alt+S",self.save_current),
                        ("Ctrl+Shift+S",self.sync_dialog),("Ctrl+Shift+E",self.export_dialog),
                        ("Ctrl+Shift+K",self.culling_dialog),
@@ -73,7 +74,9 @@ class Commands:
         K=Qt.Key
         key=event.key()
         if key==K.Key_Escape:
-            if self.canvas.tool!="pan":
+            if self.focus_view:
+                self.set_focus_view(False)
+            elif self.canvas.tool!="pan":
                 self.finish_tool()
             elif self.canvas.compare:
                 self.compare_button.click()
@@ -93,6 +96,10 @@ class Commands:
             return
         if event.modifiers()!=Qt.KeyboardModifier.NoModifier:
             return super().keyPressEvent(event)
+        if (self.workspace_stack.currentIndex()==1 and self.canvas.compare
+                and key in (K.Key_BracketLeft,K.Key_BracketRight)):
+            self.canvas.move_split(step=-.05 if key==K.Key_BracketLeft else .05)
+            return
         if K.Key_0<=key<=K.Key_5:
             self.mark_photos("rating",key-K.Key_0)
             return
@@ -134,6 +141,7 @@ class Commands:
             return
         width=event.size().width()
         self.brand_en.setVisible(True)
+        self.focus_button.setText("专注" if width>=1160 else "")
         self.search_button.setText("搜索工具    Ctrl F" if width>=1280 else "")
         self.search_button.setObjectName("search" if width>=1280 else "icon")
         self.project_button.setMaximumWidth(176 if width>=1280 else 116)
@@ -257,6 +265,7 @@ class Commands:
             "G 图库    E 精修    C 对照    F 适合窗口    Z 原尺寸\n"
             "P 留用    X 排除    U 清除旗标    0–5 星级    6–9 色标\n"
             "R 裁剪    M 蒙版    J 修复    S 图章    L 液化    H 抓手\n"
+            "F11 专注查看    D 人物细节    [ ] 移动分割线\n"
             "I 白平衡取样    Y 分屏    按住反斜杠对比    Esc 退出工具\n"
             "Ctrl+F 搜索工具    Ctrl+S 存项目    Ctrl+Alt+S 存单张配方\n"
             "Ctrl+Shift+K 智能选片    Ctrl+Shift+S 同步    Ctrl+Shift+E 导出\n\n"

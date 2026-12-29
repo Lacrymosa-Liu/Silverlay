@@ -92,6 +92,7 @@ def hline():
 
 def topbar(o,parent):
     w,row=box("topbar",margins=(16,0,14,0),gap=7)
+    o.topbar=w
     parent.addWidget(w)
     w.setFixedHeight(52)
     mark=label("")
@@ -118,6 +119,8 @@ def topbar(o,parent):
         o.work_group.addButton(b,i)
         row.addWidget(b)
     row.addStretch(1)
+    o.focus_button=button("专注",lambda:o.set_focus_view(True),"expand",tip="隐藏编辑面板，专注查看照片  F11")
+    row.addWidget(o.focus_button)
     o.search_button=button("搜索工具    Ctrl F",o.search_tools,"search","search","在全部参数和工具中查找  Ctrl+F")
     row.addWidget(o.search_button)
     o.open_button=button("导入",o.open_dialog,"in","quiet","导入照片  Ctrl+O")
@@ -173,8 +176,11 @@ def toolbar(o,parent):
     o.before_button.pressed.connect(lambda:o._show_before(True))
     o.before_button.released.connect(lambda:o._show_before(False))
     row.addWidget(o.before_button)
-    o.compare_button=button("对比",o._toggle_compare,"compare",tip="拖动分割线对比前后  Y",check=True)
+    o.compare_button=button("对比",o._toggle_compare,"compare",tip="前后对比  Y  ·  拖动分割线或按 [ ] 移动，双击分割线居中",check=True)
     row.addWidget(o.compare_button)
+    o.exit_focus=button("退出专注   Esc",lambda:o.set_focus_view(False),"expand","normal")
+    o.exit_focus.hide()
+    row.addWidget(o.exit_focus)
     o.tool_status,ts=box("canvasbar",margins=(14,3,14,3),gap=6)
     o.tool_hint=label("","accent")
     o.tool_hint.setWordWrap(True)

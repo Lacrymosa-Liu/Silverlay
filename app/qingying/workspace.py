@@ -77,6 +77,9 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self.pending_restore=None
         self._order_actions=[]
         self._redo_order_actions=[]
+        self._strip_preferences={}
+        self._strip_visible=None
+        self.focus_view=False
 
     def refresh_thumb(self,path):
         if self._disposed:
@@ -198,12 +201,18 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
               and not self.sidebar.isEnabled())
         if home and not self.sidebar.isHidden():
             self.start_import.setFocus()
+        focus=self.focus_view and not home
+        self.topbar.setVisible(not focus)
+        self.focus_button.setVisible(self.doc is not None and self.workspace_stack.currentIndex()==1)
+        self.exit_focus.setVisible(focus)
         self.home_help.setVisible(home)
         self.canvas_stack.setCurrentIndex(0 if home else 1)
         for widget in (*self.mode_buttons,self.open_button,self.queue_button,self.search_button,
-                       self.save_button,self.export_separator,self.export_button,self.canvas_toolbar,
-                       self.strip,self.sidebar,self.tool_rail):
+                       self.save_button,self.export_separator,self.export_button,self.canvas_toolbar):
             widget.setVisible(not home)
+        for widget in (self.strip,self.sidebar,self.tool_rail):
+            widget.setVisible(not home and not focus)
+        self._sync_strip()
         if home:
             self.start_apply.setEnabled(self.film_available)
             if not self.film_available:
@@ -443,10 +452,45 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         self.photo_info.setText(f"{key}   {w} × {h}")
         self.photo_info.setToolTip(doc.icc_note+"\n"+"\n".join(f"{k}   {v}" for k,v in m.items() if k!="raw_wb_matrix"))
 
+    def set_focus_view(self,active):
+        if active and (self.doc is None or self.locked() or self.workspace_stack.currentIndex()!=1):
+            return
+        if self.focus_view==active:
+            return
+        if active and self.canvas.tool!="pan":
+            self.finish_tool()
+        self.focus_view=active
+        self._workspace_chrome()
+        self.canvas.setFocus()
+        self.thumbnails_active=not active and self.tabs.currentIndex()==2
+        if active:
+            self.thumbnail_generation+=1
+            self.thumbnail_timer.stop()
+            self._queue_directions()
+        else:
+            self._refresh_style_thumbnails()
+
+    def _strip_context(self):
+        if self.workspace_stack.currentIndex()==2:
+            return "survey"
+        return "single" if len(self.paths)<=1 else "multiple"
+
+    def _sync_strip(self):
+        gallery=self.workspace_stack.currentIndex()==0
+        context=self._strip_context()
+        visible=not gallery and self._strip_preferences.get(context,context!="single")
+        self.show_strip.setVisible(not gallery)
+        if visible!=self._strip_visible:
+            self.filmstrip.setVisible(visible)
+            self.show_strip.setIcon(theme.icon("chevron" if visible else "library"))
+            hint="收起照片栏" if visible else "展开照片栏"
+            self.show_strip.setToolTip(hint)
+            self.show_strip.setAccessibleName(hint)
+            self._strip_visible=visible
+
     def toggle_strip(self):
-        visible=self.filmstrip.isHidden()
-        self.filmstrip.setVisible(visible)
-        self.show_strip.setIcon(theme.icon("chevron" if visible else "library"))
+        self._strip_preferences[self._strip_context()]=self.filmstrip.isHidden()
+        self._sync_strip()
 
     def _set_survey(self):
         targets=self.selected_paths()
@@ -467,6 +511,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
             return
         if self.doc is not None:
             self.commit()
+        self.set_focus_view(False)
         self.pairs.leave_comparison(index)
         if index!=1:
             self.finish_tool()
@@ -481,8 +526,6 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         was=self.workspace_stack.currentIndex()
         self.workspace_stack.setCurrentIndex(index)
         self.mode_buttons[index].setChecked(True)
-        self.show_strip.setVisible(index!=0)
-        self.filmstrip.setVisible(index!=0)
         self.thumbnails_active=index==1 and self.tabs.currentIndex()==2
         if not self.thumbnails_active:
             self.thumbnail_generation+=1
@@ -888,6 +931,7 @@ class Workspace(lut_recovery.LutRecovery,ClientProofs):
         return answer==QMessageBox.StandardButton.Discard
 
     def _reset_workspace(self):
+        self.focus_view=False
         self._reset_lut_choices()
         self.revision+=1
         self.timer.stop()

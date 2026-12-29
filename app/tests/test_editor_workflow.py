@@ -151,3 +151,110 @@ def test_failed_import_cannot_apply_a_stock_to_the_next_photo(studio, tmp_path, 
     w.focus_path(good)
     settle(w)
     assert w.current_path == good and not w.params["film_enabled"]
+
+
+def test_single_and_group_strip_preferences_survive_workspace_switches(studio, tmp_path):
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    assert w.filmstrip.isHidden() and w.show_strip.isVisible()
+    before = w.canvas.image_rect().height()
+    click(w.show_strip)
+    assert w.filmstrip.isVisible() and w.canvas.image_rect().height() < before
+    click(w.show_strip)
+    w.open_paths([photo(tmp_path, "b.png")])
+    settle(w)
+    assert w.filmstrip.isVisible()
+    click(w.show_strip)
+    click(w.mode_buttons[0])
+    assert not w.show_strip.isVisible()
+    click(w.mode_buttons[1])
+    assert w.filmstrip.isHidden()
+    click(w.mode_buttons[2])
+    assert w.filmstrip.isVisible()
+    click(w.mode_buttons[1])
+    assert w.filmstrip.isHidden()
+
+
+def test_focus_view_is_reversible_without_changing_the_recipe_or_split(studio, tmp_path):
+    w = studio
+    w.open_paths([photo(tmp_path)])
+    settle(w)
+    original = w.signature()
+    height = w.canvas.image_rect().height()
+    click(w.focus_button)
+    assert w.focus_view and w.exit_focus.isVisible() and not w.thumbnails_active
+    assert all(b.isHidden() for b in (w.sidebar, w.strip, w.topbar))
+    assert w.canvas.image_rect().height() > height
+    QTest.keyClick(w.canvas, Qt.Key.Key_Y)
+    assert w.canvas.compare
+    QTest.keyClick(w.canvas, Qt.Key.Key_BracketRight)
+    assert w.canvas.split == pytest.approx(.55)
+    QTest.keyClick(w.canvas, Qt.Key.Key_Escape)
+    assert not w.focus_view and w.canvas.compare
+    assert w.sidebar.isVisible() and w.strip.isVisible() and w.filmstrip.isHidden()
+    QTest.keyClick(w.canvas, Qt.Key.Key_F11)
+    assert w.focus_view
+    click(w.exit_focus)
+    assert not w.focus_view and w.signature() == original
+    QTest.keyClick(w.canvas, Qt.Key.Key_F11)
+    w.activate_tool(3)
+    assert not w.focus_view and w.sidebar.isVisible() and w.canvas.tool == "heal"
+
+
+def test_zoomed_split_stays_reachable_and_masks_only_appear_on_the_edit(app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QImage
+    from qingying.canvas import PhotoCanvas
+
+    canvas = PhotoCanvas()
+    canvas.resize(800, 500)
+    canvas.show()
+    app.processEvents()
+    frames = []
+    for colour in ("red", "green", "blue"):
+        frame = QImage(1200, 800, QImage.Format.Format_RGB888)
+        frame.fill(QColor(colour))
+        frames.append(frame)
+    try:
+        canvas.set_images(frames[0], frames[1], (1200, 800), overlay=frames[2])
+        canvas.show_mask = canvas.compare = True
+        canvas.set_zoom(2.)
+        QTest.mousePress(canvas, Qt.MouseButton.MiddleButton, pos=QPoint(380, 100))
+        QTest.mouseMove(canvas, QPoint(-300, 100))
+        QTest.mouseRelease(canvas, Qt.MouseButton.MiddleButton, pos=QPoint(-300, 100))
+        rect = canvas.image_rect()
+        divider = round(rect.x()+rect.width()*canvas.split)
+        assert 12 <= divider <= canvas.width()-12
+        QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(divider, 100))
+        assert rect.x()+rect.width()*canvas.split == pytest.approx(400.)
+        assert canvas.zoom_scale == 2.
+        view = canvas.grab().toImage()
+        assert view.pixelColor(200, 150) == QColor("red")
+        assert view.pixelColor(600, 150) == QColor("blue")
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(400, 250))
+        QTest.mouseMove(canvas, QPoint(320, 250))
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(320, 250))
+        assert rect.x()+rect.width()*canvas.split == pytest.approx(320.)
+    finally:
+        canvas.close()
+
+
+def test_temporarily_showing_the_original_cannot_paint_over_hidden_edits(app):
+    from PySide6.QtGui import QImage
+    from qingying.canvas import PhotoCanvas
+
+    canvas = PhotoCanvas()
+    frame = QImage(500, 500, QImage.Format.Format_RGB888)
+    frame.fill(Qt.GlobalColor.gray)
+    canvas.set_images(frame, frame, (500, 500))
+    canvas.tool = "add"
+    edits = []
+    canvas.stroke_finished.connect(edits.append)
+    canvas.original = True
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton)
+    assert not edits
+    canvas.original = False
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton)
+    assert len(edits) == 1
+    canvas.close()

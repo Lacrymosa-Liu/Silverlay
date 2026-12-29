@@ -9,6 +9,7 @@ from . import theme
 from .theme import icon
 
 theme.ICONS.update({
+    "expand":"M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
     "detailFace":"M7 3H3v4M17 3h4v4M7 21H3v-4m14 4h4v-4M8 11V9a4 4 0 0 1 8 0v2c0 3-2.3 5-4 5s-4-2-4-5ZM6 19q6-4 12 0",
     "up":"M5 15l7-7 7 7",
     "lens":"M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0ZM18 12a6 6 0 1 0-12 0 6 6 0 1 0 12 0ZM9 12a3 3 0 0 1 3-3",

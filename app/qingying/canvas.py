@@ -311,6 +311,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         if self.logical_size!=size and self.face_bookmark is not None:
             self.inspected_person=None
         self.logical_size = size
+        self._clamp_offset()
         self.overlay = overlay
         if self.source_map is not source_map:
             self._point_cache.clear()
@@ -368,7 +369,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         w,h=self.logical_size
         factor=min(max(1,self.width()-30)/max(1,w*(r-l)*1.32),
                    max(1,self.height()-30)/max(1,h*(b-t)*1.32))
-        fit=max(.001,min((self.width()-52)/w,(self.height()-52)/h))
+        fit=self.fit_scale
         self._cancel_gesture()
         if self.face_bookmark is None:
             self.face_bookmark=(self.zoom_scale,QPointF(self.offset),self.split)
@@ -391,6 +392,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         self._cancel_gesture()
         self.zoom_scale=ratio
         self.offset=QPointF()
+        self.keep_split_visible()
         self.update()
         self.zoom_changed.emit(self.zoom_native)
 
@@ -399,6 +401,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         self._cancel_gesture()
         self.zoom_scale = 1.0 if native else None
         self.offset = QPointF()
+        self.keep_split_visible()
         self.update()
         self.zoom_changed.emit(native)
 
@@ -407,9 +410,13 @@ class PhotoCanvas(GradientHandles,QWidget):
         return self.zoom_scale is not None and abs(self.zoom_scale - 1.) < .0001
 
     @property
-    def scale(self):
+    def fit_scale(self):
         w, h = self.logical_size
-        return self.zoom_scale/self.devicePixelRatioF() if self.zoom_scale is not None else max(.001, min((self.width()-52)/w, (self.height()-52)/h))
+        return max(.001, min((self.width()-28)/w, (self.height()-28)/h))
+
+    @property
+    def scale(self):
+        return self.zoom_scale/self.devicePixelRatioF() if self.zoom_scale is not None else self.fit_scale
 
     @property
     def display_scale(self):
@@ -437,7 +444,7 @@ class PhotoCanvas(GradientHandles,QWidget):
         pos = event.position()
         old = self.image_rect()
         anchor = QPointF((pos.x()-old.x())/old.width(), (pos.y()-old.y())/old.height())
-        fit = max(.001, min((self.width()-52)/self.logical_size[0], (self.height()-52)/self.logical_size[1]))
+        fit = self.fit_scale
         self.zoom_scale = max(min(.05, fit*self.devicePixelRatioF()), min(8., self.display_scale * 1.2**max(-5., min(5., delta))))
         dw, dh = self.logical_size[0]*self.scale, self.logical_size[1]*self.scale
         self.offset = QPointF(pos.x()-self.width()/2-(anchor.x()-.5)*dw,
@@ -456,6 +463,35 @@ class PhotoCanvas(GradientHandles,QWidget):
             dx, dy = max(0., (w*self.scale-self.width())/2+52), max(0., (h*self.scale-self.height())/2+52)
         self.offset.setX(max(-dx, min(dx, self.offset.x())))
         self.offset.setY(max(-dy, min(dy, self.offset.y())))
+        self.keep_split_visible()
+
+    def move_split(self, x=None, *, step=0.):
+        """Keep the handle in reach. Sampling still uses full image coordinates."""
+        if self.after is None or not self.compare:
+            return
+        rect = self.image_rect()
+        visible = rect.intersected(QRectF(self.rect()))
+        if visible.isEmpty():
+            return
+        if step:
+            x = rect.left() + self.split * rect.width() + visible.width() * step
+        if x is None:
+            x = visible.center().x()
+        margin = min(16., visible.width()/4)
+        x = min(visible.right()-margin, max(visible.left()+margin, x))
+        self.split = (x - rect.left()) / rect.width()
+        self.update()
+
+    def keep_split_visible(self):
+        if self.compare and self.after is not None:
+            rect = self.image_rect()
+            self.move_split(rect.left() + rect.width()*self.split)
+
+    def _on_split(self, pos):
+        if not self.compare or self.original or self.tool!="pan":
+            return False
+        rect = self.image_rect()
+        return rect.top() <= pos.y() <= rect.bottom() and abs(pos.x()-rect.left()-rect.width()*self.split)<16
 
     def image_rect(self):
         w, h = self.logical_size
@@ -521,6 +557,13 @@ class PhotoCanvas(GradientHandles,QWidget):
                         p.drawLine(target+d*(r/length),donor-d*(r/length))
         p.restore()
 
+    @staticmethod
+    def _compare_label(painter, left, title):
+        badge = QRectF(left, 12, 66, 24)
+        painter.fillRect(badge, QColor(17, 17, 19, 210))
+        painter.setPen(QColor("#ECEBE8"))
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, title)
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#101113"))
@@ -560,25 +603,34 @@ class PhotoCanvas(GradientHandles,QWidget):
             overlay = self._protect_overlay()
             if overlay is not None:
                 p.drawImage(rect, overlay)
+        if self.show_mask and self.overlay is not None and not self.original:
+            p.drawImage(rect, self.overlay)
         if self.compare and not self.original:
+            visible = rect.intersected(QRectF(self.rect()))
             x = rect.left() + rect.width() * self.split
             p.save()
             p.setClipRect(QRectF(rect.left(), rect.top(), rect.width() * self.split, rect.height()))
+            p.fillRect(rect, QColor("#c1c7ce"))
             p.drawImage(rect, self.before)
             p.restore()
             p.setPen(QPen(QColor("#F4F2EE"), 1.5))
-            p.drawLine(QPointF(x, max(0, rect.top())), QPointF(x, min(self.height(), rect.bottom())))
-            p.setBrush(QColor("#141416")); p.drawEllipse(QPointF(x, self.height() / 2), 14, 14)
-            p.setPen(QColor("#ffffff")); p.drawText(QRectF(x-14, self.height()/2-14, 28, 28), Qt.AlignmentFlag.AlignCenter, "↔")
-        if self.show_mask and self.overlay is not None and not self.original:
-            p.drawImage(rect, self.overlay)
+            p.drawLine(QPointF(x, visible.top()), QPointF(x, visible.bottom()))
+            # Leave the middle of the loupe clear for eyes and skin detail.
+            y = max(visible.center().y(), visible.bottom()-32)
+            p.setBrush(QColor("#141416"))
+            p.drawEllipse(QPointF(x, y), 13, 13)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(QRectF(x-13, y-13, 26, 26), Qt.AlignmentFlag.AlignCenter, "↔")
         if self.show_hair_guide and self.hair_guide is not None and not self.original and not self.compare:
             p.drawImage(rect, self.hair_guide)
-        if self.compare or self.original:
-            p.fillRect(QRectF(20, 20, 95, 26), QColor(17, 17, 19, 210))
-            p.setPen(QColor("#ECEBE8"))
-            p.drawText(QRectF(20, 20, 95, 26), Qt.AlignmentFlag.AlignCenter,
-                       "调整前" if self.original else "前  /  后")
+        if self.original:
+            self._compare_label(p, max(12,rect.left()-78), "原图")
+            return
+        if self.compare:
+            if x >= 80:
+                self._compare_label(p, max(12,rect.left()-78), "原图")
+            if x <= self.width()-80:
+                self._compare_label(p, min(self.width()-78,rect.right()+12), "调整后")
         if self.pixel_pending and not self.original:
             p.fillRect(QRectF(16,self.height()-40,160,25),QColor(16,17,24,200))
             p.setPen(QColor("#DCE4FF"))
@@ -690,6 +742,9 @@ class PhotoCanvas(GradientHandles,QWidget):
             return
         self.setFocus()
         self._cancel_gesture()
+        if self.original and self.tool!="pan":
+            self.hint.emit("松开原图对比后再取样或涂抹")
+            return
         pos = event.position()
         self.cursor_pos = pos
         if self.tool in ("picker","color_pick") and self.image_rect().contains(pos):
@@ -730,7 +785,7 @@ class PhotoCanvas(GradientHandles,QWidget):
                     self._press_time = time.monotonic()
                     self._hold_timer.start()
                     self._schedule_live()
-        elif self.compare and abs(pos.x() - (self.image_rect().x()+self.image_rect().width()*self.split)) < 22:
+        elif self._on_split(pos):
             self.drag_split = True
         else:
             self.drag_origin = pos
@@ -739,6 +794,11 @@ class PhotoCanvas(GradientHandles,QWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.position(); self.cursor_pos = pos
+        over_split = self.drag_split or self._on_split(pos)
+        if over_split and self.cursor().shape()!=Qt.CursorShape.SizeHorCursor:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif not over_split and self.cursor().shape()==Qt.CursorShape.SizeHorCursor:
+            self.unsetCursor()
         if self._handle is not None:
             if event.buttons() & Qt.MouseButton.LeftButton:
                 self._move_handle(pos)
@@ -754,7 +814,7 @@ class PhotoCanvas(GradientHandles,QWidget):
             else:
                 self._cancel_gesture()
         elif self.drag_split:
-            if event.buttons() & Qt.MouseButton.LeftButton:self.split = self.point_normalized(pos)[0]
+            if event.buttons() & Qt.MouseButton.LeftButton:self.move_split(pos.x())
             else:self._cancel_gesture()
         elif self.drag_origin is not None:
             if event.buttons() & self._pan_button:
@@ -805,10 +865,15 @@ class PhotoCanvas(GradientHandles,QWidget):
         elif stroke is not None:self.stroke_finished.emit(stroke)
 
     def leaveEvent(self, event):
+        self.unsetCursor()
         self.cursor_pos = None; self.update()
 
     def mouseDoubleClickEvent(self, event):
         if self.after is None or self.tool!="pan" or event.button()!=Qt.MouseButton.LeftButton:
+            return
+        if self._on_split(event.position()):
+            self._cancel_gesture()
+            self.move_split()
             return
         if self.zoom_native:
             self.set_native(False)

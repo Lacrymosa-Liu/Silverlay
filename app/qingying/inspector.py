@@ -541,6 +541,8 @@ class Inspector(Directions,SpotTools,WhiteBalance):
             self.sync_tool_buttons()
 
     def sync_tool_buttons(self):
+        if self.canvas.tool!="pan":
+            self.set_focus_view(False)
         for key,b in self.toolbar_tools.items():
             if b.isCheckable() and key!="grid":
                 b.setChecked(self.canvas.tool==key)
