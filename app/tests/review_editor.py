@@ -84,6 +84,14 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
                 control = getattr(window, key)
                 if control.isVisible():
                     step[key] = [control.visibleRegion().boundingRect().height(), control.height()]
+            if window.tiles_area.isVisible():
+                step["visible_styles"] = sum(
+                    tile.visibleRegion().boundingRect() == tile.rect() for tile in window.tiles)
+            if cards.isVisible():
+                region = cards.viewport().visibleRegion()
+                rects = (cards.visualItemRect(cards.item(i)) for i in range(cards.count()))
+                step["visible_films"] = sum(
+                    not rect.isEmpty() and region.intersected(rect).boundingRect() == rect for rect in rects)
 
     def reveal(button):
         # Sending an event directly to a widget outside the viewport can
@@ -161,7 +169,12 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
 
     def measure_film_drag():
         # Time real mouse-event dispatch plus paint, not photo rendering FPS.
+        from PySide6.QtTest import QSignalSpy
+
         track = window.smart_film_strength.slider
+        reveal(track)
+        assert track.isEnabled()
+        changes = QSignalSpy(track.valueChanged)
         durations = []
         history = window.history_index
         y = track.height() // 2
@@ -176,10 +189,13 @@ def review(app, window, files, dest, size, report, benchmark, portrait_history, 
         QTest.mouseRelease(track, Qt.MouseButton.LeftButton, pos=point)
         release = monotonic()
         settle()
-        report["film_drag_ms"] = dict(steps=len(durations), median=round(median(durations), 2),
+        report["film_drag_ms"] = dict(changes=changes.count(), last=track.value(),
+                                      steps=len(durations), median=round(median(durations), 2),
                                       p95=round(sorted(durations)[37], 2),
                                       gesture=round(1000*(release-start)),
                                       after_release=round(1000*(monotonic()-release)))
+        # A clipped, disabled or ignored drag would look deceptively fast.
+        assert changes.count() >= len(durations)-1, report["film_drag_ms"]
         assert window.history_index == history+1
         assert window.params["film_amount"] == track.value()
         assert window.display_revision == window.revision
