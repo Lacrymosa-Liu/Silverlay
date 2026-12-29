@@ -575,7 +575,7 @@ class ExportPanel(Panel):
         targets.append((list(paths),f"整个项目  ·  {len(paths)} 张（包含排除项）"))
         self.scope=choice(targets)
         self.pair_policy=None
-        self._same_stems={}
+        self._example_key=None
         pairs=getattr(owner,"pairs",None)
         if pairs and pairs.index:
             self.pair_policy=choice([("view","同拍优先图库版本"),("raw","同拍优先 RAW"),
@@ -868,10 +868,16 @@ class ExportPanel(Panel):
         if self._restoring:
             return
         ticket=self.ticket()
-        targets=self.target_paths()
-        paths=ticket.selected(targets) if ticket else targets
         key=(self.scope.currentIndex(),self.pair_policy.currentIndex() if self.pair_policy else -1,
              ticket.identifier if ticket else None)
+        # The modal selection is fixed while editing a template or quality.
+        # Don't re-hash every path in a large delivery receipt on each key.
+        if self._example_key!=key:
+            targets=self.target_paths()
+            self._example_paths=ticket.selected(targets) if ticket else targets
+            self._skipped=len(self.scope.currentData())-len(targets)
+            self._example_key=key
+        paths=self._example_paths
         path=self.preview.select(paths,key)
         self.private_note.setVisible(self.sidecar.isChecked())
         for b,(_,ext,quality,edge) in zip(self.shortcuts,self.SHORTCUTS):
@@ -920,12 +926,9 @@ class ExportPanel(Panel):
                     raise
                 self.sample.setText("本张文件名无效，将记录失败。请调整命名。")
                 return
-            skipped=len(self.scope.currentData())-len(targets)
+            skipped=self._skipped
             extra=f"   ·   去重 {skipped} 张" if skipped else ""
-            if key not in self._same_stems:
-                from .pairing import candidates
-                self._same_stems[key]=len(paths)>1 and bool(candidates(paths))
-            if self._same_stems[key]:
+            if self.preview.same_stems(paths):
                 extra+="   ·   含同名 RAW 与 JPEG"
             self.sample.setToolTip(name+extra)
             metrics=self.sample.fontMetrics()
@@ -941,6 +944,7 @@ class ExportPanel(Panel):
             self.ok.setEnabled(False)
 
     def validate(self):
+        self._example_key=None  # Submission always checks the live selection.
         self.update_example()
         if not self.ok.isEnabled():
             return

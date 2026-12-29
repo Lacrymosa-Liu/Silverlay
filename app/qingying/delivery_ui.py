@@ -11,6 +11,14 @@ from .framing import final_size
 from .shell import label,button
 
 
+def _same_stems(paths):
+    from .engine import RAW_EXTENSIONS
+    from .pairing import candidates
+    if len(paths)>128 and not any(os.path.splitext(p)[1].lower() in RAW_EXTENSIONS for p in paths):
+        return False
+    return len(paths)>1 and bool(candidates(paths))
+
+
 def _name_counts(paths,records,settings,ticket):
     """Check the selected templates only. Disk conflicts belong to the exporter."""
     from .batch import Item
@@ -84,6 +92,8 @@ class DeliveryPreview(QWidget):
         self.selection=None
         self._sizes={}
         self._reading=None
+        self._pair_job=None
+        self._pairs={}
         self._name_key=None
         self._names=None
         self._name_timer=QTimer(self)
@@ -131,6 +141,12 @@ class DeliveryPreview(QWidget):
         self.number_files.hide()
         actions.addWidget(self.number_files)
         layout.addLayout(actions)
+        # Neither changing scope nor finishing a background name check
+        # should move the confirmation button under the pointer.
+        for control in (self.previous,self.next,self.number_files):
+            policy=control.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            control.setSizePolicy(policy)
         if not compact:
             layout.addStretch()
         self.owner.thumbs.changed.connect(self.refresh)
@@ -223,6 +239,27 @@ class DeliveryPreview(QWidget):
             self.status.setText(f"本批 {self._duplicates} 张重名   ·   {action}")
             self.status.setToolTip("可在文件名前插入序号。目标目录中已有的成片和配方在导出时核对。")
         return self._duplicates
+
+    def same_stems(self,paths):
+        key=self.selection
+        if key not in self._pairs:
+            if len(paths)<=128:
+                self._pairs[key]=_same_stems(paths)
+            elif self._pair_job is None:
+                from .ui import Job
+                self._pair_job=Job(key,partial(_same_stems,paths))
+                self._pair_job.signals.result.connect(self._pairs_ready)
+                self.owner.thumbs.pool.start(self._pair_job)
+        return self._pairs.get(key,False)
+
+    @Slot(object,object,object)
+    def _pairs_ready(self,key,found,error):
+        self._pair_job=None
+        self._pairs[key]=bool(found)
+        # Re-enter through the current scope. A result from a previous scope
+        # must not overwrite its successor or restart an intermediate check.
+        if self.path and self.size_label.text() and (key!=self.selection or found):
+            self.dialog.update_example()
 
     def _prefix_number(self):
         self.dialog.template.setCursorPosition(0)

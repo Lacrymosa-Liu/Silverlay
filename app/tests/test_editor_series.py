@@ -429,6 +429,87 @@ def test_large_delivery_name_check_can_be_superseded_without_exposing_old_result
     assert not errors
 
 
+def test_large_raw_name_scan_does_not_block_or_relabel_a_new_scope(app, studio, paths, tmp_path, monkeypatch):
+    from threading import Event, get_ident
+    from qingying import pairing
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    started, release = Event(), Event()
+    threads = []
+    candidates = pairing.candidates
+
+    def inspect(files):
+        if len(files) > 128:
+            threads.append(get_ident())
+            started.set()
+            release.wait(4)
+        return candidates(files)
+
+    try:
+        monkeypatch.setattr(pairing, "candidates", inspect)
+        extra = [str(tmp_path / str(i) / ("拍摄" + suffix))
+                 for i in range(100) for suffix in (".CR3", ".jpg")]
+        monkeypatch.setattr(w, "records", {**w.records, **{p: {"rating": 1} for p in extra}})
+        d.template.setText("{num}")
+        d.scope.addItem("多张同拍文件", [paths[0], *extra])
+        index = d.scope.count()-1
+        d.scope.setCurrentIndex(index)
+        wait_for(app, started.is_set)
+        assert threads[0] != get_ident()
+        d.scope.setCurrentIndex(1)
+        release.set()
+        wait_for(app, lambda: d.preview._pair_job is None)
+        assert d.delivery_paths() == [paths[0]] and "同名 RAW" not in d.sample.text()
+        d.scope.setCurrentIndex(index)
+        QTest.qWait(20)
+        assert "同名 RAW" in d.sample.text() and len(threads) == 1
+        before = d.size(), d.ok.geometry()
+        d.template.setText("{name}")
+        wait_for(app, lambda: d.preview.number_files.isVisible())
+        QTest.qWait(20)
+        assert (d.size(), d.ok.geometry()) == before
+        assert "200 张重名" in d.preview.status.text()
+    finally:
+        release.set()
+        d.close()
+    assert not errors
+
+
+def test_delivery_receipt_selection_is_rechecked_on_submit_not_on_every_keystroke(app, studio, paths):
+    from unittest.mock import patch
+    from qingying import export_resume
+    from qingying.dialogs import ExportPanel
+
+    w, errors = studio
+    open_set(app, w, paths)
+    d = ExportPanel(w)
+    d.show()
+    numbers = {export_resume._identity(p): i for i, p in enumerate(paths, 1)}
+    ticket = export_resume.Ticket("recent", d.settings(), False, numbers, 0, 0)
+    d.tickets.append(ticket)
+    d.recent.addItem("上次交付")
+    try:
+        with patch.object(ticket, "selected", wraps=ticket.selected) as selected:
+            d.recent.setCurrentIndex(1)
+            assert "4 张" in d.ok.text()
+            calls = selected.call_count
+            d.template.setText("{num}-{name}")
+            d.quality.setValue(88)
+            click(app, d.preview.next)
+            assert calls > 0 and selected.call_count == calls
+            numbers.pop(export_resume._identity(paths[-1]))
+            d.validate()
+            assert selected.call_count > calls and "3 张" in d.ok.text()
+            assert d.delivery_paths() == paths[:-1]
+    finally:
+        d.close()
+    assert not errors
+
+
 def test_delivery_dimensions_follow_orientation_crop_and_latest_target(app, studio, paths, monkeypatch):
     from pathlib import Path
     from threading import Event
