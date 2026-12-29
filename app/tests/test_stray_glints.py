@@ -58,3 +58,35 @@ def test_automatic_skin_repair_preserves_link_and_distant_strand(monkeypatch, si
     np.testing.assert_allclose(out[chain], image[chain], atol=2e-5)
     for far in (core & (distance < -18.), core & (distance > 18.)):
         assert np.mean(abs(out[far]-clean[far])) < .35*np.mean(abs(image[far]-clean[far]))
+
+
+@pytest.mark.parametrize('case', ['bridges', 'outside', 'flat', 'dots', 'pair', 'colour', 'dull'])
+def test_dark_garment_requires_separated_highlights_and_a_metallic_bridge(case):
+    y, x = np.indices((136, 218), np.float32)
+    rgb = np.full(x.shape+(3,), .09, np.float32)
+    edge = x-100.-.25*(y-68.)
+    chain = abs(edge) < 1.7
+    if case != 'dots':
+        rgb[chain] = [.49, .38, .25]
+    hits = (y % 16 < 4)
+    if case == 'pair':
+        hits &= (y >= 48) & (y < 70)
+    if case == 'flat':
+        hits[:] = True
+    colour = {'colour': [.97, .18, .97], 'dull': [.56, .49, .45]}
+    rgb[chain & hits] = colour.get(case, [.98, .84, .66])
+    labels = np.full(x.shape, stray_skin._CLOTH, np.uint8)
+    if case == 'outside':
+        labels[hits & chain] = 0
+    original = labels.copy()
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
+    q = np.column_stack((np.arange(40, 161), np.full(121, 68))).astype(np.float32)
+    p = stray_skin._Path(q, np.ones(len(q), np.float32), 2.5, -1, stray_skin._CLOTH)
+    stray_skin._shield_glints(rgb, gray, labels, (p,), 600.)
+    if case in ('bridges', 'outside'):
+        assert not labels[68, 100] and not p.strength[60]
+        assert p.strength[40] == p.strength[80] == 1.
+        np.testing.assert_array_equal(labels[abs(edge) > 12], original[abs(edge) > 12])
+    else:
+        np.testing.assert_array_equal(labels, original)
+        np.testing.assert_array_equal(p.strength, 1.)
