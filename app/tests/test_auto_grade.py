@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
@@ -238,3 +239,64 @@ def test_project_and_preset_round_trip_keep_manual_edits(tmp_path, key):
     assert not warnings and p["exposure"] == -.3 and p["temperature"] == 0.
     assert p["filter_style"] == key and p["filter_amount"] == 61
     assert engine.hash_file(source) == doc.source_hash
+
+
+def test_documentary_separates_midtone_light_without_sharpening_fine_noise(monkeypatch):
+    key = "auto_documentary"
+    direction = auto_grade.DIRECTIONS[key]
+
+    def contrast(period, settings):
+        monkeypatch.setitem(auto_grade.DIRECTIONS, key, settings)
+        line = .43 + .022 * np.cos(2 * np.pi * np.arange(320) / period)
+        rgb = np.broadcast_to(line[None, :, None], (120, len(line), 3)).astype("f4")
+        return styles.apply_filter(rgb, key, 100)[:, 30:-30].std()
+
+    def gain(period):
+        return contrast(period, direction) / contrast(period, replace(direction, structure=0.))
+
+    assert 1.12 < gain(16) < 1.45
+    assert abs(gain(2) - 1.) < .02
+    assert abs(gain(320) - 1.) < .02
+
+
+@pytest.mark.parametrize("key", ["auto_documentary", "auto_studio"])
+def test_strong_edges_and_alpha_cutouts_do_not_get_bright_rims(key):
+    rgb = np.full((160, 320, 3), .1, "f4")
+    rgb[:, 160:] = .94
+    result = styles.apply_filter(rgb, key, 100)
+    for side in (result[:, :160], result[:, 160:]):
+        assert np.ptp(side[..., 0]) < 1. / 255.
+    alpha = np.zeros(rgb.shape[:2], "f4")
+    alpha[:, :160] = .72
+    guide = auto_grade._structure(rgb[..., 0], alpha, auto_grade.DIRECTIONS[key].structure)
+    assert np.abs(guide[:, :160]).max() < 1e-5
+
+
+def test_small_coloured_subject_does_not_switch_palette_across_adjacent_frames():
+    # A coloured strip against grey grows through the old 95th percentile.
+    # Track the same neutral wall as the subject enters the picture.
+    rgb = np.full((80, 240, 3), .29, "f4")
+    samples = []
+    for width in range(22):
+        rgb[:, :width] = [.85, .43, .11]
+        samples.append(styles.apply_filter(rgb, "auto_cinema", 100)[40, 180])
+    assert np.ptp(samples[0]) < 1e-6
+    assert np.ptp(samples[-1]) > .03
+    assert np.max(np.abs(np.diff(samples, axis=0))) < .015
+
+
+@pytest.mark.parametrize("maximum", [255, 65535])
+def test_prequantised_highlights_cannot_cross_the_last_rounding_threshold(maximum):
+    # Linear-light resizing produces fractional codes between source levels.
+    threshold = np.nextafter(np.float32((maximum - .5) / maximum), np.float32(0))
+    ramp = np.linspace(.99, threshold, 256, dtype="f4")
+    rgb = np.empty((72, ramp.size, 3), "f4")
+    for index in range(3):
+        strip = rgb[index*24:(index+1)*24]
+        strip[..., index] = ramp
+        strip[..., (index+1) % 3] = np.linspace(.4, .98, 24)[:, None]
+        strip[..., (index+2) % 3] = .87
+    for key in DIRECTIONS:
+        graded = styles.apply_filter(rgb, key, 100)
+        assert np.all(graded.max(axis=2) <= ramp)
+        assert np.rint(graded * maximum).max() < maximum

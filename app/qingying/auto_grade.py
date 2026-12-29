@@ -41,20 +41,21 @@ class Direction:
     rotate: tuple[float, float, float]
     saturation: tuple[float, float, float]
     neutral: float
+    structure: float = 0.
 
 
 DIRECTIONS = {
     "auto_air": Direction(.22, -.17, .19, .08, -.11, (-.012, -.016), (.003, .004),
                           (.18, -.13, -.04), (-.11, .10, .015), .32),
-    "auto_documentary": Direction(-.018, .30, .125, .23, .11, (-.002, -.003), (.002, .004),
-                                  (-.035, .02, .01), (-.095, .06, -.07), .62),
+    "auto_documentary": Direction(.004, .46, .12, .165, .12, (-.003, -.005), (.002, .006),
+                                  (-.035, .02, .01), (-.095, .06, -.07), .62, .44),
     "auto_retro": Direction(.056, .10, .52, .42, -.19, (.006, .012), (.014, .031),
                             (-.23, -.13, .09), (-.14, -.16, .19), .16),
     "auto_cinema": Direction(-.135, .38, .16, .33, -.055, (-.023, -.022), (.012, .018),
                              (.27, -.23, .075), (-.32, .11, .105), .22),
-    "auto_studio": Direction(.18, .36, .265, .415, .17, (.002, -.009), (.004, .001),
-                             (.07, .105, -.060), (-.19, .02, -.03), .78),
-    "auto_silver": Direction(.01, .36, .40, .17, -.57, (.001, -.015), (-.007, -.007),
+    "auto_studio": Direction(.192, .415, .185, .415, .17, (.002, -.009), (.004, .001),
+                             (.07, .105, -.060), (-.19, .02, -.03), .78, .20),
+    "auto_silver": Direction(-.008, .39, .465, .17, -.57, (.001, -.020), (-.007, -.007),
                              (.11, -.055, -.035), (-.10, .13, .05), .43),
 }
 
@@ -138,6 +139,29 @@ class Scene:
     vivid: float
     neutral_a: float
     neutral_b: float
+    structure: np.ndarray | None
+
+
+def _structure(light, coverage, strength):
+    """Separate gentle changes in illumination without sharpening fine noise."""
+    if not strength or min(light.shape) < 12:
+        return None
+    # Work at a fixed fraction of the photo. Suppress narrow detail below
+    # the fine scale, broad transitions above the coarse one, and large
+    # jumps at silhouettes. Normalise both kernels by visible coverage.
+    sigma = max(light.shape) * .019
+
+    def smooth(values, radius):
+        if coverage is None:
+            return cv2.GaussianBlur(values, (0, 0), radius)
+        visible = cv2.GaussianBlur(values * coverage, (0, 0), radius)
+        return visible / np.maximum(cv2.GaussianBlur(coverage, (0, 0), radius), 1e-6)
+
+    fine = smooth(light, max(.65, sigma * .16))
+    mean = smooth(light, sigma)
+    var = np.maximum(smooth(light * light, sigma) - mean * mean, 0.)
+    band = fine - mean
+    return 4. * strength * band / (1. + var / .003 + (band / .055) ** 2)
 
 
 def _measure(rgb, alpha, protection, direction):
@@ -155,7 +179,11 @@ def _measure(rgb, alpha, protection, direction):
     wide = _ramp(top - low, .53, .89)
     backlit = _ramp(top - median, .30, .60) * _ramp(top, .68, .96)
     chroma = np.hypot(a, b)
-    colour = _ramp(np.percentile(chroma, 95), .004, .032)
+    # A single percentile switches abruptly when a small, colourful subject
+    # crosses the corresponding fraction of the frame. Average the upper
+    # tail with a cap, so the palette fades smoothly into monochrome.
+    n = max(1, round(chroma.size * .065))
+    colour = _ramp(np.minimum(np.partition(chroma, -n)[-n:], .038).mean(), .005, .034)
     vivid = _ramp(np.percentile(chroma, 80), .08, .19)
     # Ignore detected skin when estimating room light. Never grade it to a
     # shared target. Express the conservative gain correction on neutral grey.
@@ -169,10 +197,11 @@ def _measure(rgb, alpha, protection, direction):
     contrast = direction.contrast * (1. - .43 * wide - .18 * dark)
     return Scene(mid, contrast, direction.toe + .12 * backlit,
                  direction.shoulder + .09 * bright, colour, vivid,
-                 float(da) * direction.neutral, float(db) * direction.neutral)
+                 float(da) * direction.neutral, float(db) * direction.neutral,
+                 _structure(lab[..., 0], coverage, direction.structure))
 
 
-def _tile(rgb, guard, d, scene):
+def _tile(rgb, guard, d, scene, structure):
     light, a, b = cv2.split(_lab(engine.srgb_to_linear(rgb)))
     # Soft overlapping hue windows fade to zero on neutrals. No discrete
     # colour bins or hard skin-colour thresholds are used in the pixel path.
@@ -188,6 +217,8 @@ def _tile(rgb, guard, d, scene):
     weight = light * (1. - light) * np.minimum(1., light * 6.)
     bend = (scene.mid + scene.contrast * (2. * light - 1.) +
             scene.toe * (1. - light) ** 3 - scene.shoulder * light ** 3)
+    if structure is not None:
+        bend += structure * (1. - .55 * guard)
     target = light + weight * bend * (1. - .33 * guard)
     palette = 1. - .83 * guard
     angle = palette * (d.rotate[0] * green + d.rotate[1] * blue + d.rotate[2] * red)
@@ -211,12 +242,34 @@ def _tile(rgb, guard, d, scene):
     # already near white. Scale all channels together and allow darkening.
     old_peak = np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
     peak = np.maximum(np.maximum(graded[..., 0], graded[..., 1]), graded[..., 2])
-    risk = np.clip((old_peak - .82) / .18, 0., 1.)
+    risk = np.clip((old_peak - .82) / .17, 0., 1.)
     risk *= risk * (3. - 2. * risk)
-    graded *= (1. - risk * np.maximum(peak - old_peak, 0.) / np.maximum(peak, .001))[..., None]
+    # Reach unity protection before the final one percent. A residual gain
+    # here can still push a fractional code across the final rounding step.
+    ceiling = peak - risk * np.maximum(peak - old_peak, 0.)
+    graded *= (ceiling / np.maximum(peak, 1e-7))[..., None]
+    np.minimum(graded, ceiling[..., None], out=graded)  # one-ulp multiply error
     # Avoid quantising very dark, coloured texture into black.
     floor = np.clip((old_peak - .005) / .04, 0., 1.)
     return rgb + (graded - rgb) * floor[..., None]
+
+
+def _sample_rows(field, h, w):
+    """Bilinearly expand a bounded guide, using absolute pixel centres."""
+    if field is None:
+        return lambda section: None
+    # OpenCV remap has a signed 16-bit dimension limit.
+    if w >= 32767 and field.shape != (h, w):
+        field = cv2.resize(field, (w, h))
+    if field.shape == (h, w):
+        return lambda section: field[section]
+    xs = (np.arange(w, dtype=np.float32) + .5) * (field.shape[1] / w) - .5
+    ys = (np.arange(h, dtype=np.float32) + .5) * (field.shape[0] / h) - .5
+
+    def sample(section):
+        return cv2.remap(field, *np.meshgrid(xs, ys[section]), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+    return sample
 
 
 def apply(rgb, identifier, amount, source=None, checkpoint=None):
@@ -228,29 +281,15 @@ def apply(rgb, identifier, amount, source=None, checkpoint=None):
     if scene is None:
         return rgb
     h, w = rgb.shape[:2]
-    rows = max(1, _TILE_PIXELS // w)
+    rows = min(32766, max(1, _TILE_PIXELS // w))
     result = np.empty(rgb.shape, np.float32)
-    if guard is not None and guard.shape != (h, w):
-        # Keep the mask bounded on large exports. OpenCV remap has a signed
-        # 16-bit dimension limit, so use resize for very wide panoramas.
-        if w >= 32767:
-            guard = cv2.resize(guard, (w, h))
-        else:
-            xs = (np.arange(w, dtype=np.float32) + .5) * (guard.shape[1] / w) - .5
-            ys = (np.arange(h, dtype=np.float32) + .5) * (guard.shape[0] / h) - .5
-            rows = min(rows, 32766)
+    mask = _sample_rows(guard, h, w)
+    structure = _sample_rows(scene.structure, h, w)
     for start in range(0, h, rows):
         if checkpoint:
             checkpoint()
         section = slice(start, start + rows)
         block = rgb[section]
-        mask = None
-        if guard is not None:
-            if guard.shape == (h, w):
-                mask = guard[section]
-            else:
-                mask = cv2.remap(guard, *np.meshgrid(xs, ys[section]), cv2.INTER_LINEAR,
-                                 borderMode=cv2.BORDER_REPLICATE)
-        graded = _tile(block, mask, direction, scene)
+        graded = _tile(block, mask(section), direction, scene, structure(section))
         result[section] = block + (graded - block) * (amount * .01)
     return np.clip(result, 0., 1., out=result)

@@ -287,3 +287,25 @@ matrix with and without `--native`, both at 1100 px. All five unedited
 pairs were identical. Rendering before or after resizing changed the mean
 absolute RGB difference by 0.01–0.28 code levels across the 30 graded
 pairs. Each 99th percentile was at most three levels.
+
+## Midtone separation, sparse colour and fractional highlights
+
+On the development photos the Documentary change from base was often barely
+visible (mean 1.41 levels). A bounded band of local light now separates
+midtones in Documentary and Studio, attenuated at strong edges and under
+the skin guard. Compared against the same curve without that band, a gentle
+16 px wave on the 320 px guide gained 29% contrast at full strength. A
+2 px signal gained under 1%. A hard dark-to-white step stayed within one
+level of the flat regions. Examined the dark suit, freckles, beard, window,
+backlight, foliage and high ISO garden. Silver has cooler shadows. An
+average of the capped upper chroma tail smooths the transition between
+monochrome and a small coloured subject against black.
+
+One sampled pixel in the intermediate Studio build rose from 254.49994 to
+254.50002 on the red channel of w1. Net clipping hid the change. Reaching
+full peak protection earlier prevented this rounding error in the 80 and
+100% runs. Rechecked the 132 development frames at 80%. No new sampled
+white or black. Documentary now differs by 2.46 levels on average. The
+15 pair means span 5.52–14.24. The black backdrop on h2 still makes some
+individual frame means small even when the subject crops differ. 48
+adaptive grading tests passed, including 8- and 16-bit rounding boundaries.
