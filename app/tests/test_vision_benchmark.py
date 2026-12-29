@@ -108,3 +108,16 @@ def test_pairs_start_clean_and_read_back_real_pixels(intent, full, edge, tmp_pat
     assert sha256(source.read_bytes()).hexdigest() == digest
     with pytest.raises(FileExistsError):
         vision.compare(case, tmp_path, **kwargs)
+
+
+def test_fit_light_compares_visible_cores_after_resizing_each_output():
+    before = np.full((40, 920, 3), 100, np.uint8)
+    after = before.copy()
+    after[:, :230] = 140
+    after[:, 460::2] = 120
+    after[:, 461::2] = 80
+    regions = {i: (np.s_[:, i*460:i*460+460], np.ones((40, 460), bool)) for i in (0, 1)}
+    stats = vision._fit_stats(vision._fit_light(before, regions), vision._fit_light(after, regions), 3)
+    assert stats[0]["above_3_percent"] == 50.
+    assert stats[1]["mean_abs_l"] == 0.
+    assert stats[2] is None

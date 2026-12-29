@@ -1701,6 +1701,10 @@ class MainWindow(Workspace, Production, Commands, Inspector, Monitor, HairWorksp
                 # A transient document must not enter the id-keyed mask cache.
                 # prepare_preview preserves the original analysis reference.
                 proof=engine.prepare_preview(draft,704)
+                if proof is not draft:
+                    # Only this transient overlay may omit the native
+                    # strand search. The editable preview never can.
+                    proof._hair_proof=True
                 rgb,alpha=render_with_alpha(proof,params,portrait_state=state,cancel_check=cancelled)
                 if cancelled() or alpha is not None:return
                 return Patch(display_color.preview_image(rgb_image(rgb),profile,clipping),area)

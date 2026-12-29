@@ -69,6 +69,8 @@ def plan(doc,face,others,scene,strength):
         result["hair_stray_background"]=76.*s
     color=record("hair_finish",finish)
     if color:
+        report.update((key, value) for key, value in color.items()
+                      if key.startswith("person_hair_") and key.endswith("_coverage"))
         # Dark hair benefits from sheen separation rather than uniform lift;
         # bright hair should retain real specular headroom.
         # Sample the same owned pixels that will be groomed. A second sitter

@@ -256,7 +256,42 @@ def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
     return _stroke(line, material, size, rgb, gray, kind, True, pixel)
 
 
-def _wisps(window, masks, size, rgb, gray):
+def _cheek_crossing(window, line, masks, size, eyes):
+    """Distinguish an oblique strand on the outer cheek from an eyelid fold.
+
+    Only a narrow, dark, native-resolution ridge can qualify. It must cross
+    an independently established strand well below the eyes. A nearby or
+    nearly parallel segment, the temple corridor and fringes do not count.
+    """
+    if (eyes is None or line.sign <= 0 or line.sigma > 1. or line.signal < 2.8 or
+            line.contrast < 7. or line.reliable.mean() < .85 or
+            len(line.points) < max(40., .10*window.size)):
+        return False
+    q = line.points
+    material, xx, yy, _ = masks
+    x, y = np.rint(q).astype(int).T
+    v = yy[y, x]
+    if (not (material[y, x] == _FACE).all() or v.min() < .065 or v.max() < .16 or
+            abs(xx[y, x].mean()) < .27 or np.ptp(v) < .075):
+        return False
+    eye = eyes.reshape(-1, 2)
+    if np.linalg.norm(q[:, None]-eye[None], axis=2).min() < .11*size:
+        return False
+    # Only measure the interior of the candidate. The anchor list is
+    # sampled at the camera pitch, before mapping back to the face frame.
+    t = len(q)//5
+    ids = np.flatnonzero(v[t:-t] >= .145)+t
+    if not len(ids):
+        return False
+    ids = ids[::max(1, len(ids)//64)]
+    local = (q[ids]+.5-window.origin)/window.step-.5
+    delta = local[:, None]-window.points[None]
+    d2 = (delta*delta).sum(2)
+    i, j = np.unravel_index(d2.argmin(), d2.shape)
+    return d2[i, j] <= 2.25 and abs(line.normal[ids[i]] @ window.normals[j]) < .75
+
+
+def _wisps(window, masks, size, rgb, gray, eyes=None):
     kind = window.kind
     if kind not in (_FACE, _BODY) or not window.native:
         return
@@ -277,7 +312,9 @@ def _wisps(window, masks, size, rgb, gray):
             if v.mean() < .05:
                 if vertical < .58 or _within_fringe(gray, line, size):
                     continue
-            elif v.mean() < .16 or vertical < .50:
+            elif vertical < .50:
+                continue
+            elif v.mean() < .16 and not _cheek_crossing(window, line, masks, size, eyes):
                 continue
         elif (abs(xx[y, x].mean()) < .30 and vertical < .50) or (
                 vertical < .45 and line.contrast < 9.):
@@ -604,7 +641,7 @@ def _central(source, fr, masks, face):
                 extra.append(path)
                 if len(path.points) == len(line.points):
                     evidence[id(path)] = line, pixel
-        for path in _wisps(window, masks, fr.unit, rgb, gray):
+        for path in _wisps(window, masks, fr.unit, rgb, gray, eyes):
             if path.material != _FACE or not _crosses_eye(gray, path, masks[2], eyes, fr.unit):
                 wisps.append(path)
     if extra:

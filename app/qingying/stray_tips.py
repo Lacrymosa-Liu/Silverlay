@@ -14,6 +14,69 @@ import numpy as np
 from . import hair_view, stray_backdrop, stray_detail, stray_follow, stray_lines
 
 
+def tapered(gray, distance, background, span, xy, sign):
+    """Test a fading arc relative to its own local contrast.
+
+    A single contrast threshold across a whole trace rejects a translucent
+    tip. Require independent sharp profiles at both ends, a substantial
+    taper and a continuous narrow ridge in between. The backwards probe is
+    evidence only: it must point into a lock, never extend the repair.
+    """
+    n = len(xy)
+    if not max(76., .12*span) <= n <= 320:
+        return
+    x, y = np.rint(xy).astype(int).T
+    d = distance[y, x]/span
+    if abs(d[0]-d[-1]) < .09 or np.mean(background[y, x] > 202) < .95:
+        return
+    if d[0] > d[-1]:
+        xy, d = xy[::-1], d[::-1]
+    if d[0] > .20 or d[0] > d.min()+.01 or np.mean(np.diff(d) < -.001) > .1:
+        return
+    if np.linalg.norm(xy[-1]-xy[0]) < .82*n:
+        return
+    rms = cv2.SVDecomp(xy-xy.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(n)
+    if rms < 1.4:
+        return
+    k = min(32, n//3)
+    root = stray_lines.profile(gray, xy[:k], sign)
+    if (root is None or root.contrast < 10. or root.signal < 8. or
+            root.grain > .85 or root.sigma > 1.5):
+        return
+    trim = k//2
+    tip = stray_lines.profile(gray, xy[-k-trim:-trim], sign)
+    if (tip is None or tip.contrast > .50*root.contrast or tip.signal < 3. or
+            tip.sigma > 1.55 or tip.grain > .85):
+        return
+    normal = stray_lines.normals(xy, 4.)
+    if np.linalg.norm(normal[8:]-normal[:-8], axis=1).max() > .48:
+        return
+    q = stray_lines._smooth(xy, 1.15)
+    strip = stray_lines.sample(gray, q, normal, [-6, -4, -2, 0, 2, 4, 6])
+    left, right = strip[:, 2::-1], strip[:, 4:]
+    p2, p4, p6 = (sign*(.5*(left+right)-strip[:, 3:4])).T
+    both = p4-.35*abs(left[:, 1]-right[:, 1])
+    good = (both > 1.) & (p2 > .23*p4) & (p4 > 2.) & (p6 > .45*p4)
+    if good.mean() < .85 or cv2.blur(good.astype(np.float32)[:, None], (1, 13)).min() < .5:
+        return
+    level = np.median(strip[:k, [0, -1]])
+    room = level if sign > 0 else 255.-level
+    if 2.5*root.sigma*root.contrast > .55*room:
+        return
+    step = np.linspace(.04, .08, 8, dtype=np.float32)[:, None]*min(span, 640.)
+    probe = q[0]+step*(q[0]-q[10])/10.
+    h, w = gray.shape
+    if (probe < 8.).any() or (probe > [w-9, h-9]).any():
+        return
+    behind = stray_lines.sample(gray, probe, normal[:len(probe)], [-7, 0, 7])
+    if np.mean(sign*(level-behind) > max(25., 1.5*root.contrast)) < .75:
+        return
+    if stray_backdrop.continues(gray, distance, background, span, q, sign, root.contrast):
+        return
+    return replace(root, points=q, normal=normal, reliable=good,
+                   sigma=max(root.sigma, tip.sigma), contrast=np.median(p4))
+
+
 def exposed(gray, distance, background, span, xy, sign):
     n = len(xy)
     if not 18 <= n <= 320:

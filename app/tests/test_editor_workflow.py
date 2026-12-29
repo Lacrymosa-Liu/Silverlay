@@ -875,6 +875,7 @@ def test_automatic_proof_is_display_only_and_always_refines(studio, tmp_path, mo
         return {**params, "exposure": .8}, state, {"patch": {"hair_silk": 65.}}
 
     def render(doc, params, **kwargs):
+        assert getattr(doc, "_hair_proof", False) == (doc.width == 704)
         steps.append(doc.width)
         if doc.width == 704 and fail_proof:
             raise MemoryError("optional proof unavailable")

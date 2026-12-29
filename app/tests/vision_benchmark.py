@@ -8,7 +8,8 @@ Sheets show the original, hair disabled and hair enabled. Each pair starts
 from the original. The toggle measures the entire option's effect, including
 any changes to other controls. "toggle" uses fixed guide regions, while
 "owned_toggle" uses each detection's high-confidence hair at render size.
-A changed pixel differs by more than two sRGB codes in any channel. These
+A changed pixel differs by more than two sRGB codes in any channel.
+"fit_toggle" measures L* changes above 3 in 460px fit views. These
 diagnostics are not quality scores.
 """
 from __future__ import annotations
@@ -111,6 +112,35 @@ def _owned_stats(before, rgb, regions, n_faces):
     return result
 
 
+def _fit_light(rgb, regions):
+    """Compare in screen space after resampling each sRGB result separately."""
+    if not regions:
+        return {}
+    h, w = rgb.shape[:2]
+    ratio = min(1., 460./max(h, w))
+    size = max(1, round(w*ratio)), max(1, round(h*ratio))
+    guide = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+    light = cv2.cvtColor(guide.astype(np.float32)/255., cv2.COLOR_RGB2Lab)[..., 0]
+    occupied = np.zeros((h, w), np.uint8)
+    samples = {}
+    for i, (area, mask) in regions.items():
+        occupied[area] = np.uint8(mask)*255
+        core = cv2.resize(occupied, size, interpolation=cv2.INTER_AREA) > 204
+        samples[i] = light[core]
+        occupied[area] = 0
+    return samples
+
+
+def _fit_stats(before, after, n_faces):
+    result = [None]*n_faces
+    for i, values in before.items():
+        if len(values):
+            delta = np.abs(after[i]-values)
+            result[i] = dict(pixels=len(values), mean_abs_l=round(float(delta.mean()), 4),
+                             above_3_percent=round(float(np.mean(delta > 3.))*100., 2))
+    return result
+
+
 def _samples(rgb, faces):
     h, w = rgb.shape[:2]
 
@@ -179,8 +209,10 @@ def compare(case, output, *, intent, scope, strengths, edge, full=False, keep=Fa
                 rgb = bench._render(target, params, state, not edge, folder)
                 if toggle == "off":
                     before = {i: rgb[area][mask] for i, (area, mask) in owned.items()}
+                    fit = _fit_light(rgb, owned)
                 else:
                     row["owned_toggle"] = _owned_stats(before, rgb, owned, len(faces))
+                    row["fit_toggle"] = _fit_stats(fit, _fit_light(rgb, owned), len(faces))
                 guides.append(bench._guide(rgb, size))
                 cells.append(_samples(rgb, faces))
                 row[toggle] = dict(options=opts, rgb_sha256=sha256(rgb).hexdigest(),

@@ -108,11 +108,31 @@ def _restore(before,after,records,kind,checkpoint):
     return after
 
 
+def _repaired(before, after, checkpoint):
+    """Keep sparse ownership of pixels already rebuilt from skin or backdrop."""
+    if before is after:
+        return []
+    rows = []
+    for y in range(0, len(before), 256):
+        checkpoint()
+        first, last = before[y:y+256], after[y:y+256]
+        # One channel at a time, bounded even for camera-sized renders.
+        changed = first[..., 0] != last[..., 0]
+        for c in (1, 2):
+            changed |= first[..., c] != last[..., c]
+        if changed.any():
+            yy, xx = np.nonzero(changed)
+            rows.append((yy+y, xx))
+    return rows
+
+
 def surface(doc,rgb,p,state,checkpoint):
     """Repair first, then tone the real hair. The model always sees the source."""
     restores=state.get("hair_restore",())
     for face,v,others in _settings(p,state,spec.SURFACE):
         checkpoint()
+        repaired = []
+        finish = spec.active(v,spec.FINISH)
         if v["hair_stray_background"] or v["hair_stray_face"]:
             base=rgb
             if v["hair_stray_background"]:
@@ -124,14 +144,22 @@ def surface(doc,rgb,p,state,checkpoint):
                 rgb=stray_skin.apply(doc,rgb,face,v["hair_stray_face"],others,checkpoint)
                 checkpoint()
             rgb=_restore(base,rgb,restores,"stray",checkpoint)
+            if finish:
+                repaired = _repaired(base, rgb, checkpoint)
+            del base
         if v["hair_part_fill"]:
             from . import hair_part
             layer=hair_part.apply(doc,rgb,face,v["hair_part_fill"],others,checkpoint)
             rgb=_restore(rgb,layer,restores,"part",checkpoint)
             checkpoint()
-        if spec.active(v,spec.FINISH):
+        if finish:
             from . import hair_colour
             layer=hair_colour.finish(doc,rgb,face,v,others,checkpoint)
+            # A restored cheek must not inherit source colour or shine
+            # through an uncertain fringe of the original hair matte.
+            if layer is not rgb:
+                for index in repaired:
+                    layer[index] = rgb[index]
             rgb=_restore(rgb,layer,restores,"color",checkpoint)
             checkpoint()
     return rgb

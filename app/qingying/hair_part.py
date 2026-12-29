@@ -721,16 +721,45 @@ def inspect(doc, face, others=()):
     return result
 
 
-def _weights(part, frame, box):
+def _weights(part, frame, box, grid=None):
     x0, y0, x1, y1 = box
     origin, axes, span, _ = frame
-    yy, xx = np.ogrid[y0:y1, x0:x1]
+    yy, xx = np.ogrid[y0:y1, x0:x1] if grid is None else grid
     u = np.float32(xx)-np.float32(origin[0])
     v = np.float32(yy)-np.float32(origin[1])
     ax, ay = np.float32(axes*(_UNIT/span))
     mx = u*ax[0]+v*ax[1]+(_CX-part.x)
     my = u*ay[0]+v*ay[1]+(_CY-part.y)
     return cv2.remap(part.field, mx, my, cv2.INTER_LINEAR)
+
+
+def crown_support(source, face, others, frame, rect):
+    """Project the verified two-sided scalp path on the shared head grid.
+
+    Use the same donor, hand and neighbour checks as the fill slider. A
+    bright ribbon alone is never proof of a visible part.
+    """
+    part = _plan(source, face, others)
+    if part.field is None:
+        return None
+    a, b, r, end = frame.bounds
+    sx, sy = frame.width/(r-a), frame.height/(end-b)
+    geometry = _frame(face, source.width, source.height)
+    if geometry is None:
+        return None
+    x, y, right, bottom = rect
+    lo, top, hi, base = _bounds(part, geometry)
+    lo, top = max(x, int((lo-a)*sx)), max(y, int((top-b)*sy))
+    hi, base = min(right, int(np.ceil((hi-a)*sx))), min(bottom, int(np.ceil((base-b)*sy)))
+    if hi <= lo or base <= top:
+        return None
+    # Invert the actual photo resize, including the half-pixel offset.
+    yy, xx = np.ogrid[top:base, lo:hi]
+    grid = (yy+.5)/sy+b-.5, (xx+.5)/sx+a-.5
+    coverage = np.zeros((bottom-y, right-x), np.float32)
+    weights = _weights(part, geometry, (lo, top, hi, base), grid)
+    coverage[top-y:base-y, lo-x:hi-x] = np.minimum(1., weights.sum(axis=2))
+    return coverage
 
 
 def _translate(image, box, shift):

@@ -140,6 +140,44 @@ __kernel void hair_profiles(int w, int h, __global float *out,
     out[2*n+i] = total.x;
     out[3*n+i] = total.y;
 }
+
+// Five radii, with separate support for narrow and broad fibres. A line
+// hidden by another person, scalp or background must not supply a donor.
+__kernel void hair_trace(int w, int h, __global float *out,
+                         __global const float *tx, __global const float *ty,
+                         __global const float4 *data, __global const float *reach,
+                         __global const float *steps) {
+    int i = get_global_id(0), n = w*h, x = i%w, y = i/w;
+    float2 axis = (float2)(tx[i], ty[i]);
+    float4 acc = (float4)(0.f);
+    float crossing = 0.f, repair = 0.f;
+    for (int j = 0; j < 5; ++j) {
+        float span = steps[j];
+        if (reach[i] <= span) continue;
+        float4 a = interpolate(data,w,h,x,y,-span*axis);
+        float4 b = interpolate(data,w,h,x,y, span*axis);
+        float valid = ramp((reach[i]-span)/2.f);
+        valid *= ramp((fmin(a.z,b.z)-.52f)/.40f);
+        valid *= ramp((fmin(a.w,b.w)-.055f)/.27f);
+        float u = (a.x-b.x)/6.f, v = (a.y-b.y)/7.f;
+        valid /= 1.f+u*u;
+        float trust = j < 3 ? valid/(1.f+v*v) : 0.f;
+        acc += (float4)(.5f*(a.x+b.x)*valid, valid, .5f*(a.y+b.y)*trust, trust);
+        if (j == 1) {
+            float p = a.x+a.y, q = b.x+b.y;
+            float diff = .5f*(p+q) - (data[i].x+data[i].y);
+            float contrast = fabs(diff)-.55f*fabs(p-q);
+            crossing = valid*ramp((contrast-.76f)/3.8f);
+            repair = crossing*clamp(diff,-20.f,20.f);
+        }
+    }
+    out[i] = acc.x;
+    out[n+i] = acc.y;
+    out[2*n+i] = acc.z;
+    out[3*n+i] = acc.w;
+    out[4*n+i] = crossing;
+    out[5*n+i] = repair;
+}
 """
 
 
@@ -222,5 +260,17 @@ def relief(field, centre, mass, mask, y, disorder, scale):
         data = _run("hair_relief", y.shape, 1, inputs)
         if data is not None:
             return data[0]
+    except Exception as error:
+        gpu.failed(error)
+
+
+def trace(tx, ty, data, reach, steps):
+    inputs = tx, ty, data, reach, steps
+    if (not _eligible(tx) or any(a.dtype != np.float32 for a in inputs)
+            or not (tx.shape == ty.shape == reach.shape)
+            or data.shape != (*tx.shape, 4) or steps.shape != (5,)):
+        return
+    try:
+        return _run("hair_trace", tx.shape, 6, inputs)
     except Exception as error:
         gpu.failed(error)

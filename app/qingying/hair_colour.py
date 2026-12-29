@@ -249,33 +249,13 @@ def _support(source,face,others):
     return Support(fr,rect,a,prog,med,ends,int(usable.sum()),luminance)
 
 
-@view.memo(capacity=8)
-def _diagnosis(source, face, others):
-    """Only auto planning needs source texture. Manual rendering skips it."""
-    d = _support(source, face, others)
-    if d is None:
-        return
-    x, y, r, b = d.rect
-    image = d.frame.photo(source)[y:b, x:r]
-    matte = d.matte
-    levels = d.luminance
-    excluded = _groom_exclusion(source, face, others)
-    if excluded is not None:
-        from .vision import brightness
-        matte = np.where(excluded, 0, matte)
-        hair = image[matte >= 166]
-        if len(hair) < 75:
-            return
-        levels = brightness(cv2.cvtColor(hair[::max(1, len(hair)//45000)].reshape(-1, 1, 3),
-                                         cv2.COLOR_RGB2GRAY))
-    return levels, _texture(image, matte, d.frame.unit), d.ends is not None, excluded is not None
-
-
 def inspect(doc,face,others=()):
-    data=_diagnosis(doc,face,others)
+    from .hair_structure import source_map
+    data=source_map(doc,face,others)
     if data is None:
         return {"status":"skip","message":"未定位到足够清晰的发区"}
-    levels,texture,has_ends,detached=data
+    levels,texture=data.levels,data.texture
+    has_ends,detached=data.has_ends,data.detached
     keys=list(spec.FINISH)
     reasons={}
     if not has_ends:
@@ -284,12 +264,13 @@ def inspect(doc,face,others=()):
     report={"status":"ok","message":"已定位当前人物的头发","available":keys,"reasons":reasons,
             "person_hair_median":levels[0],"person_hair_p90":levels[1],
             "detached_hair":detached}
+    report.update(data.coverage())
     if texture is not None:
         report.update(person_hair_disorder=texture[0],person_hair_crossings=texture[1])
     return report
 
 
-def _recolour(lab,progress,d,values):
+def _recolour(lab,progress,d,values,material=None):
     """Maintain a strictly increasing tonal scale, including very dark hair."""
     amount=values.get("hair_root_balance",0.)*.01
     if amount and d.ends is not None:
@@ -300,6 +281,9 @@ def _recolour(lab,progress,d,values):
     mix=values.get("hair_dye_amount",0.)*.01
     if not mix or key=="none":
         return
+    if material is not None:
+        # Let the colour of the illuminant show through the specular crest.
+        mix = mix*(1.-.32*view.smooth((material[2]-1.5)/8.))
     _,_,a,b,target=spec.SWATCHES[key]
     centre,ca,cb=d.centre
     mid=float(np.clip(centre,9.,75.))
@@ -395,7 +379,7 @@ def _cross_flow(y,mask,scale,tx,ty,local):
     return np.clip(target,-22.,22.),np.clip(both,0.,1.)
 
 
-def _lustre_delta(lab,mask,scale,strength,previous_delta):
+def _lustre_delta(lab,mask,scale,strength,previous_delta,relief=None):
     """Enhance coherent existing light ribbons, keeping saturated highlights in gamut."""
     y=lab[...,0]
     # A low-frequency luminous ridge consistent over multiple neighbouring
@@ -417,6 +401,9 @@ def _lustre_delta(lab,mask,scale,strength,previous_delta):
     gate*=view.smooth((mf-.55)/.40)*view.smooth((y-6.)/16.)
     gain=(8.5+np.minimum(7.,ridge*.75))*gate
     gain+=2.0*gate*view.smooth((detail-.4)/4.0)
+    if relief is not None:
+        # Roll off extra relief as the native crest approaches its peak.
+        gain += np.maximum(relief, 0.)*(1.-.71*view.smooth((gain-5.)/11.))
     gain*=view.smooth((96.-y)/27.)
     # Preserve headroom in saturated colours (warm light and coloured hair).
     base=np.clip(y+previous_delta,0.,100.)
@@ -429,10 +416,12 @@ def _lustre_delta(lab,mask,scale,strength,previous_delta):
     # A tiny recess only in existing darker ribbon material.
     valley=np.maximum(0.,ambient-ribbon)
     recess=.8*view.smooth((valley-2.)/8.)*view.smooth((ms-.55)/.35)*view.smooth((y-5.)/14.)
+    if relief is not None:
+        recess += np.maximum(-relief, 0.)*view.smooth((y-5.)/12.)
     desired=np.clip(base+strength*(gain-recess),0,100)
     # Positive light gain must not clip any colour channel. Use the actual
     # Lab->RGB conversion, only for pixels potentially near clipping.
-    hot=(desired>base)&(peak>.62)
+    hot=(desired>base)&(peak>.50)
     candidate=adjusted[hot].copy()
     if len(candidate):
         candidate[:,0]=desired[hot]
@@ -1317,7 +1306,7 @@ def _silk_plan(lab, clean, target, scale, reuse, strand):
     return use, compact
 
 
-def _flow(lab,mask,scale,values,exclude=None,reuse=False):
+def _flow(lab,mask,scale,values,exclude=None,reuse=False,material=None,proof=False):
     """Treat a strand along the local structure tensor's tangent, never across it."""
     y=lab[...,0].copy()
     gloss=values.get("hair_lustre",0.)*.01
@@ -1326,8 +1315,10 @@ def _flow(lab,mask,scale,values,exclude=None,reuse=False):
     if not (gloss or silk or stray):
         return
     delta=np.zeros_like(y)
-    if silk or stray:
-        target = mask if exclude is None else np.where(exclude, 0., mask)
+    target = mask if exclude is None else np.where(exclude, 0., mask)
+    # At fit size the temporary overlay can use the shared source profile.
+    # The editable preview and export still resolve native strand detail.
+    if (silk or stray) and not (proof and material is not None):
         clean = np.where(target > 0., y, 0.)
         if silk:
             use, plan = _silk_plan(lab, clean, target, scale, reuse, stray)
@@ -1349,19 +1340,44 @@ def _flow(lab,mask,scale,values,exclude=None,reuse=False):
                 cross, trust = _strand_search(clean, target, scale)
                 delta += amount * trust * (cross - delta)
         delta[target <= 0.] = 0.
+    relief = None
+    if material is not None:
+        # Do not paint the source over a changed upstream exposure or
+        # retouched strand. Spend only the as-yet unresolved correction.
+        locks, repair, shine, source = material
+        match = 1.-view.smooth((np.abs(y-source)-13.)/25.)
+        if silk or stray:
+            # Both estimates can describe the very same strand. Spend the
+            # stronger correction once, even with both sliders at maximum.
+            strand = max(stray, .35*silk)*repair
+            proposed = np.where(np.abs(strand) > np.abs(silk*locks), strand, silk*locks)
+            # A previous face/global pass can already have removed the
+            # strand. Subtract its local residual, separating slow exposure
+            # changes by a support-normalized low pass on the same grid.
+            radius = max(5, round(7.*scale))
+            window = (2*radius+1,)*2
+            changed = y-source
+            shift = cv2.blur(changed*target,window)/np.maximum(cv2.blur(target,window), .1)
+            prior = 1.25*(changed-shift)
+            paid = np.clip(delta+prior, np.minimum(proposed, 0.), np.maximum(proposed, 0.))
+            safe = match*view.smooth((target-.52)/.40)
+            safe *= view.smooth((y-1.)/7.)*view.smooth((99.-y)/12.)
+            delta += safe*(proposed-paid)
+        if gloss:
+            relief = shine*match
     if gloss:
-        delta=_lustre_delta(lab,mask,scale,gloss,delta)
+        delta=_lustre_delta(lab,mask,scale,gloss,delta,relief)
     lab[...,0]=np.clip(y+delta,0.,100.)
 
 
-def _tile(img,mask,t,d,p,scale,exclude=None,reuse=False):
+def _tile(img,mask,t,d,p,scale,exclude=None,reuse=False,material=None,proof=False):
     lab=cv2.cvtColor(img,cv2.COLOR_RGB2Lab)
     # A pure grooming pass should add its own lightness change only.
     # Cancel OpenCV's RGB -> Lab lattice rounding in flat or protected areas.
     groom_only = not spec.active(p, ("hair_lustre", "hair_root_balance", "hair_dye_amount"))
     reference = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) if groom_only else img
-    _flow(lab,mask,scale,p,exclude,reuse)
-    _recolour(lab,t,d,p)
+    _flow(lab,mask,scale,p,exclude,reuse,material,proof)
+    _recolour(lab,t,d,p,material)
     converted=cv2.cvtColor(lab,cv2.COLOR_Lab2RGB)
     if groom_only:
         converted = np.clip(img + (converted - reference), 0., 1.)
@@ -1400,12 +1416,16 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
         m[doc.alpha[area]<.999999]=0
     if not m.any():
         return rgb
+    from .hair_structure import source_map
+    needs_map = spec.active(values, ("hair_silk", "hair_strand", "hair_lustre", "hair_dye_amount"))
+    shared = source_map(doc, face, others) if needs_map and hasattr(doc, "rgb") else None
+    checkpoint()
     out=rgb.copy()
     groom = bool(values.get("hair_silk") or values.get("hair_strand"))
-    exclude = _groom_exclusion(doc, face, others) if groom else None
+    exclude = _groom_exclusion(doc, face, others) if groom or shared is not None else None
     if exclude is not None:
         exclude = cv2.resize(exclude, m.shape[::-1], interpolation=cv2.INTER_NEAREST).astype(bool)
-        if not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
+        if shared is not None or not spec.active(values, ("hair_lustre", "hair_root_balance", "hair_dye_amount")):
             m[exclude] = 0
             exclude = None
     # Allow for the field, ridge detector, side samples and both ends
@@ -1425,12 +1445,14 @@ def finish(doc,rgb,face,values,others=(),checkpoint=lambda:None):
     silk = bool(values.get("hair_silk"))
     reuse = silk and max(rgb.shape[:2]) <= 1800
     snap = _profile_step(scale) if silk else 1
+    proof = getattr(doc, "_hair_proof", False)
     def apply(bounds):
         a, b, end_x, end_y, x0, y0, x1, y1 = bounds
         sl = np.s_[b:end_y, a:end_x]
+        material = shared.tile(m.shape,(a,b,end_x,end_y)) if shared is not None else None
         edited = _tile(src[sl], m[sl].astype(np.float32) / 255.,
                        t[sl].astype(np.float32) / 255., d, values, scale,
-                       None if exclude is None else exclude[sl], reuse)
+                       None if exclude is None else exclude[sl], reuse, material, proof)
         # Only halos overlap. Workers read src and own disjoint output cores.
         out[area][y0:y1, x0:x1] = edited[y0-b:y1-b, x0-a:x1-a]
 

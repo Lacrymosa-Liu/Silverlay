@@ -175,7 +175,54 @@ def _connected_tail(trace, anchors, reach):
     return False
 
 
-def _exterior(gray, distance, background, span, scale, line):
+def _crossing_groups(lines, domain, distance, background, span):
+    """Resolve an X where the hair matte swallows the middle of two fine arcs.
+
+    Only a long, bent span with two independent open ends can certify a
+    crossing. The second arc must itself reach open space. Never extrapolate
+    a path, promote it to a new seed, or bridge a gap in the edit domain.
+    """
+    if not 2 <= len(lines) <= 32:
+        return
+    open_ends, arch = [], []
+    for line in lines:
+        q = line.points
+        x, y = np.rint(q).astype(int).T
+        certain = background[y, x] > 189
+        if (certain.mean() >= .57 or certain.sum() < 24 or
+                distance[y, x].min() < .035*span or not domain[y, x].all()):
+            continue
+        ends = int(certain[:20].mean() >= .8) + int(certain[-20:].mean() >= .8)
+        if not ends:
+            continue
+        rms = cv2.SVDecomp(q-q.mean(0), flags=cv2.SVD_NO_UV)[0][1, 0]/np.sqrt(len(q))
+        if rms < .65:
+            continue
+        open_ends.append(line)
+        if (ends == 2 and rms > 2. and line.signal >= 6. and
+                certain.mean() >= .35 and len(q) >= .24*span):
+            arch.append(line)
+    for main in arch:
+        q = main.points[12:-12:2]
+        for other in open_ends:
+            if main is other or main.sign != other.sign:
+                continue
+            if not .55 < other.contrast/main.contrast < 1.8:
+                continue
+            t = other.points[12:-12:2]
+            if (q.max(0) < t.min(0)-2).any() or (q.min(0) > t.max(0)+2).any():
+                continue
+            # Subsampled closest points are at most two pixels apart at
+            # an actual intersection. Require distinct local tangents.
+            delta = q[:, None]-t[None]
+            sep = (delta*delta).sum(2)
+            i, j = np.unravel_index(sep.argmin(), sep.shape)
+            dot = abs(main.normal[12+2*i] @ other.normal[12+2*j])
+            if sep[i, j] <= 4. and dot < .88:
+                yield main, other
+
+
+def _exterior(gray, distance, background, span, scale, line, *, crossing=False):
     """Separate a fine exposed filament from a seam, lock or returning curl."""
     q = line.points
     n = len(q)
@@ -187,7 +234,7 @@ def _exterior(gray, distance, background, span, scale, line):
     root = min(d[0], d[-1])
     if root > near+.044*span or d.max() < .025*span:
         return
-    if np.mean(background[y, x] > 189) < .57:
+    if not crossing and np.mean(background[y, x] > 189) < .57:
         return
     # An almost straight cable can have a tapered, non-uniform response.
     # Use the minor eigenvalue of the path, independent of camera roll.
@@ -307,7 +354,7 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=
         energy = cv2.blur(abs(gray-local), (15, 15))
         search &= (distance < span*.19) | (energy < 3.)
     accepted, detached, tips = [], [], []
-    witnesses = []
+    witnesses, interrupted = [], []
     minimum = max(22., min(45., .049*span))
     traces = stray_lines.measured_traces(gray, search, 17. if scale == 1 else minimum)
     for i, (q, sign, supported) in enumerate(traces):
@@ -318,6 +365,10 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=
             for line in stray_lines.profiles(gray, q, sign):
                 arc = _exterior(gray, distance, background, span, scale, line)
                 if arc is None:
+                    if (scale == 1 and max(72., .12*span) <= len(line.points) <= 600 and
+                            line.sigma < 1.5 and line.signal > 4. and
+                            line.reliable.mean() > .88):
+                        interrupted.append(line)
                     continue
                 points, anchor = arc
                 (accepted if anchor else detached).append(points)
@@ -330,6 +381,23 @@ def _ridges(gray, domain, distance, background, span, scale, checkpoint, source=
                 radius = np.clip(.64+line.sigma*2.85+1.18*line.halo, 2.3, 5.6)
                 tips.append(_pack(line, radius))
                 witnesses.append(line)
+            else:
+                taper = stray_tips.tapered(gray, distance, background, span, q, sign)
+                if taper is not None:
+                    radius = np.clip(.64+2.85*taper.sigma+1.18*taper.halo, 2.3, 5.6)
+                    tips.append(_pack(taper, radius))
+    recovered = set()
+    for main, other in _crossing_groups(interrupted, search, distance, background, span):
+        arc = _exterior(gray, distance, background, span, scale, main, crossing=True)
+        if arc is None or not arc[1]:
+            continue
+        branch = _exterior(gray, distance, background, span, scale, other, crossing=True)
+        if branch is None:
+            continue
+        for line, (path, _) in ((main, arc), (other, branch)):
+            if id(line) not in recovered:
+                tips.append(path)
+                recovered.add(id(line))
     if not accepted and not tips:
         return
     if detached and accepted:
