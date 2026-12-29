@@ -5,13 +5,13 @@ are reconstructed on the current render, using donors of the same material.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import cv2
 import numpy as np
 
-from . import hair_masks, hair_view as view, stray_detail, stray_lines, stray_restore
+from . import hair_masks, hair_view as view, stray_detail, stray_follow, stray_lines, stray_restore
 from .portrait import _LEFT_BROW, _RIGHT_BROW, _LEFT_EYE, _RIGHT_EYE, _LIPS, _LOWER_NOSE, _OVAL
 
 _FACE, _BODY, _CLOTH, _POSSIBLE_BODY = 1, 2, 3, 4
@@ -202,7 +202,8 @@ def _companion(line, masks, size, rgb, gray, kind, pixel, distance):
                 or vertical < .55 or distance*pixel > .045*size
                 or _within_fringe(gray, line, size)):
             return
-    elif (length < .038 or near > .16 or v.mean() < .145 or line.signal < 2.
+    elif (length < .038 or near > .16 or v.mean() < .145
+          or (line.signal < 2. and (length < .12 or line.sigma > 1. or line.skew > .4*line.contrast))
           or line.sigma > 1.18 or vertical < .47):
         return
     return _stroke(line, material, size, rgb, kind, True, pixel)
@@ -301,6 +302,35 @@ def _connect(paths, material, gray, size):
     return tuple([paths[i] for i in sorted(chosen)] + bridges), max(1, len(chosen)-len(bridges))
 
 
+def _follow(active, evidence, masks, size, rgb, gray):
+    material, _, yy, _ = masks
+    if len(active) > 36:
+        return
+    areas = {}
+    for path in active:
+        found = evidence.get(id(path))
+        if found is None:
+            continue
+        line, pixel = found
+        kind = path.material
+        if kind not in areas:
+            areas[kind] = material == kind
+        limit = int(min(132, .18*size, 36+len(line.points)*pixel))
+        for direction, q, normal, good in stray_follow.follow(gray, areas[kind], line, pixel, limit):
+            new = replace(line, points=q, normal=normal, reliable=good)
+            y, x = np.rint(q).astype(int).T[::-1]
+            if kind == _FACE and yy[y, x].mean() < .05 and _within_fringe(gray, new, size):
+                continue
+            tail = _stroke(new, material, size, rgb, kind, True, pixel)
+            if tail is None or not tail.strength[0]:
+                continue
+            for weights in (path.strength[::-direction], tail.strength):
+                n = max(4, math.ceil(min(.15*len(weights), .017*size/pixel)))
+                head = weights[:n]
+                head[head > 0.] = .96
+            yield tail
+
+
 def _measure(source, face, others):
     fr = view.frame(source, face, extent=(-1.14, -.76, 1.14, 2.18), limit=2240, minwidth=135)
     if not fr:
@@ -313,7 +343,7 @@ def _measure(source, face, others):
         return
     rgb = fr.photo(source)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)*255.
-    paths, anchors = [], []
+    paths, anchors, evidence = [], [], {}
     domain = (material > 0) & (material != _POSSIBLE_BODY)
     for xy, sign in stray_lines.trace(gray, domain, max(31., fr.unit*.05)):
         profile = stray_lines.profile(gray, xy, sign)
@@ -323,6 +353,7 @@ def _measure(source, face, others):
                 paths.append(path)
                 if path.anchored:
                     anchors.append((profile, path.material))
+                    evidence[id(path)] = profile, 1.
     active, count = _connect(paths, material, gray, fr.unit)
     if not active:
         return
@@ -331,10 +362,12 @@ def _measure(source, face, others):
         path = _companion(line, masks, fr.unit, rgb, gray, kind, pixel, distance)
         if path is not None:
             extra.append(path)
+            evidence[id(path)] = line, pixel
     if extra:
         distinct = tuple(stray_detail.distinct(extra, material.shape))
         active += distinct
         count += len(distinct)
+    active += tuple(_follow(active, evidence, masks, fr.unit, rgb, gray))
     material.flags.writeable = False
     return fr, material, active, count
 
