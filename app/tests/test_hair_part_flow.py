@@ -46,6 +46,40 @@ def test_check_includes_the_dark_rows_skipped_by_the_path(kind, expected):
     assert part._separated(gray, x, y) == expected
 
 
+@pytest.mark.parametrize("amplitude, expected", [(1.5, False), (5., True)])
+def test_a_gap_needs_independent_evidence_of_radiating_hair(amplitude, expected):
+    _, sem = _scene("split")
+    y, x = np.indices(sem.shape[:2], dtype=np.float32)
+    u = x - part._CX - .09 * (y - 128.)
+    root = np.exp(-.5 * (u / 8.) ** 2)
+    grain = np.random.default_rng(11).normal(0., 7., y.shape)
+    texture = amplitude * np.cos(.48 * u + .52 * y * np.sign(u))
+    gray = part._blur(35. + 64. * root + texture + grain, 1.45)
+    rows = np.r_[58:110:2, 136:200:2]
+    cols = np.rint(part._CX + .09 * (rows - 128.)).astype(int)
+    assert part._validate(cols, rows, 50., gray, 5. + 20. * root, 5. + 16. * root, sem) == expected
+
+
+@pytest.mark.parametrize("light, expected", [
+    ("forehead", "ok"), ("spot", "reflection"), ("cool_skin", "reflection"),
+])
+def test_widening_warm_root_has_to_continue_into_lit_skin(light, expected):
+    photo, sem = _scene("split")
+    y, x = np.indices(photo.shape[:2], dtype=np.float32)
+    u = x - part._CX - .09 * (y - 128.)
+    falloff = np.clip((y - 158.) / 40., 0., 1.)
+    if light == "spot":
+        falloff = np.exp(-.5 * ((y - 145.) / 10.) ** 2)
+    bright = np.exp(-.5 * (u / 8.) ** 2) * falloff
+    photo = np.float32(photo) + bright[..., None] * np.float32([92., 104., 100.])
+    photo[y >= 212] = [199., 213., 232.] if light == "cool_skin" else [241., 216., 201.]
+    result = part._fit(np.uint8(np.clip(photo + .5, 0., 255.)), sem)
+    assert result.status == expected
+    if result.field is not None:
+        used = np.nonzero(result.field.sum(2))[0]
+        assert result.y + used.max() < 212
+
+
 def _competing_ridges(mode, side):
     y, x = np.indices((part._H, part._W), dtype=np.float32)
     u = (x - part._CX) * side

@@ -256,7 +256,12 @@ def _validate(x, y, peak, gray, warm, red, sem):
     short = (peak > 6. and len(y) >= 12 and strong > .85 and scatter <= 2. and
              d_col > 6. and d_red > 4. and asymmetry < 9.)
     clear = strong > .90 and d_col > 9. and d_red > 5.
-    return bool((normal or short) and _separated(gray, x, y, minimum=.08 if clear else .14))
+    minimum = .08 if clear else .14
+    # Two bright flecks in a braid can line up. Bridging a gap needs
+    # stronger evidence that the flanking locks really separate.
+    if np.diff(y).max() > 12:
+        minimum = .32
+    return bool((normal or short) and _separated(gray, x, y, minimum=minimum))
 
 
 def _field(gray, warm, sem, x, y):
@@ -423,7 +428,8 @@ def _rooted_path(gray, warm, red, sem, ridge):
     near = _blur(colour, 2.8)
     excess = colour - .5 * (np.roll(near, 30, 1) + np.roll(near, -30, 1))
     material = shade * (.35 + .65 * smooth((excess + 1.) / 12.))
-    path = _path((ridge * (.12 + .88 * material))[::2], sem[..., 1])
+    evidence = ridge * (.12 + .88 * material)
+    path = _path(evidence[::2], sem[..., 1])
     if path is None:
         return
     x, y, peak = path
@@ -432,8 +438,14 @@ def _rooted_path(gray, warm, red, sem, ridge):
     breaks = np.flatnonzero(np.diff(y) > 12) + 1
     if len(breaks) and len(y) - breaks[-1] <= 4:
         x, y = x[:breaks[-1]], y[:breaks[-1]]
+        breaks = breaks[:-1]
+    if len(breaks):
+        # Validate only the contiguous piece reaching the forehead. Never
+        # let a disconnected bright lock raise the score of that piece.
+        x, y = x[breaks[-1]:], y[breaks[-1]:]
+        peak = min(peak, float(np.sum(evidence[y, x] - .26)))
     if (len(y) < 18 or peak < 8. or not 90 < y[-1] < 267 or abs(x[-1] - _CX) >= 110
-            or np.diff(y).max() > 12 or np.std(x - np.polyfit(y, x, 1)[0] * y) >= 7.):
+            or np.std(x - np.polyfit(y, x, 1)[0] * y) >= 7.):
         return
     # A secondary path needs its own evidence. Reject glints embedded in
     # lighter locks, exposed skin without donors, and disconnected ridges.
@@ -472,6 +484,30 @@ def _rooted_path(gray, warm, red, sem, ridge):
         return x, y
 
 
+def _forehead_contact(gray, warm, red, sem, layer, region, intensity):
+    """Distinguish a widening, illuminated root from an isolated hot spot."""
+    peak = np.unravel_index(np.argmax(intensity * region), region.shape)
+    rows = np.where(region)[0]
+    if peak[0] < np.percentile(rows, 75):
+        return False
+    y, x = layer.y + peak[0], layer.x + peak[1]
+    window = np.s_[y:y+39, max(0, x-7):x+8]
+    skin = sem[window][..., 1]
+    end = np.flatnonzero(np.median(skin, axis=1) > 130)
+    if not len(end) or end[0] > 24:
+        return False
+    profile = np.array([np.median(a[window], axis=1) for a in (gray, warm, red)])
+    near = profile[:, :end[0]+1]
+    if near[0].min() < .86 * near[0, 0] or near[0, -1] < .98 * near[0, 0]:
+        return False
+    root = np.median(near[1:], axis=1)
+    face = np.median(profile[1:, end[0]:], axis=1)
+    if min(root) < 7. or min(face) < 4.:
+        return False
+    cosine = (face @ root) / (np.linalg.norm(face) * np.linalg.norm(root))
+    return bool(cosine > .97)
+
+
 def _fit(rgb, sem):
     a = np.float32(rgb)
     gray = _blur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), 1.45)
@@ -498,12 +534,19 @@ def _fit(rgb, sem):
         if region.any():
             # A concentrated patch of hard light through leaves can fall
             # on the genuine part. A clone would break that light pattern.
-            hot = float(np.max(_blur(patch, 3.8)[region]))
-            if hot > 170. and hot-np.median(patch[region]) > 80.:
+            intensity = _blur(patch, 3.8)
+            hot = float(np.max(intensity[region]))
+            root = _forehead_contact(gray, warm, red, sem, layer, region, intensity)
+            if not root and hot > 170. and hot-np.median(patch[region]) > 80.:
                 return _Part("reflection", "发缝有强反光或局部光斑，已保留原图")
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
             peaks = cv2.morphologyEx(patch, cv2.MORPH_TOPHAT, kernel)
             fy, fx = np.gradient(_blur(patch, .72))
+            if root:
+                # Separate silver filaments from the broad gradient of the root.
+                ty, tx = np.gradient(_blur(patch, 2.6))
+                fx -= tx
+                fy -= ty
             if (np.mean(peaks[region] > 13.) > .18 and
                     np.mean(fx[region]**2) > 1.60*np.mean(fy[region]**2)):
                 return _Part("reflection", "发束中有成排的亮丝，已保留原图")

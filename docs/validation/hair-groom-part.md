@@ -420,3 +420,39 @@ Inspection of the difference masks confirmed continued edits to the
 selected hair in all four. All five render settings of the remaining
 eight cases and all 12 isolated lustre outputs matched pixel for pixel.
 This cannot resolve touching heads within one connected component.
+
+### Input changes and sparse hair
+
+Pass the 24 local files in **part24** order, as listed in the source manifest.
+
+```sh
+QINGYING_GPU=0 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 python -m tests.hair_part_variants \
+    --out ../../part-variants /path/to/ordered/photos/*
+```
+
+The script loads each original independently. From a 1280 px preview it also
+writes and reopens temporary JPEGs at quality 88 and 96, a horizontal flip,
+and PNGs with 0.89× and 1.11× clipped sRGB values. These are display changes,
+not camera exposures. It repeats face detection, isolates fill at 85, undoes
+the flip for comparison, and records the centroid weighted by maximum RGB
+change above one code. Check the saved before/after crops. A rejected path
+must leave the entire float render unchanged.
+
+Relative to b2fb420, the number of accepted paths was 79 → 80 out of 144.
+The small net change hides two important differences.
+
+* **011** kept its real part under both JPEG encodes, the mirror, and both
+  gain changes. Previously quality 88, the mirror and the brighter frame
+  triggered the reflection veto. The broad warm gradient extends smoothly
+  into the forehead. Look for silver filaments above this gradient.
+* **016** had two spurious fills inside braids under JPEG compression
+  (488 and 481 pixels). Both now reject. Long gaps in the primary path
+  require stronger evidence of diverging locks. A path found from the
+  forehead must be supported by the connected section near the roots.
+
+All 24 original images kept their results. **007** at 0.89× changed from
+1068 to 1055 pixels. Amber side lighting in **021** and the dark accessory
+in **023** still caused intermittent misses. For the separate six **thin**
+cases at 1280, wide areas of receding hair and exposed forehead all stayed
+unchanged at fill 85. This checks that sparse hair does not trigger a broad
+clone. It does not demonstrate restoration of a receded hairline.
